@@ -59,13 +59,12 @@ hoc use. A backfill command such as
   fallback when the preferred one is unavailable or no longer matches.
 - How a tool's output is submitted and validated when it does not run inside a
   Verify request, and how the run is recorded.
-- Storage of large outputs such as thumbnails. One direction: small results go
-  in the `blob_derived_metadata` payload, and large ones become files under the
-  catalog directory, named by Blob ID, extractor, and configuration, with the
-  record holding their size and digest.
 - Cost on small files. Starting an external process per file can exceed the cost
   of hashing it, so cheap universal extractors should run in-process and
   external tools should run only for the types that need them.
 - Timeouts, and how long a scan may hold exclusive access while extractors run.
-- Optional sandboxing of decoders, for example without network access or under
-  `bwrap`.
+
+Two former open points are settled. Large outputs such as thumbnails are files
+in the catalog directory, named by Blob ID
+([section 4.2](DESIGN.md#42-derived-metadata-and-extractors), Q18). Decoders run
+without a sandbox in the prototype (Q17).
