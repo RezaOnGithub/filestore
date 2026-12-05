@@ -97,8 +97,8 @@ function Unauthorized() {
       </header>
       <main>
         <div className="banner error">
-          This browser does not have the access token for this Filestore server. Open the URL that <span className="mono">filestore serve</span> printed when it started; it ends in{" "}
-          <span className="mono">/?token=…</span>. The token is also in the file <span className="mono">token</span> in the catalog directory.
+          This browser does not have a valid access token for this Filestore server. Open the URL that <span className="mono">filestore serve</span> printed when it started; it ends in{" "}
+          <span className="mono">/#token=…</span>. The token is also in the file <span className="mono">token</span> in the catalog directory.
         </div>
       </main>
     </div>

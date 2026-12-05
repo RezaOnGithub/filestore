@@ -75,7 +75,7 @@ impl Server {
                 Ok(line) => {
                     log.push_str(&line);
                     log.push('\n');
-                    if line.contains("?token=")
+                    if line.contains("/#token=")
                         && let Some(i) = line.find("http://")
                     {
                         break line[i..].trim().to_owned();
@@ -88,7 +88,7 @@ impl Server {
                 }
             }
         };
-        let (base, token) = url.split_once("/?token=").unwrap();
+        let (base, token) = url.split_once("/#token=").unwrap();
         let port = base.rsplit(':').next().unwrap().parse().unwrap();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)

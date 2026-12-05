@@ -199,7 +199,7 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
             .with_context(|| format!("binding {listen}"))?;
         let addr = listener.local_addr()?;
         eprintln!("Filestore is listening on {addr}. Open this URL to use it:");
-        eprintln!("  http://{addr}/?token={token}");
+        eprintln!("  http://{addr}/#token={token}");
         let app = axum::Router::new()
             .merge(api::router(handle.clone()))
             .merge(web::router(web))

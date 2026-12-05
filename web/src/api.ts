@@ -26,6 +26,41 @@ export class ApiError extends Error {
   }
 }
 
+const TOKEN_KEY = "filestore.token";
+/** The token, for when localStorage is unavailable. */
+let memoryToken: string | null = null;
+
+function token(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? memoryToken;
+  } catch {
+    return memoryToken;
+  }
+}
+
+/**
+ * Take the access token from the URL fragment (`#token=…`, as in the URL
+ * that `filestore serve` prints), keep it in localStorage for this origin,
+ * and remove it from the address bar, leaving the rest of the fragment.
+ * A token in the fragment replaces a stored one. Returns whether there was
+ * one.
+ */
+export function takeTokenFromUrl(): boolean {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const t = params.get("token");
+  if (t === null) return false;
+  params.delete("token");
+  memoryToken = t;
+  try {
+    localStorage.setItem(TOKEN_KEY, t);
+  } catch {
+    // Kept in memory for this page only.
+  }
+  const rest = params.toString();
+  history.replaceState(history.state, "", rest ? `#${rest}` : location.pathname + location.search);
+  return true;
+}
+
 let unauthorized = () => {};
 
 /** Set what happens when the server refuses a request for lack of the access token. */
@@ -34,10 +69,13 @@ export function onUnauthorized(f: () => void) {
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, headers: {} };
+  const headers: Record<string, string> = {};
+  const t = token();
+  if (t) headers.authorization = `Bearer ${t}`;
+  const init: RequestInit = { method, headers };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
-    (init.headers as Record<string, string>)["content-type"] = "application/json";
+    headers["content-type"] = "application/json";
   }
   let res: Response;
   try {

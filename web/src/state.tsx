@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { api, onUnauthorized } from "./api";
+import { api, onUnauthorized, takeTokenFromUrl } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
 import { plural } from "./util";
 
@@ -107,7 +107,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     onUnauthorized(() => setUnauthorized(true));
     poll();
-    const onHash = () => setNav(readHash());
+    const onHash = () => {
+      // The token URL opened in a tab that already shows the UI.
+      if (takeTokenFromUrl()) poll();
+      setNav(readHash());
+    };
     window.addEventListener("popstate", onHash);
     return () => {
       window.clearTimeout(timer.current);
