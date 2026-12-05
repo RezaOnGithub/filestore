@@ -5,6 +5,7 @@ mod common;
 use common::{dir, env};
 use filestore::query;
 use filestore::scan::Operation;
+use filestore::semantic::{self, NewRevision};
 
 fn blobs(e: &common::Env, filter: &str, q: Option<&str>) -> Vec<(Vec<String>, i64)> {
     query::blobs(&e.cat, filter, q, 100).unwrap().into_iter().map(|b| (b.paths, b.lineages)).collect()
@@ -39,4 +40,26 @@ fn blob_search_takes_percent_and_underscore_literally() {
     assert_eq!(paths("a%b"), ["a%25b.txt"]);
     assert_eq!(paths("AZZB"), ["aZZb.txt"]);
     assert_eq!(paths("b.txt").len(), 4);
+}
+
+#[test]
+fn blob_lineage_counts_ignore_removed_lineages_and_revisions() {
+    let e = env();
+    e.write("a.txt", b"a");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let blob = e.state("a.txt").unwrap().blob.unwrap();
+    let rev = |label: &str| NewRevision { blob: blob.clone(), label: Some(label.into()), parents: vec![] };
+    let kept = semantic::create_lineage(&e.cat.conn, "kept", &[rev("v1")], None).unwrap();
+    let removed = semantic::create_lineage(&e.cat.conn, "removed", &[rev("v1")], None).unwrap();
+    assert_eq!(blobs(&e, "lineage", None), [(vec!["a.txt".to_string()], 2)]);
+
+    semantic::tombstone_lineage(&e.cat.conn, &removed).unwrap();
+    assert_eq!(blobs(&e, "", None), [(vec!["a.txt".to_string()], 1)]);
+
+    let only = semantic::lineage_detail(&e.cat.conn, &kept).unwrap().revisions[0].id.clone();
+    semantic::tombstone_revision(&e.cat.conn, &only).unwrap();
+    assert_eq!(blobs(&e, "", None), [(vec!["a.txt".to_string()], 0)]);
+    assert!(blobs(&e, "lineage", None).is_empty());
+    let entry = query::dir_view(&e.cat, "", false).unwrap().entries.remove(0);
+    assert_eq!(entry.lineages, 0);
 }

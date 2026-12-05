@@ -249,7 +249,7 @@ location detail.
 | `listing` | object \| null | Directories only: `{listed_at, scan_seq, entries, stale, issue}`. The last complete listing: its time, publication sequence, and entry count (null if never listed); `stale` when the directory changed since; `issue` `{code, detail: null, at}` for a later listing that failed, where `code` is a message, not a code. |
 | `format` | string \| null | Format of `blob` from the `sniff` extractor: `text`, `pdf 1.7`, `png 640×480`, … |
 | `tags` | Assignment[] | Tags of `blob`. They describe this file only when `status` is `verified`. |
-| `lineages` | integer | Live Lineages with a revision of `blob`. |
+| `lineages` | integer | Live Lineages with a live revision of `blob`. |
 | `subtree` | Counts \| null | Directories in `GET /api/dir`: counts over their current descendants. Null elsewhere. |
 
 ### Counts
@@ -451,7 +451,8 @@ code, plus `listing_retry`, `read_retry`, `entry_metadata_failed`,
 ### Blob filters
 
 `all` (or empty), `duplicates` (present at two or more paths), `missing`
-(present nowhere), `tagged`, `lineage` (in a live revision).
+(present nowhere), `tagged`, `lineage` (a live revision of a live Lineage
+holds it).
 
 ### Semantic operation kinds
 
@@ -610,7 +611,7 @@ Response: array of
 | `present` | integer | Number of current paths. |
 | `paths` | string[] | Current paths where the Blob is verified or plausible, sorted. |
 | `tags` | Assignment[] | |
-| `lineages` | integer | |
+| `lineages` | integer | Live Lineages with a live revision of the Blob, as in Entry. |
 
 #### `GET /api/blobs/{id}`
 

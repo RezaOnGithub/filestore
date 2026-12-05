@@ -926,12 +926,15 @@ pub fn blobs(cat: &Catalog, filter: &str, q: Option<&str>, limit: i64) -> Result
     let epoch = active_epoch(conn)?.unwrap_or(0);
     let present = "(SELECT count(*) FROM occurrences o WHERE o.content_blob_id = b.id AND o.ended_seq IS NULL
                      AND o.epoch_id = ?1 AND o.content IN ('verified', 'plausible'))";
+    // Live Lineages with a live revision of the Blob, as `EntryView.lineages`.
+    let lineages = "(SELECT count(DISTINCT r.lineage_id) FROM revisions r JOIN lineages l ON l.id = r.lineage_id
+                     WHERE r.blob_id = b.id AND r.tombstoned_at IS NULL AND l.tombstoned_at IS NULL)";
     let cond = match filter {
         "all" | "" => "1".to_string(),
         "duplicates" => format!("{present} >= 2"),
         "missing" => format!("{present} = 0"),
         "tagged" => "EXISTS (SELECT 1 FROM tag_assignments t WHERE t.target_kind = 'blob' AND t.target_id = b.id)".into(),
-        "lineage" => "EXISTS (SELECT 1 FROM revisions r WHERE r.blob_id = b.id AND r.tombstoned_at IS NULL)".into(),
+        "lineage" => format!("{lineages} > 0"),
         other => return Err(Error::Invalid(format!("unknown blob filter {other:?}"))),
     };
     let qcond = match q.map(str::trim).filter(|q| !q.is_empty()) {
@@ -945,7 +948,7 @@ pub fn blobs(cat: &Catalog, filter: &str, q: Option<&str>, limit: i64) -> Result
         "SELECT b.id, b.public_id, b.size, b.created_at, {present},
                 (SELECT payload FROM derived_metadata d WHERE d.blob_id = b.id AND d.extractor = 'sniff'
                  ORDER BY d.id DESC LIMIT 1),
-                (SELECT count(DISTINCT r.lineage_id) FROM revisions r WHERE r.blob_id = b.id AND r.tombstoned_at IS NULL)
+                {lineages}
          FROM blobs b WHERE {cond} {qcond} ORDER BY b.id DESC LIMIT {limit}"
     );
     let mut stmt = conn.prepare(&sql)?;
