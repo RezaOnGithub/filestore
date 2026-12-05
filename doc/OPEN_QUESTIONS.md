@@ -861,11 +861,13 @@ shared lock per operation, not a separate architecture.
 
 ## Q17. External tools and converter scripts
 
-**Status:** Resolved; decision incorporated into DESIGN.md. Storing converter
-scripts in the catalog, and naming a converter's version in a Verify request,
-are proposed. How a converter receives its configuration, whether its deadline
-covers installing its dependencies, and how converter names relate to the names
-of built-in extractors are open.
+**Status:** Resolved; decision incorporated into DESIGN.md. The mechanism that
+keeps converter scripts readable, registering each script's text in the
+catalog, is proposed and awaits the owner's review, as is naming a converter's
+version in a Verify request. DESIGN.md describes that mechanism as the current
+design meanwhile. How a converter receives its configuration, whether its
+deadline covers installing its dependencies, and how converter names relate to
+the names of built-in extractors are open.
 
 **References:**
 [External programs](DESIGN.md#42-derived-metadata-and-extractors),
@@ -882,25 +884,21 @@ PLANS.md recommended sandboxing decoders with `bwrap`.
 
 **Decision:**
 
-- A converter is a Python script with PEP 723 inline metadata, run with
-  `uv run`. It is a seeking extractor: it runs after the hash, on the same
-  handle, before the final handle comparison, with a deadline. The verified file
-  is passed as an open, seekable descriptor (`/dev/fd/3`), never as a path, so
-  the output is a function of the bytes. The script prints JSON Lines on
-  standard output, one record per line, and exits with status 0 on success.
-- The documents advise, but do not require, that a converter declare its
-  records as `pydantic` models and validate before printing, and that it pin
-  its dependency versions in the inline metadata so its output stays
-  reproducible. A differing re-run is an `extractor_output_conflict`, as for any
-  extractor.
-- Registering a converter is a logged user operation that carries the script
-  text. The catalog stores the text under a name and version, unique as a pair
-  and immutable; a changed script is a new version. Filestore runs its stored
-  copy, so every manifest traces to the exact script that produced it. A
-  converter's extractor identity is its registered name and version, plus the
-  canonical configuration it was run with.
-- Scripts must be readable in the UI. A frontend lists registered converters and
-  shows their source, and a manifest's view leads to its converter's script.
+- A manifest in a format other than JSON or JSON Lines is rendered by a
+  converter: a Python script with PEP 723 inline metadata, run with `uv run`.
+- Protocol. A converter is a seeking extractor: it runs after the hash, on the
+  same handle, before the final handle comparison, with a deadline. The
+  verified file is passed as an open, seekable descriptor (`/dev/fd/3`), never
+  as a path, so the output is a function of the bytes. The script prints JSON
+  Lines on standard output, one record per line, and exits with status 0 on
+  success. Like any extractor it has an identity of name, version, and
+  configuration (Q11), and a differing re-run is an `extractor_output_conflict`.
+- Validating the records is the converter's concern. The documents advise, but
+  do not require, that a converter declare its records as `pydantic` models and
+  validate before printing, and that it pin its dependency versions in the
+  inline metadata so its output stays reproducible.
+- Converter scripts must be readable in the UI: a frontend shows the source of
+  each converter, and a manifest's view leads to the script that rendered it.
 - The prototype assumes a well-equipped, non-adversarial host. Built-in
   extractors shell out to mainstream tools (`ffmpeg`, `pdftoppm`, ImageMagick)
   with a deadline and without a sandbox. A missing tool is a diagnostic and no
@@ -910,11 +908,20 @@ PLANS.md recommended sandboxing decoders with `bwrap`.
 - Sandboxing decoders is out of scope for the prototype. A child still receives
   the open descriptor and never a path.
 
-**Proposed:** The owner stated the requirement that scripts be readable in the
-UI; storing their text in the catalog, in DESIGN.md's `converters` table, is
-the chosen way to meet it. A Verify request names a converter by name and
-version (`scan_extractions.converter_id`), so the version that runs never
-depends on what was registered last.
+**Proposed, awaiting the owner's review:** The owner stated the requirement
+that scripts be readable in the UI, not how to meet it. The proposed mechanism:
+
+- Registering a converter is a logged user operation that carries the script
+  text.
+- The catalog stores the text under a name and version, unique as a pair and
+  immutable; a changed script is a new version. DESIGN.md's `converters` table
+  holds it.
+- Filestore runs its stored copy, so every manifest traces to the exact script
+  that produced it. A converter's extractor identity is its registered name and
+  version, plus the canonical configuration it was run with.
+- A Verify request names a converter by name and version
+  (`scan_extractions.converter_id`), so the version that runs never depends on
+  what was registered last.
 
 **Open:**
 
@@ -936,9 +943,9 @@ depends on what was registered last.
 **Implementation consequence:** A converter runner duplicates the read handle
 onto descriptor 3, runs the stored script with `uv run` under a deadline, and
 reads JSON Lines from standard output. `uv` and the mainstream tools are
-expected on the host. Registration needs a semantic operation, an API, and a
-frontend view of the source. The extractor recipe in PLANS.md no longer
-mentions sandboxing.
+expected on the host. The proposed registration needs a semantic operation and
+an API, and the readability requirement a frontend view of the source. The
+extractor recipe in PLANS.md no longer mentions sandboxing.
 
 **Acceptance cases:** A converter receives the file only as descriptor 3, and
 its output does not depend on the file's name or Location. A converter that
