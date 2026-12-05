@@ -896,7 +896,7 @@ HTTP/1.1 401 Unauthorized
 content-type: application/json
 www-authenticate: Bearer
 content-length: 165
-date: Sat, 05 Dec 2026 19:50:19 GMT
+date: Sat, 05 Dec 2026 20:50:42 GMT
 
 {"error":"missing or invalid access token: open the URL that `filestore serve` printed, or send `Authorization: Bearer <token>` with the token from <catalog>/token"}
 ```
@@ -923,7 +923,7 @@ Inventory the whole root, and wait until scan 1 has closed:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}' "$BASE/api/scans"
-{"id":1,"public_id":"scan_ro7ya6h3qj3hbpbjvq3lyguray"}
+{"id":1,"public_id":"scan_vwgzbfzma5sqt6qyhuizdgkcnm"}
 $ until [ "$(curl -s -H "$H" "$BASE/api/scans/1" | jq -r .scan.state)" = closed ]; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq ".scan | {state, outcome, publication_seq, gaps: .summary.gaps, entries: .summary.counts.entries}"
 {
@@ -939,7 +939,7 @@ Verify `docs`, and this time wait until the server is idle:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}]}' "$BASE/api/scans"
-{"id":2,"public_id":"scan_vhzgvhoj6gg23e4bnjsbzlachu"}
+{"id":2,"public_id":"scan_b2sns3b5tzbkydjpliiklykhsi"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/status" | jq "{data_version, busy, queued, last_scan}"
 {
@@ -989,8 +989,8 @@ $ curl -s -H "$H" "$BASE/api/status" | jq "{data_version, busy, queued, last_sca
   }
 }
 $ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, status, blob, format}"
-{"name":"notes.md","status":"verified","blob":"blob_6huo7f2xhib3ivnox5vbthbw6i","format":"text"}
-{"name":"report.txt","status":"verified","blob":"blob_uwlgvqf5ntgbpqr7qkzbn3e6tq","format":"text"}
+{"name":"notes.md","status":"verified","blob":"blob_k7gpu7fpvlineji26yl4qtivw4","format":"text"}
+{"name":"report.txt","status":"verified","blob":"blob_tkakpvlpkw7uqxlwrasnqfgzgu","format":"text"}
 ```
 
 ### Resolve a path to its Blob ID
@@ -1000,9 +1000,9 @@ $ curl -s -G -H "$H" --data-urlencode "path=docs/report.txt" "$BASE/api/location
 {
   "path": "docs/report.txt",
   "status": "verified",
-  "blob": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+  "blob": "blob_tkakpvlpkw7uqxlwrasnqfgzgu",
   "size": 17,
-  "verified_at": 1796500220020
+  "verified_at": 1796503842408
 }
 ```
 
@@ -1013,10 +1013,10 @@ not proof of what the file holds now.
 ### Resolve a Blob ID to its current paths
 
 ```
-$ BLOB=blob_uwlgvqf5ntgbpqr7qkzbn3e6tq
+$ BLOB=blob_tkakpvlpkw7uqxlwrasnqfgzgu
 $ curl -s -G -H "$H" --data-urlencode "q=$BLOB" "$BASE/api/blobs" | jq ".[] | {id, size, present, paths}"
 {
-  "id": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+  "id": "blob_tkakpvlpkw7uqxlwrasnqfgzgu",
   "size": 17,
   "present": 1,
   "paths": [
@@ -1034,18 +1034,18 @@ inventoried, so nothing yet says that it holds this Blob.
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"name": "topic"}' "$BASE/api/tag-hierarchies"
-{"id":"hier_bi6asbdxjlarv3oiswzjsyyuc4"}
-$ HIER=hier_bi6asbdxjlarv3oiswzjsyyuc4
+{"id":"hier_xlzpi345wqhkfkywk3t2bjhzkq"}
+$ HIER=hier_xlzpi345wqhkfkywk3t2bjhzkq
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"hierarchy\": \"$HIER\", \"parent\": null, \"name\": \"finance\"}" "$BASE/api/tags"
-{"id":"tag_jsuzihy6qpwvvkxohu3ofzfxvu"}
-$ TAG=tag_jsuzihy6qpwvvkxohu3ofzfxvu
+{"id":"tag_47fhs6gkvl6f5z6bevswr5bojm"}
+$ TAG=tag_47fhs6gkvl6f5z6bevswr5bojm
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"target_kind\": \"blob\", \"target\": \"$BLOB\", \"hierarchy\": \"$HIER\", \"tag\": \"$TAG\"}" "$BASE/api/assignments"
 {}
 $ curl -s -H "$H" "$BASE/api/tags/$TAG" | jq .
 {
   "blobs": [
     {
-      "id": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+      "id": "blob_tkakpvlpkw7uqxlwrasnqfgzgu",
       "paths": [
         "docs/report.txt"
       ],
@@ -1056,7 +1056,7 @@ $ curl -s -H "$H" "$BASE/api/tags/$TAG" | jq .
   "lineages": [],
   "revisions": [],
   "tag": {
-    "id": "tag_jsuzihy6qpwvvkxohu3ofzfxvu",
+    "id": "tag_47fhs6gkvl6f5z6bevswr5bojm",
     "name": "finance",
     "parent": null,
     "path": "finance",
@@ -1072,14 +1072,14 @@ second scan is queued. Reusing the ID for another payload is refused:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
-{"id":3,"public_id":"scan_kjd2kk4b466l47k4imw6jfd45i"}
+{"id":3,"public_id":"scan_7iqaz3trk4pba5jsfnrm33mtdu"}
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
-{"id":3,"public_id":"scan_kjd2kk4b466l47k4imw6jfd45i"}
+{"id":3,"public_id":"scan_7iqaz3trk4pba5jsfnrm33mtdu"}
 $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
 HTTP/1.1 409 Conflict
 content-type: application/json
 content-length: 68
-date: Sat, 05 Dec 2026 19:50:20 GMT
+date: Sat, 05 Dec 2026 20:50:42 GMT
 
 {"error":"this request ID was already used for a different request"}
 ```
@@ -1093,7 +1093,7 @@ $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "veri
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 122
-date: Sat, 05 Dec 2026 19:50:20 GMT
+date: Sat, 05 Dec 2026 20:50:42 GMT
 
 {"error":"Failed to deserialize the JSON body into the target type: targets[0]: missing field `kind` at line 1 column 52"}
 ```
