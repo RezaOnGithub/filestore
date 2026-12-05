@@ -576,8 +576,14 @@ recorded nothing at that path.
 #### `GET /api/search`
 
 Query: `q` (required; 400 if absent). Current entries of the active epoch
-whose path contains `q`, compared case-insensitively for ASCII letters, by
-path, the root excluded. A blank `q` gives `[]`.
+whose path contains `q`, by path, the root excluded; leading and trailing
+whitespace of `q` is ignored, and a blank `q` gives `[]`.
+
+* Only ASCII letters match regardless of case: `q=pfel.t` finds
+  `Äpfel.TXT`, `q=Äpfel` finds it, `q=äpfel` does not.
+* `q` is compared with the names as stored, not with their
+  [text form](#paths): `%` and `_` in `q` are literal characters, and a
+  `%XX` escape in `q` does not match a byte that is not valid UTF-8.
 
 Response: Entry[] (without `subtree`).
 
