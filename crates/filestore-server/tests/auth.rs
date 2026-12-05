@@ -4,8 +4,10 @@
 mod common;
 
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use common::{Server, cli, scratch};
 use serde_json::json;
@@ -98,15 +100,32 @@ fn token_file_is_private_and_reused() {
 }
 
 /// Run `serve` on an existing catalog, expecting it to refuse to start;
-/// returns its error output.
+/// returns its error output. A server that starts instead is killed after
+/// 10 s and fails the test, rather than leaving it hanging.
 fn refused(s: &common::Scratch) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_filestore"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_filestore"))
         .args(["serve", "--listen", "127.0.0.1:0", "--catalog"])
         .arg(&s.catalog)
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(!out.status.success());
-    String::from_utf8_lossy(&out.stderr).into_owned()
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("serve did not refuse to start within 10 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut err = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert!(!status.success(), "{err}");
+    err
 }
 
 #[test]
