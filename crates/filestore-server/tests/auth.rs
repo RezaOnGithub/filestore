@@ -97,19 +97,63 @@ fn token_file_is_private_and_reused() {
     r.assert_error(StatusCode::UNAUTHORIZED);
 }
 
-#[test]
-fn a_damaged_token_file_is_refused() {
-    let s = scratch();
-    Server::start(&s).stop();
-    fs::write(s.catalog.join("token"), "").unwrap();
+/// Run `serve` on an existing catalog, expecting it to refuse to start;
+/// returns its error output.
+fn refused(s: &common::Scratch) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_filestore"))
         .args(["serve", "--listen", "127.0.0.1:0", "--catalog"])
         .arg(&s.catalog)
         .output()
         .unwrap();
     assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_damaged_token_file_is_refused() {
+    let s = scratch();
+    Server::start(&s).stop();
+    fs::write(s.catalog.join("token"), "").unwrap();
+    let err = refused(&s);
     assert!(err.contains("does not hold a valid token; delete it"), "{err}");
+}
+
+#[test]
+fn an_unsafe_token_file_is_refused_not_repaired() {
+    let s = scratch();
+    let first = Server::start(&s);
+    let token = first.token.clone();
+    first.stop();
+    let path = s.catalog.join("token");
+    let set_mode = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+
+    // Readable or writable by group or others: refused, and left as it is.
+    for mode in [0o640, 0o620, 0o604, 0o602, 0o644] {
+        set_mode(mode);
+        let err = refused(&s);
+        assert!(err.contains(&format!("accessible to other users (mode {mode:03o})")), "{err}");
+        assert!(err.contains("delete it"), "{err}");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+    }
+    set_mode(0o600);
+
+    // A symlink, even to a private file holding the token.
+    let elsewhere = s.catalog.with_file_name("token-elsewhere");
+    fs::rename(&path, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    let err = refused(&s);
+    assert!(err.contains("is a symbolic link; delete it"), "{err}");
+    fs::remove_file(&path).unwrap();
+
+    // Not a regular file.
+    fs::create_dir(&path).unwrap();
+    let err = refused(&s);
+    assert!(err.contains("is not a regular file; delete it"), "{err}");
+    fs::remove_dir(&path).unwrap();
+
+    // Restored, the token works again.
+    fs::rename(&elsewhere, &path).unwrap();
+    assert_eq!(Server::start(&s).token, token);
 }
 
 #[test]

@@ -10,7 +10,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,10 +28,29 @@ const BYTES: usize = 32;
 
 /// The token in `<catalog>/token`, created there first if the file does not
 /// exist. Call only while holding the catalog lock.
+///
+/// An existing file that is a symlink, is not a regular file, or grants
+/// any access to group or others is refused, not repaired: others may
+/// already have read it.
 pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
     let path = catalog_dir.join(FILE);
-    match fs::read_to_string(&path) {
-        Ok(text) => {
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            let p = path.display();
+            if meta.file_type().is_symlink() {
+                bail!("{p} is a symbolic link; delete it to create a new token");
+            }
+            if !meta.is_file() {
+                bail!("{p} is not a regular file; delete it to create a new token");
+            }
+            let mode = meta.permissions().mode() & 0o777;
+            if mode & 0o077 != 0 {
+                bail!(
+                    "{p} is accessible to other users (mode {mode:03o}), who may have read the token; \
+                     delete it to create a new one"
+                );
+            }
+            let text = fs::read_to_string(&path).with_context(|| format!("reading {p}"))?;
             let token = text.trim_end();
             if token.len() != 2 * BYTES || !token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
                 bail!("{} does not hold a valid token; delete it to create a new one", path.display());
@@ -63,7 +82,7 @@ pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
             fs::rename(&tmp, &path).with_context(|| format!("creating {}", path.display()))?;
             Ok(token)
         }
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        Err(e) => Err(e).with_context(|| format!("examining {}", path.display())),
     }
 }
 
