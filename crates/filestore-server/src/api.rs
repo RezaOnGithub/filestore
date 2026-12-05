@@ -451,6 +451,9 @@ async fn add_revision(State(h): State<Handle>, ApiPath(lineage): ApiPath<String>
                 let prov = match &b.suggestion {
                     Some(sid) => {
                         let s = advise::find(cat, sid)?;
+                        if !matches!(s.action, advise::Action::AddRevision { .. }) {
+                            return Err(Error::Invalid("that suggestion does not add a revision".into()));
+                        }
                         Some(advise::record_provenance(&tx, &s, None)?)
                     }
                     None => None,

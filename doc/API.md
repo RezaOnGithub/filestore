@@ -799,7 +799,7 @@ Body:
 | `blob` | string | Required. |
 | `label` | string \| null | Optional. |
 | `parents` | string[] | Optional: live revisions of this Lineage. |
-| `suggestion` | string | Optional: a currently offered suggestion this accepts (normally `add_revision`), recorded as provenance; 409 if no longer offered. |
+| `suggestion` | string | Optional: a currently offered `add_revision` suggestion this accepts, recorded as provenance (409 if no longer offered, 400 if of another type). The revision is made from the body as sent. |
 | `request_id` | string | Optional. |
 
 Response: `{"id": "rev_…"}`. 400 if the Lineage was removed or a parent is
