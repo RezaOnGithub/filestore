@@ -640,6 +640,10 @@ not replace the status, so last-known evidence stays visible.
   missing. A debug build reads `web/dist` at run time and serves only the
   API while it is missing. `serve --web DIR` serves the UI from `DIR`
   instead. Any path outside `/api` that names no file gets `index.html`.
+  Every UI response carries `Content-Security-Policy: frame-ancestors
+  'none'` and `X-Frame-Options: DENY`: the UI acts with the token stored
+  for its origin, and a page on another local port is the same site, so
+  it could otherwise frame the UI and lure clicks into it.
 * **Navigation state** lives in the URL hash, so reloads and back/forward
   work.
 * **Polling.** `useApi` refetches when its inputs change or when

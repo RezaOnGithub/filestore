@@ -1,17 +1,22 @@
 //! The web UI. A release build embeds `web/dist`; a debug build reads it
 //! from the source tree at run time; `--web DIR` serves another directory.
 //! Paths that name no file get `index.html`, so the UI loads at any path.
+//!
+//! No page may frame the UI: it acts with the token stored for its origin,
+//! and a page on another local port is the same site, so it could
+//! otherwise overlay a framed UI and lure clicks into it.
 
 use std::path::PathBuf;
 
 use axum::Router;
-use axum::http::{Method, StatusCode, Uri, header};
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 use tower_http::services::{ServeDir, ServeFile};
 
 /// `allow_missing` lets debug builds, tests, and clippy run without a built
-/// UI. A release build refuses to start without one (see `build.rs`).
+/// UI. A release build fails without one (see `build.rs`).
 #[derive(RustEmbed)]
 #[folder = "../../web/dist"]
 #[allow_missing = true]
@@ -21,7 +26,7 @@ const NOT_BUILT: &str = "the web UI is not built (run `npm run build` in web/)";
 
 /// A router whose fallback serves the UI, from `dir` if given.
 pub fn router(dir: Option<PathBuf>) -> Router {
-    match dir {
+    let router = match dir {
         Some(dir) => {
             let index = dir.join("index.html");
             if !index.exists() {
@@ -35,7 +40,15 @@ pub fn router(dir: Option<PathBuf>) -> Router {
             }
             Router::new().fallback(embedded)
         }
-    }
+    };
+    router.layer(map_response(forbid_framing))
+}
+
+async fn forbid_framing(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'none'"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    res
 }
 
 async fn embedded(method: Method, uri: Uri) -> Response {
