@@ -859,8 +859,10 @@ filesystem (`info.pending_root_change`), scans fail until the new identity
 is adopted: this starts a new identity epoch, after which earlier
 occurrences are history (IMPLEMENTATION.md 1.3). Response:
 `{"epoch": "epoch_…"}`. 409 when there is nothing to adopt: no scan has
-recorded the root's identity yet, or it matches the active epoch. 500 if
-the root cannot be opened.
+recorded the root's identity yet, or it matches the active epoch, as when
+the original root was put back. A pending change is then stale, and the
+409 also clears `info.pending_root_change`. 500 if the root cannot be
+opened.
 
 ### Settings
 

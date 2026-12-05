@@ -168,7 +168,9 @@ restores that keep the root's identity.
   a banner, and scans stay blocked until the user adopts the change.
 * **Adoption.** `scan::adopt_root_identity` appends a new epoch, recorded as
   an `adopt_root_identity` semantic operation. If the root returns to its
-  old identity, the pending change clears on the next scan.
+  old identity, the pending change clears on the next scan, or when an
+  adoption is requested: it finds nothing to adopt, answers 409, and
+  clears the stale pending change.
 * **Omitted:** candidate bindings, the reference view, the exception
   report, thresholds, and the explicit restore action.
 

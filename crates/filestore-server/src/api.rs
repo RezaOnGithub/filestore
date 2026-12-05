@@ -518,7 +518,20 @@ async fn adopt_root(State(h): State<Handle>) -> ApiResult {
         .call(move |w| {
             let root = w.cat.root().to_path_buf();
             let tx = catalog::atomic(&w.cat.conn)?;
-            let id = scan::adopt_root_identity(&tx, &root)?;
+            let id = match scan::adopt_root_identity(&tx, &root) {
+                Ok(id) => id,
+                Err(e @ Error::Conflict(_)) => {
+                    // Nothing to adopt: the root has its recorded identity
+                    // again (or never had one), so a pending change is
+                    // stale. Clear it after the savepoint rolls back, or the
+                    // clearing would be rolled back with it.
+                    drop(tx);
+                    catalog::delete_meta(&w.cat.conn, "pending_root_change")?;
+                    w.changed();
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            };
             let (public, ctx, ino): (String, String, i64) = tx.query_row(
                 "SELECT public_id, fs_context, root_ino FROM epochs WHERE id = ?1",
                 [id],

@@ -84,3 +84,29 @@ fn suggestions_of_another_type_are_refused_as_provenance() {
     assert_eq!(view["revisions"].as_array().unwrap().len(), 1, "{view}");
     assert_eq!(srv.get_json("/api/history")[0]["kind"], "create_lineage");
 }
+
+#[test]
+fn adopting_a_root_that_came_back_clears_the_pending_change() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, "inventory", "");
+    // Replace the root with a copy: the next scan fails and the change is
+    // pending.
+    let original = s.root.with_file_name("files.orig");
+    std::fs::rename(&s.root, &original).unwrap();
+    let cp = std::process::Command::new("cp").arg("-a").arg(&original).arg(&s.root).status().unwrap();
+    assert!(cp.success());
+    scan(&srv, "inventory", "");
+    let status = srv.get_json("/api/status");
+    assert_eq!(status["last_scan"]["outcome"], "failed", "{status}");
+    assert_eq!(status["info"]["pending_root_change"]["reason"], "root_replaced", "{status}");
+
+    // Put the original back: there is nothing to adopt, and nothing pending.
+    std::fs::remove_dir_all(&s.root).unwrap();
+    std::fs::rename(&original, &s.root).unwrap();
+    srv.authed("POST", "/api/root/adopt").send().assert_error(StatusCode::CONFLICT);
+    let status = srv.get_json("/api/status");
+    assert_eq!(status["info"]["pending_root_change"], Value::Null, "{status}");
+    assert_eq!(status["info"]["epochs"], 1);
+    assert_eq!(srv.get_json("/api/history"), json!([]));
+}
