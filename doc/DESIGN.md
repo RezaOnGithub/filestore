@@ -78,7 +78,8 @@ automatic history pruning to reduce database size.
 | Derived metadata      | An extractor's output attached to a Blob, such as a detected format, a perceptual fingerprint, or a thumbnail. Distinct from filesystem metadata, which belongs to observations.                                                                                |
 | Extractor             | A program that computes data from the bytes of a verified Blob, as a function of those bytes alone. It identifies itself by name, version, and configuration, and it suggests nothing. Formerly part of "analysis".                                             |
 | Extractor run         | One extractor identity executing within one scan. Every extractor output records its run.                                                                                                                                                                       |
-| Manifest              | A Blob whose content an extractor has rendered as JSON records that passed a registered schema.                                                                                                                                                                 |
+| Converter             | A registered Python script that runs as an extractor and renders a manifest in a format other than JSON or JSON Lines as JSON records.                                                                                                                          |
+| Manifest              | A Blob whose content a converter or a built-in JSON extractor has rendered as JSON records.                                                                                                                                                                     |
 | Link statement        | A submitted assertion that a manifest describes a set of Blobs, each named by Blob ID or by a verified path.                                                                                                                                                    |
 | Bundle                | A link statement that also fixes each file's relative path: a declared identity for a group of files whose layout must not change.                                                                                                                              |
 | Advisor               | A heuristic that reads the catalog and proposes suggestions for day-to-day operation. It reads no file content. Formerly called analyzer.                                                                                                                       |
@@ -598,11 +599,11 @@ An extractor attaches to the read of section 3.4 in one of two ways:
 - A streaming extractor consumes bytes in order, as the content hasher and the
   sample token do. The read loop feeds it the bytes it reads. Type sniffing and
   rendering a JSON manifest are of this kind.
-- A seeking extractor needs a file descriptor, as a thumbnailer or a format
-  converter does. It runs after the hash completes, on the same open handle,
-  before the final handle comparison. Its reads normally come from the page
-  cache. The Blob is known by then, so the extractor is skipped when a result
-  for its identity already exists.
+- A seeking extractor needs a file descriptor, as a thumbnailer or a converter
+  (section 12.1) does. It runs after the hash completes, on the same open
+  handle, before the final handle comparison. Its reads normally come from the
+  page cache. The Blob is known by then, so the extractor is skipped when a
+  result for its identity already exists.
 
 Outputs stay provisional until the read is accepted. They are committed in the
 same transaction as the content result and, like an admitted Blob under section
@@ -1472,7 +1473,7 @@ Examples:
 | A was verified earlier and B later at the same location.                            | "Review adding B as a revision after A in this Lineage."           |
 | Numbered files have fully recognized contents.                                      | "Review creating this proposed revision sequence."                 |
 | A file's bytes occur in several unrelated Lineages.                                 | "Choose the relevant Lineage before applying contextual metadata." |
-| Sidecar files sit beside same-named verified files and satisfy a registered schema. | "Review linking each sidecar to the file beside it."               |
+| Verified sidecar manifests sit beside same-named verified files.                    | "Review linking each sidecar to the file beside it."               |
 | An expected path of a bundle holds different content.                               | "Check this bundle; it is no longer intact."                       |
 
 An action specifies Inventory, Verify, or Check over selected files, a directory
@@ -1612,8 +1613,8 @@ the same transaction. Record creation, assignment changes, edge corrections,
 renames, and tombstones with enough prior and resulting values to explain and
 reverse an ordinary edit. Revision content identity is immutable; correcting
 that identity creates another revision and tombstones the erroneous one. Link
-statements, schema registrations, and extractor-run retractions are semantic
-operations too; section 12 defines them.
+statements, converter registrations, and extractor-run retractions are semantic
+operations too; sections 4.2 and 12 define them.
 
 Blobs and scanner history have no automatic garbage collection. An explicit
 purge is outside the first prototype; do not implement cascading deletion as a
@@ -1640,47 +1641,63 @@ preserved.
 Nothing in this section adds a file to the managed tree. Manifest files are read
 where they sit, and statements exist only in the catalog.
 
-### 12.1 Manifests and schemas
+### 12.1 Manifests and converters
 
-A manifest is a Blob whose content an extractor has rendered as JSON records and
-Filestore has validated against a registered schema. The file itself is plain:
-it carries no Filestore envelope and no Blob IDs.
+A manifest is a Blob whose content a converter or a built-in JSON extractor has
+rendered as JSON records. The file itself is plain: it carries no Filestore
+envelope and no Blob IDs.
 
 Rendering follows section 4.2. Two built-in extractors cover files that are
 already JSON: `json` renders a JSON document as one record, and `jsonl` renders
 JSON Lines as one record per line. A manifest in any other format is rendered by
-a converter that the user supplies and that runs as an extractor on the verified
-original. Filestore knows no manifest formats. Because the records are extractor
-output, they carry the extractor's identity and run, and section 4.2's rules for
-reproduction, conflicts, and corrections apply to them.
+a converter. Filestore knows no manifest formats. Because the records are
+extractor output, they carry the extractor's identity and run, and section 4.2's
+rules for reproduction, conflicts, and corrections apply to them. A re-run that
+renders different records is an `extractor_output_conflict`.
 
-A schema is a Blob holding a JSON Schema. The built-in `json-schema` extractor
-parses it and checks that it is a valid schema in the dialect Filestore pins.
-References to remote resources are rejected, not fetched. A user operation then
-registers the parsed schema under a name and version, which are unique as a
-pair. A later revision of a schema is registered under the same name with a new
-version.
+A converter is a Python script with PEP 723 inline metadata, run with `uv run`.
+It is a seeking extractor under section 4.2: it runs after the hash, on the same
+open handle, before the final handle comparison, with a deadline. It receives
+the verified file as an open, seekable descriptor, `/dev/fd/3`, and never as a
+path, so its output is a function of the bytes. It prints JSON Lines on standard
+output, one record per line, and exits with status 0 on success. A converter
+should declare its records as `pydantic` models and validate them before
+printing, and it should pin its dependency versions in the inline metadata so
+that its output stays reproducible. Neither is required.
 
-A Verify request marks a file target as a manifest by naming the extractor, its
-configuration, and a registered schema. When the read is accepted, every record
-is validated against that schema. Validation is all or nothing: if any record
-fails, no manifest is created, the file remains an ordinary Blob, and a
-diagnostic lists the failing records. The request is the durable record of the
-user's decision to treat the file as a manifest.
+Registering a converter is a logged user operation that carries the script's
+text. The catalog stores the text under a name and version, which are unique as
+a pair, and never changes it; a changed script is a new version. Filestore runs
+its stored copy, so every manifest traces to the exact script that produced it.
+A converter's extractor identity is its registered name and version together
+with the canonical configuration it runs with. Converters must be readable: a
+frontend lists the registered converters and shows their source, and a
+manifest's view leads to the script that rendered it.
 
-There is one manifest per Blob, extractor identity, and schema, and each has a
-public ID. A manifest that describes other manifests needs nothing special: a
-schema is a Blob, and a link may name any Blob, including a manifest.
+A Verify request marks a file target as a manifest by naming `json`, `jsonl`, or
+a registered converter by name and version, with its configuration. The request
+is the durable record of the user's decision to treat the file as a manifest.
 
-Store one row per record, with its data as SQLite JSONB. Every record of a
-schema passed the same validation, so a path such as `data ->> '$.taken_at'` is
-known to exist with the declared type. Paths use SQLite's syntax, which has keys
-and array indexes but no wildcards, filters, or recursive descent. Searching
-inside one record uses `json_each` or `json_tree`. A JSON Lines manifest makes
-each entry a row, so searching its entries is an ordinary filter. Indexes on
-chosen paths are an optimization and never change what is stored. SQLite limits
-a record to 1 GB and 1,000 levels of nesting by default; implementation sets
-lower operational limits.
+Validating the records is the converter's concern, as verifying a manifest's
+checksums is the submitter's (section 12.3). Filestore requires only that every
+record is valid JSON. Admission is all or nothing: if rendering fails, times
+out, or yields anything that is not a JSON record, no manifest is created, the
+file remains an ordinary Blob, and a diagnostic says why.
+
+There is one manifest per Blob and extractor identity, and each has a public ID.
+A manifest that describes other manifests needs nothing special: a link may name
+any Blob, including a manifest.
+
+Store one row per record, with its data as SQLite JSONB. The catalog does not
+guarantee that records rendered by two different converters share a shape.
+Records of one extractor identity are grouped by that identity. Paths such as
+`data ->> '$.taken_at'` use SQLite's syntax, which has keys and array indexes
+but no wildcards, filters, or recursive descent. Searching inside one record
+uses `json_each` or `json_tree`. A JSON Lines manifest makes each entry a row,
+so searching its entries is an ordinary filter. Indexes on chosen paths are an
+optimization and never change what is stored. SQLite limits a record to 1 GB and
+1,000 levels of nesting by default; implementation sets lower operational
+limits.
 
 Manifest records are a copy of what the manifest file says, kept in the catalog.
 Section 4.1 already treats the catalog as being as sensitive as the files.
@@ -1780,10 +1797,9 @@ evaluated against. Statements pass through the command acceptance layer of
 section 10.1, so a retried submission returns the original result.
 
 Every statement names its submitter. A tool identifies itself by name, version,
-and configuration, in the same form as an extractor identity; the tool that
-links a manifest is often the converter that rendered it. A frontend submitting
-on a user's behalf identifies itself the same way, as does an accepted advisor
-proposal.
+and configuration, in the same form as an extractor identity. A frontend
+submitting on a user's behalf identifies itself the same way, as does an
+accepted advisor proposal.
 
 #### Scope
 
@@ -1865,8 +1881,8 @@ length and enum checks, explicit referential actions, and transactional
 validation for graph invariants. Integer primary keys serve internal joins.
 Externally referenced roots, scans, observations, Blobs, Lineages, revisions,
 and tags have unique random 32-byte public IDs, as do queued scan requests,
-extractor runs, registered schemas, manifests, and link statements. Transient
-advisor suggestions do not require catalog-wide public IDs.
+extractor runs, manifests, and link statements. Transient advisor suggestions do
+not require catalog-wide public IDs.
 
 This schema describes the core catalog. Section 10.1's application witness
 ledger shares this database and its transactions but is specified separately by
@@ -2162,7 +2178,7 @@ report rather than substituting an older successful location result.
 
 ```text
 scan_extractions
-    id, request_id, target_id?, extractor_name, configuration, schema_id?
+    id, request_id, target_id?, extractor_name, configuration, converter_id?
 
 extractor_runs
     id, public_id, scan_id, extraction_id, extractor_name, extractor_version,
@@ -2171,13 +2187,11 @@ extractor_runs
 blob_derived_metadata
     id, blob_id, run_id, source_read_id, result_version, payload, created_at
 
-manifest_schemas
-    id, public_id, derived_metadata_id, name, version, semantic_operation_id,
-    created_at
+converters
+    id, name, version, script, semantic_operation_id, created_at
 
 manifests
-    id, public_id, blob_id, run_id, schema_id, record_count, source_read_id,
-    created_at
+    id, public_id, blob_id, run_id, record_count, source_read_id, created_at
 
 manifest_records
     id, manifest_id, ordinal, data
@@ -2185,11 +2199,14 @@ manifest_records
 
 `scan_extractions` belongs to a Verify request and records which extractors the
 user asked for. A row without `target_id` applies to every file the request
-reads in full; a row with one applies to that file target. `schema_id` is
-present exactly when the extraction renders a manifest, and it is the durable
-record of the decision to treat that file as a manifest. A run belongs to one
-scan and one requested extraction, and it adds the version that actually ran.
-Runs are owned by their scan and close with it under section 9.4.
+reads in full; a row with one applies to that file target. `converter_id` is
+present exactly when the extraction runs a registered converter, and it names
+the version to run. An extraction that names `json`, `jsonl`, or a converter
+renders a manifest, and it is the durable record of the decision to treat that
+file as a manifest. A run belongs to one scan and one requested extraction, and
+it adds the version that actually ran; a converter's run records its registered
+name and version. Runs are owned by their scan and close with it under section
+9.4.
 
 Every output references its run and the read that supplied its bytes. That read
 must have an accepted full-recognition result for the output's Blob,
@@ -2199,19 +2216,18 @@ result. They follow section 9.3: they are facts about recognized bytes and do
 not depend on the scan's publication.
 
 For one Blob and one extractor identity there is at most one derived-metadata
-record, and for one Blob, extractor identity, and schema at most one manifest.
-The identity is the run's name, version, and configuration, so enforce this by
-transactional validation. A run that reproduces an existing output inserts
-nothing. A run that produces a different one records an
-`extractor_output_conflict` diagnostic and inserts nothing for that Blob.
-`retracted_at` is set by a semantic operation and only affects default views.
+record and at most one manifest. The identity is the run's name, version, and
+configuration, so enforce this by transactional validation. A run that
+reproduces an existing output inserts nothing. A run that produces a different
+one records an `extractor_output_conflict` diagnostic and inserts nothing for
+that Blob. `retracted_at` is set by a semantic operation and only affects
+default views.
 
-A registered schema points at the derived-metadata record that the `json-schema`
-extractor produced for its Blob. `(name, version)` is unique, and a
-derived-metadata record is registered at most once. A manifest has
-`record_count` records with ordinals from zero; `(manifest_id, ordinal)` is
-unique. `data` is SQLite JSONB that passed the manifest's schema. A manifest is
-inserted with all of its records or not at all.
+A converter's `(name, version)` is unique, and its row is immutable. `script`
+holds the text that Filestore runs, and `semantic_operation_id` is the
+registration. A manifest has `record_count` records with ordinals from zero;
+`(manifest_id, ordinal)` is unique. `data` is SQLite JSONB holding one JSON
+record. A manifest is inserted with all of its records or not at all.
 
 Section 4.2 states the extractor contract and section 12.1 the manifest rules.
 These tables depend on Blobs, reads, and scans, and nothing in plumbing depends
@@ -2390,7 +2406,7 @@ or which conclusions are valid.
 | Transient suggestions with durable accepted actions        | Users retain control and accepted decisions retain their reviewed evidence.                            | A persistent proposal inbox, dismissal, or deferral is an optional frontend workflow.                                                      |
 | Advisors separate from extractors                          | Suggestions need no file access; derived metadata needs no heuristics.                                 | Derived metadata exists only for Blobs whose bytes an extractor has read.                                                                  |
 | Extractor output as a function of the bytes                | A result holds wherever the content is found, and a rerun can be checked against it.                   | Anything contextual needs a link statement; a nondeterministic extractor shows up as a conflict.                                           |
-| Plain manifest files with a mandatory schema               | Nothing is added to the managed tree, and every record of a kind has the same shape.                   | A schema must be written first; other formats need a converter.                                                                            |
+| Plain manifest files rendered by registered converters     | Nothing is added to the managed tree, and every manifest traces to the exact script that rendered it.  | Filestore checks only that records are JSON; records rendered by different converters need not share a shape.                              |
 | Link statements submitted as commands                      | Links are reviewable, replaceable as a whole, and kept in history.                                     | A statement is all or nothing, and a path must be verified and unchanged before it can be linked.                                          |
 | Bundles as declared tree identity                          | A frozen layout can be checked with the existing comparison report.                                    | Changes are detected, not prevented; the identity is declared by a user, never inferred.                                                   |
 | Complete retained history                                  | Supports explanation, correction, and later review.                                                    | History growth is accepted and is not a reason to discard evidence.                                                                        |
@@ -2425,10 +2441,10 @@ Implement in this order:
 4. Lineages, revision graphs, scoped tags, semantic change history, and reviewed
    advisor proposals with provenance attached to accepted user actions.
 5. Extractor identities, runs, and derived metadata, with the built-in JSON
-   extractors. Registered schemas and validated manifests. Link statements with
-   path resolution, replacement, and withdrawal. Bundles and their comparison
-   report. This step depends on the read loop of step 1, the occurrences of step
-   2, the comparison report of step 3, and the semantic operations of step 4.
+   extractors. Registered converters and manifests. Link statements with path
+   resolution, replacement, and withdrawal. Bundles and their comparison report.
+   This step depends on the read loop of step 1, the occurrences of step 2, the
+   comparison report of step 3, and the semantic operations of step 4.
 
 Required acceptance cases include:
 
@@ -2587,10 +2603,14 @@ Required acceptance cases include:
 - Retracting a run removes its results from default views and deletes nothing. A
   newer extractor version adds results that become the default.
 - Marking a file as a manifest adds no file to the managed tree and leaves the
-  manifest file untouched. One failing record creates no manifest and leaves an
-  ordinary Blob with a diagnostic. A JSON Lines file yields one record per line.
-  A manifest in another format is rendered by a converter running as an
-  extractor on the verified original.
+  manifest file untouched. A JSON Lines file yields one record per line. A
+  manifest in another format is rendered by a registered converter, which
+  receives the verified original as a descriptor and never as a path.
+- A converter that fails, times out, or prints a line that is not JSON creates
+  no manifest and leaves an ordinary Blob with a diagnostic. Records from two
+  converters are accepted even when their shapes differ.
+- Registering a changed script creates a new converter version and leaves the
+  earlier one unchanged. A manifest leads to the exact script that rendered it.
 - A link statement that names every file by Blob ID is accepted without
   consulting any filesystem evidence. A statement never reads the filesystem.
 - A path line resolves only to a verified occurrence that later evidence leaves
@@ -2627,11 +2647,11 @@ validation (including how filesystem identity is read), native metadata
 encodings, traversal resource limits, SQLite DDL and migrations (including
 closure enforcement), and the UI and score curve for verification freshness and
 mixed evidence. For extractors and manifests it includes extractor discovery,
-process isolation, and time limits, the pinned JSON Schema dialect, operational
-size limits for records and manifests, and the text forms of public IDs and of
-path components that are not valid UTF-8. Storage of large extractor outputs and
-running an extractor outside a scan are not yet designed. Command-layer
-implementation also specifies witness issuance and encoding, payload comparison,
-and the application ledger under section 10.1's transaction and retry contract.
-These must implement the evidence rules above; they are not permission to treat
-unknown content as recognized or uncovered directories as empty.
+process isolation, and time limits, operational size limits for records and
+manifests, and the text forms of public IDs and of path components that are not
+valid UTF-8. Storage of large extractor outputs and running an extractor outside
+a scan are not yet designed. Command-layer implementation also specifies witness
+issuance and encoding, payload comparison, and the application ledger under
+section 10.1's transaction and retry contract. These must implement the evidence
+rules above; they are not permission to treat unknown content as recognized or
+uncovered directories as empty.
