@@ -55,11 +55,31 @@ need no token.
   header holding the token is still 401. Tokens are compared in constant
   time. The server does not check `Host`.
 
-So requests from other origins, DNS rebinding and pages on other local
-ports included, and other local users cannot use the API unless they can
-read the token file, the startup output of `serve`, or the browser's
-storage for the UI's origin. The token never appears in served HTML or
-JavaScript, in logs, or in an API response.
+The token never appears in served HTML or JavaScript, in logs, or in an
+API response. Every response of the UI carries
+`Content-Security-Policy: frame-ancestors 'none'` and
+`X-Frame-Options: DENY`, so no other page can frame it.
+
+What this protects, and its limits:
+
+* **It stops** requests from any other origin in the user's browser
+  (other sites, DNS-rebinding host names, pages on other local ports) and
+  any local client that cannot read the token. That is the threat it is
+  designed for; against other local accounts it is best-effort.
+* **The token can be read** from the token file, the startup output of
+  `serve`, the browser's storage for the UI's origin, and the browser's
+  history, which records the URL originally opened even though the UI
+  removes the token from the address bar.
+* **Known limit of the prototype.** The token is stable across restarts,
+  and an open UI tab keeps polling. A local user who can listen on the
+  server's port while `serve` is stopped receives the token from an open
+  tab's requests, or can serve their own page under that origin on the
+  next visit. Deleting `<catalog>/token` rotates the token at the next
+  start.
+* **The catalog directory must be private** to its owner: whoever can
+  read it reads the catalog itself, without the API. New catalogs are
+  created with mode 0700, and opening one that others can access prints
+  a warning.
 
 ### Requests and responses
 

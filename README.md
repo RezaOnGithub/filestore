@@ -29,18 +29,29 @@ target/release/filestore serve --catalog ~/filestore-catalog --root ~/Documents
   serve only the API while it is missing.
 * `--root` is only needed the first time; it creates the catalog. The catalog
   directory must be **outside** the root, and vice versa.
-* **Access token.** The API answers only requests that carry a token, so
-  that neither web pages from other sites or other local ports nor other
-  users of the machine can use it, unless they can read the token file or
-  your browser's storage for this address. `serve` creates the token on
-  first start in `<catalog>/token`, readable only by you, and prints the
-  URL to open. The UI takes the token from that URL, keeps it in the
-  browser's local storage for this address, and removes it from the
-  address bar; later the plain address works, also after a restart,
-  because the token stays the same. Delete the file to get a new token at
-  the next start. Other tools send `Authorization: Bearer <token>` with
-  the token from that file; the API is described in
-  [doc/API.md](doc/API.md).
+* **Access token.** The API answers only requests that carry a token.
+  `serve` creates it on first start in `<catalog>/token`, readable only by
+  you, and prints the URL to open. The UI takes the token from that URL,
+  keeps it in the browser's local storage for this address, and removes
+  it from the address bar; later the plain address works, also after a
+  restart, because the token stays the same. Other tools send
+  `Authorization: Bearer <token>` with the token from that file; the API
+  is described in [doc/API.md](doc/API.md).
+  * *What it stops:* requests from any other origin in your browser (other
+    sites, DNS-rebinding host names, pages on other local ports) and any
+    local program that cannot read the token. Against other accounts on
+    the machine the protection is best-effort.
+  * *Where the token can be read:* the token file, the startup output of
+    `serve`, the browser's storage for this address, and the browser's
+    history, which keeps the URL you first opened even though the UI
+    removes the token from the address bar.
+  * *A known limit:* the token stays the same across restarts, and an open
+    UI tab keeps polling. Another local user who listens on the server's
+    port while `serve` is stopped receives the token from an open tab's
+    requests, or can serve their own page at that address on your next
+    visit. Delete `<catalog>/token` to get a new token at the next start.
+  * Keep the catalog directory private to you (`chmod 700`). New catalogs
+    are, and `filestore` warns when one is not.
 * The scanner only reads: it never modifies, moves, or deletes your files.
   The catalog is as sensitive as the files, though: it holds paths, sizes,
   content digests, and tags.

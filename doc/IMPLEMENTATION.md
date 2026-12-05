@@ -555,7 +555,7 @@ ID suffices.
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
 | Wall-clock jumps | Ordering uses publication sequence and event order, never time. | Only displayed ages and overdue status are affected. |
-| Access to the API | The server binds `127.0.0.1` by default, and every `/api` request must carry the access token as `Authorization: Bearer`. Tools read it from `<catalog>/token` (mode 0600); the web UI takes it from the URL that `serve` prints and keeps it in the browser's localStorage for its origin. No cookie is used, and `Host` is not checked. | Requests from other origins, DNS rebinding and pages on other local ports included, and other local users cannot use the API unless they can read the token file, the startup output, or the browser's storage for the UI's origin. There is no TLS and there are no accounts: do not expose the port. The catalog is as sensitive as the files (§4.1). |
+| Access to the API | The server binds `127.0.0.1` by default, and every `/api` request must carry the access token as `Authorization: Bearer`. Tools read it from `<catalog>/token` (mode 0600); the web UI takes it from the URL that `serve` prints and keeps it in the browser's localStorage for its origin. No cookie is used, the UI cannot be framed, and `Host` is not checked. | Stops requests from any other origin in the user's browser (other sites, DNS-rebinding host names, pages on other local ports) and any local client that cannot read the token. That is the threat model; against other local accounts the protection is best-effort. The token can be read from the token file, the startup output, the browser's storage for the UI's origin, and the browser's history (the URL first opened). Known limit: the token is stable across restarts and an open tab keeps polling, so a local user who listens on the port while `serve` is stopped receives it, or can serve their own page under that origin on the next visit; deleting `<catalog>/token` rotates it. The catalog directory must be private (see "Who can read the catalog" above). There is no TLS and there are no accounts: do not expose the port. The catalog is as sensitive as the files (§4.1). |
 
 ---
 
@@ -617,7 +617,10 @@ not replace the status, so last-known evidence stays visible.
   none. There is deliberately no cookie: browsers send a cookie to every
   port of its host and attach it to requests that pages of other sites
   make, so it would reach other local servers and let pages on other
-  ports act on the API.
+  ports act on the API. The threat model is other origins in the user's
+  own browser; against other local accounts the protection is
+  best-effort, and 2.4 lists where the token can be read and the known
+  limit of a stable token.
 * **Errors.** Every non-2xx response under `/api` has the body
   `{"error": "<message>"}` and `content-type: application/json`. Handler
   errors map `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
@@ -720,6 +723,7 @@ not replace the status, so last-known evidence stays visible.
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
 | Request body | 2 MiB at most (Axum's default) | `axum::extract::DefaultBodyLimit` |
 | Access token | 256 bits, hex, in `<catalog>/token`; the UI's copy in `localStorage` key `filestore.token` | `filestore-server/src/auth.rs`, `web/src/api.ts` |
+| Catalog directory | created with mode 0700; a warning when group or others have access | `catalog.rs`, `filestore-server/src/main.rs` |
 
 ## 5. Measured performance
 

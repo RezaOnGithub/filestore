@@ -106,9 +106,12 @@ scenarios.
   `<catalog>/token` as `Authorization: Bearer <token>`
   (`filestore-server/src/auth.rs`). The UI takes it from the `#token=`
   fragment of the URL `serve` prints and keeps it in localStorage
-  (`web/src/api.ts`). Static files need none. Never accept a cookie or any
-  other credential a browser attaches by itself, and never put the token
-  in served files, logs, or API responses.
+  (`web/src/api.ts`) once the server has accepted it. Static files need
+  none, and every UI response forbids framing (`web.rs`). Never accept a
+  cookie or any other credential a browser attaches by itself, and never
+  put the token in served files, logs, or API responses. The threat model
+  is other origins in the user's browser; README and doc/API.md state the
+  limits, so keep their claims to what the code provides.
 * **Paths.** Root-relative byte strings in the database. At the API
   boundary use `pathenc` (lossless `%XX` text form). `""` is the root.
 * **Statuses.** Evidence statuses are computed once, in `query.rs`
