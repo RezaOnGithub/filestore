@@ -87,7 +87,7 @@ The message is meant for people; do not parse it.
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
 | 413 | The body is larger than 2 MiB. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON. |
 | 500 | A database or I/O failure inside the server. |
@@ -298,7 +298,7 @@ why. Otherwise, a scan that failed on an integrity error included, it is:
 | `gaps` | integer | Number of gaps. |
 | `gaps_by_code` | object | [Gap code](#gap-codes) → count. |
 | `targets` | object[] | Per requested target: its `path`, `kind`, `depth` (omitted when unlimited), `status` (a [target status](#target-statuses)), and `reason` (omitted unless the target failed or was not started). |
-| `cancelled` | boolean | The user cancelled the scan. |
+| `cancelled` | boolean | The scan noticed a cancellation and stopped early (see [cancel](#post-apiscansidcancel)). |
 
 ### Scan
 
@@ -394,15 +394,24 @@ States: `queued`, `running`, `closed`. Outcomes of closed scans:
 | Outcome | Published | |
 | --- | --- | --- |
 | `succeeded` | yes | No gaps. |
-| `finished_with_gaps` | yes | Some requested work is missing; see `gaps_by_code`. A cancelled running scan ends this way. |
+| `finished_with_gaps` | yes | Some requested work is missing; see `gaps_by_code`. A running scan that notices a cancellation ends this way. |
 | `failed` | no | Fatal error or integrity error; see `error`. |
 | `cancelled` | no | Cancelled before it started. |
 | `abandoned` | no | The server exited while it ran; recorded at the next start. |
 
 #### Target statuses
 
-`done`, `finished_with_gaps`, `failed` (the target itself could not be
-resolved; see `reason`), `not_started` (the scan was cancelled first).
+* `done`: the scanner stopped working on the target and recorded no gap
+  while it did.
+* `finished_with_gaps`: the same, with at least one gap.
+* `failed`: the target itself could not be resolved; see `reason`.
+* `not_started`: the scan was cancelled before it began the target.
+
+In a cancelled scan (`summary.cancelled`), the target being worked on
+when the cancellation was noticed stopped early, yet reports `done` or
+`finished_with_gaps`: the `cancelled` gap belongs to the scan, not to
+the target. Only the scan's `cancelled` flag says that its work is
+incomplete.
 
 #### Gap codes
 
@@ -667,11 +676,19 @@ a `target_unresolved` gap.
 
 No body. Never waits for the worker. Response `{"cancelled": "<result>"}`
 with a [cancellation result](#cancellation-results); `not_found` (still
-200) when the scan is neither running nor queued. A running scan stops
-before its next file or directory, publishes what it finished as
-`finished_with_gaps`, and records a `cancelled` gap; the file being read
-is finished first. A queued scan is closed as `cancelled` when its turn
-comes.
+200) when the scan is neither running nor queued. A queued scan is closed
+as `cancelled` when its turn comes.
+
+`running` means that the request was recorded, not that the scan will
+stop. The scanner looks for a cancellation only between steps: before
+each target, each directory listing, each file of a listing, and each
+read attempt; the file being read is finished first. When it notices the
+cancellation, it stops, publishes what it finished as
+`finished_with_gaps`, sets `summary.cancelled`, and records a `cancelled`
+gap. A scan that reaches its end without passing such a point, for
+example when the request arrives while it reads its last file, finishes
+as if it had not been cancelled: possibly `succeeded`, with no
+`cancelled` gap.
 
 ### Suggestions
 
