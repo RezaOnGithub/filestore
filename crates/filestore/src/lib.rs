@@ -17,6 +17,7 @@ pub mod query;
 pub mod sample;
 pub mod scan;
 pub mod semantic;
+pub mod tool;
 
 pub use catalog::Catalog;
 pub use error::{Error, Result};
