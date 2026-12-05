@@ -550,6 +550,7 @@ ID suffices.
 | --- | --- | --- |
 | Root configured through a symlink | `init` canonicalizes it; the catalog stores the resolved directory, relative to the catalog directory. | Re-pointing the symlink later does not change the catalog's root. |
 | Catalog inside the root, or the root inside the catalog | Rejected at `init`. | Catalog files are never scanned as archive content. |
+| Who can read the catalog | `init` creates the catalog directory with mode 0700. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
 | Two catalogs on one root | Allowed; each has its own lock. | Read-only scanning means they do not interfere. |
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |

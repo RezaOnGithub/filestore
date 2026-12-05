@@ -7,6 +7,7 @@ mod worker;
 
 use std::net::SocketAddr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -72,6 +73,7 @@ fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Init { catalog, root } => {
             Catalog::init(&catalog, &root)?;
+            warn_if_exposed(&catalog)?;
             println!("initialized {} for root {}", catalog.display(), root.display());
             Ok(())
         }
@@ -88,7 +90,7 @@ fn main() -> Result<()> {
             depth,
         } => cli_scan(&catalog, &operation, &paths, depth),
         Cmd::Rebuild { catalog } => {
-            let cat = Catalog::open(&catalog)?;
+            let cat = open_catalog(&catalog)?;
             let before = project::snapshot(&cat.conn)?;
             let t = Instant::now();
             project::rebuild(&cat.conn)?;
@@ -102,7 +104,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Suggest { catalog } => {
-            let cat = Catalog::open(&catalog)?;
+            let cat = open_catalog(&catalog)?;
             for s in advise::suggestions(&cat)? {
                 println!("[{}] {} ({} evidence item(s))", s.advisor, s.title, s.evidence_total);
                 println!("    {}", s.reason);
@@ -113,6 +115,32 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Open a catalog, warning if other users can read it.
+fn open_catalog(dir: &Path) -> Result<Catalog> {
+    let cat = Catalog::open(dir)?;
+    warn_if_exposed(cat.dir())?;
+    Ok(cat)
+}
+
+/// A new catalog directory is private (mode 0700), but an existing one may
+/// not be. Say so; existing catalogs keep working, and nothing is changed.
+fn warn_if_exposed(dir: &Path) -> Result<()> {
+    let mode = std::fs::metadata(dir)
+        .with_context(|| format!("examining {}", dir.display()))?
+        .permissions()
+        .mode()
+        & 0o777;
+    if mode & 0o077 != 0 {
+        eprintln!(
+            "warning: the catalog directory {} is accessible to other users (mode {mode:03o}), who can read \
+             its paths, sizes, tags, and content digests; run `chmod 700 {}`",
+            dir.display(),
+            dir.display()
+        );
+    }
+    Ok(())
 }
 
 struct CliHooks(std::cell::Cell<Instant>);
@@ -135,7 +163,7 @@ impl Hooks for CliHooks {
 }
 
 fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u32>) -> Result<()> {
-    let cat = Catalog::open(catalog)?;
+    let cat = open_catalog(catalog)?;
     let operation = Operation::parse(operation)?;
     let mut targets = Vec::new();
     for p in paths {
@@ -184,7 +212,7 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
     } else if root.is_some() {
         eprintln!("note: --root is ignored; the catalog already has a root");
     }
-    let cat = Catalog::open(&catalog)?;
+    let cat = open_catalog(&catalog)?;
     if cat.recovered > 0 {
         eprintln!("recovered {} interrupted scan(s) as abandoned", cat.recovered);
     }

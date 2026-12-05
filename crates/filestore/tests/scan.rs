@@ -292,6 +292,16 @@ fn interrupted_scan_is_abandoned_on_reopen() {
 }
 
 #[test]
+fn a_new_catalog_directory_is_private() {
+    let e = env();
+    assert_eq!(fs::metadata(e.cat.dir()).unwrap().permissions().mode() & 0o777, 0o700);
+    // Missing parents are created too; only the catalog itself is private.
+    let nested = e.cat.dir().with_file_name("a/b/catalog");
+    Catalog::init(&nested, &e.root).unwrap();
+    assert_eq!(fs::metadata(&nested).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
+#[test]
 fn a_second_process_cannot_open_the_catalog() {
     let e = env();
     assert!(Catalog::open(e.cat.dir()).is_err());

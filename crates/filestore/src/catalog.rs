@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -33,9 +34,18 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Create a new catalog in `dir` for the scan root `root`.
+    /// Create a new catalog in `dir` for the scan root `root`. A new
+    /// catalog directory is private to its owner (mode 0700): the catalog
+    /// holds paths, sizes, tags, and digests, and the access token.
     pub fn init(dir: &Path, root: &Path) -> Result<()> {
-        fs::create_dir_all(dir).map_err(|e| Error::io(format!("creating {}", dir.display()), e))?;
+        let creating = |e| Error::io(format!("creating {}", dir.display()), e);
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent).map_err(creating)?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(creating(e)),
+            _ => {}
+        }
         let dir = dir
             .canonicalize()
             .map_err(|e| Error::io(format!("resolving {}", dir.display()), e))?;

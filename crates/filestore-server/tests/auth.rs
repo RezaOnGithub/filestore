@@ -176,6 +176,27 @@ fn an_unsafe_token_file_is_refused_not_repaired() {
 }
 
 #[test]
+fn an_exposed_catalog_directory_is_reported_not_changed() {
+    let s = scratch();
+    let catalog = s.catalog.to_str().unwrap();
+    let out = cli(&["init", "--catalog", catalog, "--root", s.root.to_str().unwrap()]);
+    assert_eq!(fs::metadata(&s.catalog).unwrap().permissions().mode() & 0o777, 0o700);
+    let quiet = cli(&["rebuild", "--catalog", catalog]);
+    for o in [&out, &quiet] {
+        assert!(!String::from_utf8_lossy(&o.stderr).contains("warning"), "{o:?}");
+    }
+
+    // An existing catalog that others can read still works, with a warning.
+    fs::set_permissions(&s.catalog, fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [["rebuild", "--catalog", catalog], ["suggest", "--catalog", catalog]] {
+        let err = String::from_utf8_lossy(&cli(&args).stderr).into_owned();
+        assert!(err.contains("accessible to other users (mode 755)"), "{err}");
+        assert!(err.contains(&format!("chmod 700 {}", s.catalog.canonicalize().unwrap().display())), "{err}");
+    }
+    assert_eq!(fs::metadata(&s.catalog).unwrap().permissions().mode() & 0o777, 0o755);
+}
+
+#[test]
 fn only_serve_creates_the_token() {
     let s = scratch();
     let catalog = s.catalog.to_str().unwrap();
