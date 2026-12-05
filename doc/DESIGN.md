@@ -610,14 +610,33 @@ same transaction as the content result and, like an admitted Blob under section
 9.3, do not depend on the scan's publication. A failed or timed-out extractor
 leaves the content result intact, produces no output, and records a diagnostic.
 
+**External programs.** An extractor may run an external program: a mainstream
+tool such as `ffmpeg`, `pdftoppm`, or ImageMagick, or a converter under section
+12.1. The child receives the open, seekable descriptor of the verified file and
+never its path. It runs with a deadline and without a sandbox, because the
+prototype assumes a well-equipped, non-adversarial host. A missing tool is a
+diagnostic and no output; it never fails the content result. Where a job would
+need an obscure tool, prefer a `uv`-run script with PEP 723 metadata that uses
+established Python libraries over a niche or hand-rolled dependency.
+
+**Thumbnails.** A thumbnail is derived metadata from a seeking extractor, which
+runs only when a Verify request names it and never by default. An image is
+scaled. A PDF gives its first page, through `pdftoppm`. A media file gives its
+embedded cover image when it has one and otherwise a frame grab, both through
+`ffmpeg`. A user can choose to show another Blob's thumbnail instead, under
+section 11.
+
 **Roles.** Extractors and advisors are separate. An extractor reads file content
 and produces data about one Blob; it suggests nothing. An advisor reads the
 catalog and proposes actions; it reads no file content. Only extractors and
 scans access the managed tree.
 
-Storage of large outputs such as thumbnails, and running an extractor outside a
-scan to backfill existing Blobs, are not yet designed. [IDEAS.md](IDEAS.md)
-holds the current proposals.
+A large output such as a thumbnail is a file in the catalog directory, named by
+Blob ID and never by content digest, and its derived-metadata record refers to
+it. Like the rest of the catalog, it is inside the privacy boundary of section
+4.1. Running an extractor outside a scan is not yet designed, and
+[IDEAS.md](IDEAS.md) holds the proposal. A Blob verified before an extractor
+existed gets its output from a later Verify that names the extractor.
 
 ## 5. What a Scan Requests and What It Proves
 
@@ -1475,6 +1494,7 @@ Examples:
 | A file's bytes occur in several unrelated Lineages.                                 | "Choose the relevant Lineage before applying contextual metadata." |
 | Verified sidecar manifests sit beside same-named verified files.                    | "Review linking each sidecar to the file beside it."               |
 | An expected path of a bundle holds different content.                               | "Check this bundle; it is no longer intact."                       |
+| A link statement gives a verified image the role `thumbnail`.                       | "Review showing it as the thumbnail of the other linked files."    |
 
 An action specifies Inventory, Verify, or Check over selected files, a directory
 scope, or the entire root. An advisor may group related unresolved items into
@@ -1608,13 +1628,24 @@ prototype uses exact, case-sensitive Unicode names for semantic tags, with one
 root per hierarchy and unique sibling names. Reject cycles and cross-hierarchy
 reparenting. These semantic name rules are separate from filesystem byte names.
 
+A thumbnail override is a semantic record about a Blob, kept alongside its tags.
+A user operation sets that the thumbnail shown for Blob X comes from Blob Y,
+which it names by Blob ID; nothing is uploaded. Display uses Y's thumbnail when
+X has an override, and X's own thumbnail otherwise. The override attaches to
+content, so every occurrence of X shares it. It keeps working after Y's file
+leaves the tree, because Y's thumbnail is stored in the catalog under Y's Blob
+ID (section 4.2). Clearing the override restores X's derived thumbnail. An
+override is not derived metadata, because it is not a function of X's bytes. An
+advisor may propose one, for example from a link whose `role` is `thumbnail`.
+
 Semantic operations update a current projection and append a change record in
 the same transaction. Record creation, assignment changes, edge corrections,
 renames, and tombstones with enough prior and resulting values to explain and
 reverse an ordinary edit. Revision content identity is immutable; correcting
-that identity creates another revision and tombstones the erroneous one. Link
-statements, converter registrations, and extractor-run retractions are semantic
-operations too; sections 4.2 and 12 define them.
+that identity creates another revision and tombstones the erroneous one. Setting
+and clearing a thumbnail override are semantic operations, as are link
+statements, converter registrations, and extractor-run retractions, which
+sections 4.2 and 12 define.
 
 Blobs and scanner history have no automatic garbage collection. An explicit
 purge is outside the first prototype; do not implement cascading deletion as a
@@ -2320,6 +2351,9 @@ lineage_tag_assignments
 revision_tag_assignments
     revision_id, hierarchy_id, tag_id, assigned_at
 
+blob_thumbnail_overrides
+    blob_id, thumbnail_blob_id, assigned_at
+
 semantic_operations
     id, public_id, operation_kind, actor, created_at
 
@@ -2343,6 +2377,11 @@ references ensuring the selected tag belongs to that hierarchy. Tag parentage
 stays within a hierarchy. Enforce one root explicitly, including the null-parent
 case, and prevent cycles. Tombstoned names and IDs remain reserved in the first
 prototype to avoid ambiguous reuse.
+
+`blob_thumbnail_overrides` has at most one row per Blob, and clearing an
+override deletes it; the semantic change keeps its before value. Both columns
+reference Blobs, not files, so the override survives the loss of every
+occurrence of either Blob.
 
 Revision-parent pairs are unique. Transactional graph validation rejects
 self-edges, cycles, and cross-Lineage edges. A source marked as an exact
@@ -2425,6 +2464,7 @@ or which conclusions are valid.
 | Transient suggestions with durable accepted actions        | Users retain control and accepted decisions retain their reviewed evidence.                            | A persistent proposal inbox, dismissal, or deferral is an optional frontend workflow.                                                      |
 | Advisors separate from extractors                          | Suggestions need no file access; derived metadata needs no heuristics.                                 | Derived metadata exists only for Blobs whose bytes an extractor has read.                                                                  |
 | Extractor output as a function of the bytes                | A result holds wherever the content is found, and a rerun can be checked against it.                   | Anything contextual needs a link statement; a nondeterministic extractor shows up as a conflict.                                           |
+| Mainstream external tools without a sandbox                | Thumbnails and conversions use established decoders and libraries.                                     | Assumes a well-equipped, non-adversarial host; a missing tool means no output for that extractor.                                          |
 | Plain manifest files rendered by registered converters     | Nothing is added to the managed tree, and every manifest traces to the exact script that rendered it.  | Filestore checks only that records are JSON; records rendered by different converters need not share a shape.                              |
 | Link statements submitted as commands                      | Links are reviewable, replaceable as a whole, and kept in history.                                     | A statement is all or nothing, and a path must be verified and unchanged before it can be linked.                                          |
 | Bundles as declared tree identity                          | A frozen layout, with or without a manifest, can be checked with the existing comparison report.       | Changes are detected, not prevented; the identity is declared by a user, never inferred.                                                   |
@@ -2630,6 +2670,12 @@ Required acceptance cases include:
   converters are accepted even when their shapes differ.
 - Registering a changed script creates a new converter version and leaves the
   earlier one unchanged. A manifest leads to the exact script that rendered it.
+- A thumbnail is computed only for a Verify that names its extractor. A missing
+  external tool records a diagnostic and produces no output, and the content
+  result stands.
+- A thumbnail override for Blob X shows Y's thumbnail at every occurrence of X,
+  keeps working after Y's file leaves the tree, and records its before and
+  after values. Clearing it restores X's derived thumbnail.
 - A link statement that names every file by Blob ID is accepted without
   consulting any filesystem evidence. A statement never reads the filesystem.
 - A path line resolves only to a verified occurrence that later evidence leaves
@@ -2669,12 +2715,11 @@ parameters, freezing shared protocol test vectors, supported filesystem
 validation (including how filesystem identity is read), native metadata
 encodings, traversal resource limits, SQLite DDL and migrations (including
 closure enforcement), and the UI and score curve for verification freshness and
-mixed evidence. For extractors and manifests it includes extractor discovery,
-process isolation, and time limits, operational size limits for records and
-manifests, and the text forms of public IDs and of path components that are not
-valid UTF-8. Storage of large extractor outputs and running an extractor outside
-a scan are not yet designed. Command-layer implementation also specifies witness
-issuance and encoding, payload comparison, and the application ledger under
-section 10.1's transaction and retry contract. These must implement the evidence
-rules above; they are not permission to treat unknown content as recognized or
-uncovered directories as empty.
+mixed evidence. For extractors and manifests it includes extractor discovery and
+time limits, operational size limits for records and manifests, and the text
+forms of public IDs and of path components that are not valid UTF-8. Running an
+extractor outside a scan is not yet designed. Command-layer implementation also
+specifies witness issuance and encoding, payload comparison, and the application
+ledger under section 10.1's transaction and retry contract. These must implement
+the evidence rules above; they are not permission to treat unknown content as
+recognized or uncovered directories as empty.
