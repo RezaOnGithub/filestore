@@ -22,7 +22,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::extract;
+use crate::extract::{self, ExtractorRequest, MakeStream, Selected, StreamExtractor};
 use crate::fsx::{self, Kind, Meta};
 use crate::ids::{new_public_id, now_ms};
 use crate::pathenc;
@@ -90,6 +90,9 @@ pub struct Target {
 pub struct ScanRequest {
     pub operation: Operation,
     pub targets: Vec<Target>,
+    /// Extractors to run besides the default ones; Verify only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extractors: Vec<ExtractorRequest>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -167,15 +170,24 @@ pub fn submit(conn: &Connection, req: &ScanRequest, provenance_id: Option<i64>) 
     if req.targets.is_empty() {
         return Err(Error::Invalid("a scan needs at least one target".into()));
     }
+    if !req.extractors.is_empty() && req.operation != Operation::Verify {
+        // DESIGN.md §4.2: extractors run only in a Verify that names them.
+        return Err(Error::Invalid(format!(
+            "{} runs no extractors; only a verify request may name them",
+            req.operation.as_str()
+        )));
+    }
     let targets = normalize_targets(&req.targets)?;
+    let extractors = extract::select(&req.extractors)?;
     let public_id = new_public_id("scan");
     conn.execute(
-        "INSERT INTO scans (public_id, operation, targets, requested_at, provenance_id)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO scans (public_id, operation, targets, extractors, requested_at, provenance_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             public_id,
             req.operation.as_str(),
             serde_json::to_string(&targets)?,
+            serde_json::to_string(&extractors)?,
             now_ms(),
             provenance_id
         ],
@@ -365,15 +377,52 @@ struct Run<'a> {
     cancelled: bool,
     buf: Vec<u8>,
     batch: Option<Instant>,
+    extractors: Extractors,
+}
+
+/// The extractors that run on this scan's full reads: the default ones,
+/// and for Verify those its request names.
+#[derive(Default)]
+struct Extractors {
+    stream: Vec<(MakeStream, String)>,
+}
+
+impl Extractors {
+    fn new(selected: &[Selected]) -> Result<Extractors> {
+        let mut x = Extractors::default();
+        let defaults = extract::registry().iter().filter(|e| e.default).map(|e| Ok((e, (e.canonical)(&json!({}))?)));
+        let requested = selected.iter().map(|s| {
+            let e = extract::lookup(&s.name).ok_or_else(|| format!("unknown extractor {:?}", s.name))?;
+            Ok((e, s.config.clone()))
+        });
+        for r in defaults.chain(requested) {
+            let (e, config) = r.map_err(|m: String| Error::Invalid(m))?;
+            match e.make {
+                extract::Make::Stream(make) => x.stream.push((make, config)),
+            }
+        }
+        Ok(x)
+    }
+
+    /// Name, version, and configuration of each, for `scans.policy`.
+    fn identities(&self) -> Value {
+        self.stream
+            .iter()
+            .map(|(make, config)| {
+                let e = make(config);
+                json!({"name": e.name(), "version": e.version(), "config": e.config()})
+            })
+            .collect()
+    }
 }
 
 /// Execute a queued scan to completion.
 pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome> {
-    let (op, targets_json, state): (String, String, String) = conn
+    let (op, targets_json, selected_json, state): (String, String, String, String) = conn
         .query_row(
-            "SELECT operation, targets, state FROM scans WHERE id = ?1",
+            "SELECT operation, targets, extractors, state FROM scans WHERE id = ?1",
             [scan_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("scan {scan_id}")))?;
@@ -382,16 +431,17 @@ pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks)
     }
     let op = Operation::parse(&op)?;
     let targets: Vec<Target> = serde_json::from_str(&targets_json)?;
+    let selected: Vec<Selected> = serde_json::from_str(&selected_json)?;
     let policy = SamplePolicy::default();
     let policy_id = ensure_policy(conn, &policy)?;
-    let extractors: Vec<String> = extract::default_stream_extractors()
-        .iter()
-        .map(|e| format!("{}/{} {}", e.name(), e.version(), e.config()))
-        .collect();
+    let extractors = if op == Operation::Inventory { Ok(Extractors::default()) } else { Extractors::new(&selected) };
     let policy_json = json!({
         "retry_limit": RETRY_LIMIT,
         "sampling": if op == Operation::Inventory { Value::Null } else { policy.encoding().into() },
-        "extractors": if op == Operation::Verify || op == Operation::Check { extractors.into() } else { Value::Null },
+        "extractors": match &extractors {
+            Ok(x) if op != Operation::Inventory => x.identities(),
+            _ => Value::Null,
+        },
         "boundaries": "symlinks not followed; mounts not crossed",
     });
     let started = conn.execute(
@@ -402,6 +452,10 @@ pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks)
     if started == 0 {
         return Err(Error::Conflict(format!("scan {scan_id} is no longer queued")));
     }
+    let extractors = match extractors {
+        Ok(x) => x,
+        Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot run the requested extractors: {e}")),
+    };
     let mut progress = Progress {
         scan_id,
         operation: Some(op),
@@ -494,6 +548,7 @@ pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks)
         cancelled: false,
         buf: vec![0u8; READ_BUFFER],
         batch: None,
+        extractors,
     };
     let executed = run.execute(&targets, &root_meta).and_then(|r| {
         run.commit_batch()?;
@@ -1454,7 +1509,8 @@ impl Run<'_> {
             Plan::Full => None,
             Plan::Blocks(b) => Some(TokenHasher::new(&self.policy, meta.size, b)),
         };
-        let mut extractors = extract::default_stream_extractors();
+        let mut extractors: Vec<Box<dyn StreamExtractor>> =
+            self.extractors.stream.iter().map(|(make, config)| make(config)).collect();
         let mut buf = std::mem::take(&mut self.buf);
         let mut offset = 0u64;
         let mut error = None;

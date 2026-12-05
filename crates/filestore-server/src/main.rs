@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use filestore::scan::{self, Hooks, Operation, Progress, ScanRequest, Target, TargetKind};
+use filestore::extract::ExtractorRequest;
 use filestore::{Catalog, advise, pathenc, project};
 
 #[derive(Parser)]
@@ -56,6 +57,10 @@ enum Cmd {
         /// Descendant-directory levels for directory targets (default: unlimited).
         #[arg(long)]
         depth: Option<u32>,
+        /// Also run this extractor (verify only), with optional settings as
+        /// a JSON object, e.g. `thumbnail` or `thumbnail={"size":128}`.
+        #[arg(long = "extractor", value_name = "NAME[=SETTINGS]")]
+        extractors: Vec<String>,
     },
     /// Rebuild the occurrence projection from published scans.
     Rebuild {
@@ -88,7 +93,8 @@ fn main() -> Result<()> {
             operation,
             paths,
             depth,
-        } => cli_scan(&catalog, &operation, &paths, depth),
+            extractors,
+        } => cli_scan(&catalog, &operation, &paths, depth, &extractors),
         Cmd::Rebuild { catalog } => {
             let cat = open_catalog(&catalog)?;
             let before = project::snapshot(&cat.conn)?;
@@ -162,9 +168,18 @@ impl Hooks for CliHooks {
     }
 }
 
-fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u32>) -> Result<()> {
+fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u32>, extractors: &[String]) -> Result<()> {
     let cat = open_catalog(catalog)?;
     let operation = Operation::parse(operation)?;
+    let extractors = extractors
+        .iter()
+        .map(|arg| {
+            let (name, settings) = arg.split_once('=').unwrap_or((arg, "{}"));
+            let config = serde_json::from_str(settings)
+                .with_context(|| format!("the settings of --extractor {name} are not JSON: {settings}"))?;
+            Ok(ExtractorRequest { name: name.to_owned(), config })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut targets = Vec::new();
     for p in paths {
         let bytes = p.as_os_str().as_bytes();
@@ -184,7 +199,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             depth,
         });
     }
-    let r = scan::submit(&cat.conn, &ScanRequest { operation, targets }, None)?;
+    let r = scan::submit(&cat.conn, &ScanRequest { operation, targets, extractors }, None)?;
     let t = Instant::now();
     let out = scan::run(&cat.conn, cat.root(), r.id, &CliHooks(std::cell::Cell::new(Instant::now())))?;
     println!(

@@ -332,13 +332,14 @@ A scan request and its execution (`GET /api/scans`).
 | `public_id` | string | `scan_…` |
 | `operation` | operation | |
 | `targets` | Target[] | Normalized. |
+| `extractors` | object[] | The [extractors](#extractors) the request named, `{name, config}`, with `config` the canonical JSON text of the settings; `[]` when it named none. |
 | `state` | `"queued"` \| `"running"` \| `"closed"` | |
 | `outcome` | string \| null | A [scan outcome](#scan-states-and-outcomes) once closed. |
 | `requested_at` | integer | |
 | `started_at`, `finished_at` | integer \| null | |
 | `publication_seq` | integer \| null | Set when the scan was published (`succeeded` or `finished_with_gaps`). |
 | `summary` | object \| null | The [scan summary](#scan-summary). |
-| `policy` | object \| null | Set when it started: `retry_limit` (integer), `sampling` (policy name or null for Inventory), `extractors` (`"<name>/<version> <config>"` strings, or null for Inventory), `boundaries` (a sentence). |
+| `policy` | object \| null | Set when it started: `retry_limit` (integer), `sampling` (policy name or null for Inventory), `extractors` (null for Inventory), `boundaries` (a sentence). `extractors` lists the extractors that ran on the scan's full reads, the default ones and those the request named, as `{name, version, config}`: the identity under which their results are stored, `config` being canonical JSON text. |
 | `error` | string \| null | Why it failed, was cancelled before it started, or was abandoned. |
 | `scanner_version` | string \| null | |
 | `advisor` | string \| null | The advisor whose accepted suggestion requested the scan. |
@@ -490,6 +491,13 @@ holds it).
 `create_hierarchy`, `create_tag`, `rename_tag`, `assign_tag`,
 `create_lineage`, `add_revision`, `update_revision`, `remove_revision`,
 `rename_lineage`, `remove_lineage`, `adopt_root_identity`.
+
+### Extractors
+
+An extractor computes derived metadata from the bytes of a full read; its
+results appear in [Blob detail](#get-apiblobsid). `sniff` (the format)
+runs on every full read and cannot be requested. Others run only during
+the full reads of a `verify` request that names them in `extractors`.
 
 ### Cancellation results
 
@@ -674,14 +682,18 @@ Body:
 | --- | --- | --- |
 | `operation` | operation | Required. |
 | `targets` | Target[] | Required, at least one. |
+| `extractors` | object[] | Optional, `verify` only: extractors to run besides the default ones, each `{name, config}`. `name` is a request-only [extractor](#extractors); `config` (optional) is a JSON object of its settings, absent for the defaults. |
 | `request_id` | string | Optional; see [retries](#request-ids-and-retries). |
 
 Response: `{id, public_id}` of the queued scan. The scan runs when the
 worker reaches it; follow it with `GET /api/status` or
 `GET /api/scans/{id}`. While another scan runs, the request itself waits
-(see [above](#requests-while-a-scan-runs)). 400 for an invalid target.
-A target that does not exist is not an error here: the scan reports it as
-a `target_unresolved` gap.
+(see [above](#requests-while-a-scan-runs)). 400 for an invalid target, and
+for `extractors` that are not empty in a `check` or `inventory` request
+(Check runs no extractors, DESIGN.md §4.2), that name an unknown or a
+default extractor or one extractor twice, or whose settings the extractor
+refuses. A target that does not exist is not an error here: the scan
+reports it as a `target_unresolved` gap.
 
 #### `GET /api/scans/{id}`
 

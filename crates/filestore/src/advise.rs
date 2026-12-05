@@ -276,6 +276,7 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
         &ScanRequest {
             operation: *operation,
             targets: targets.clone(),
+            extractors: Vec::new(),
         },
         Some(prov),
     )?;

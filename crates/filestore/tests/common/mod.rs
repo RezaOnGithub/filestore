@@ -39,7 +39,7 @@ pub fn file(path: &str) -> Target {
 
 impl Env {
     pub fn scan_with(&self, operation: Operation, targets: Vec<Target>, hooks: &dyn Hooks) -> RunOutcome {
-        let r = scan::submit(&self.cat.conn, &ScanRequest { operation, targets }, None).unwrap();
+        let r = scan::submit(&self.cat.conn, &ScanRequest { operation, targets, extractors: Vec::new() }, None).unwrap();
         scan::run(&self.cat.conn, self.cat.root(), r.id, hooks).unwrap()
     }
 

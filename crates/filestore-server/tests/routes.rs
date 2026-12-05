@@ -86,6 +86,22 @@ fn suggestions_of_another_type_are_refused_as_provenance() {
 }
 
 #[test]
+fn only_a_verify_names_extractors() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    let extractors = json!([{"name": "thumbnail", "config": {"size": 128}}]);
+    for operation in ["check", "inventory"] {
+        let body = json!({"operation": operation, "targets": [{"path": "", "kind": "dir"}], "extractors": extractors});
+        let msg = srv.authed("POST", "/api/scans").json(&body).send().assert_error(StatusCode::BAD_REQUEST);
+        assert!(msg.contains("only a verify request"), "{msg}");
+    }
+    let body = json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "nope"}]});
+    let msg = srv.authed("POST", "/api/scans").json(&body).send().assert_error(StatusCode::BAD_REQUEST);
+    assert!(msg.contains("unknown extractor"), "{msg}");
+    assert_eq!(srv.get_json("/api/scans"), json!([]), "nothing was queued");
+}
+
+#[test]
 fn adopting_a_root_that_came_back_clears_the_pending_change() {
     let s = scratch();
     let srv = Server::start(&s);

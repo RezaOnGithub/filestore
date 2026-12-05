@@ -242,6 +242,8 @@ export interface ScanView {
   public_id: string;
   operation: Operation;
   targets: Target[];
+  /** Extractors the request named besides the default ones; `config` is canonical JSON text. */
+  extractors: { name: string; config: string }[];
   state: "queued" | "running" | "closed";
   outcome: string | null;
   requested_at: number;

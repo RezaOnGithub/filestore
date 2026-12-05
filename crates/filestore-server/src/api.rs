@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use filestore::scan::{self, Operation, ScanRequest, Target};
 use filestore::semantic::{self, NewRevision};
+use filestore::extract::ExtractorRequest;
 use filestore::{Error, advise, catalog, ledger, query};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -240,16 +241,19 @@ async fn scan_detail(State(h): State<Handle>, ApiPath(id): ApiPath<i64>) -> ApiR
 struct ScanBody {
     operation: Operation,
     targets: Vec<Target>,
+    #[serde(default)]
+    extractors: Vec<ExtractorRequest>,
     request_id: Option<String>,
 }
 
 async fn create_scan(State(h): State<Handle>, ApiJson(b): ApiJson<ScanBody>) -> ApiResult {
     ok(h
         .call(move |w| {
-            let payload = json!({"operation": b.operation, "targets": b.targets});
+            let payload = json!({"operation": b.operation, "targets": b.targets, "extractors": b.extractors});
             let req = ScanRequest {
                 operation: b.operation,
                 targets: b.targets,
+                extractors: b.extractors,
             };
             let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "submit_scan", &payload, |cat| {
                 scan::submit(&cat.conn, &req, None)

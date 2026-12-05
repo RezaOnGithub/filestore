@@ -1106,6 +1106,9 @@ pub struct ScanView {
     pub public_id: String,
     pub operation: String,
     pub targets: Value,
+    /// Extractors the request names besides the default ones:
+    /// `{name, config}` with `config` the canonical JSON text.
+    pub extractors: Value,
     pub state: String,
     pub outcome: Option<String>,
     pub requested_at: i64,
@@ -1122,7 +1125,7 @@ pub struct ScanView {
 
 const SCAN_SELECT: &str = "SELECT s.id, s.public_id, s.operation, s.targets, s.state, s.outcome, s.requested_at,
         s.started_at, s.finished_at, s.publication_seq, s.summary, s.policy, s.error, s.scanner_version,
-        p.advisor, json_extract(p.proposal, '$.title')
+        p.advisor, json_extract(p.proposal, '$.title'), s.extractors
     FROM scans s LEFT JOIN action_provenance p ON p.id = s.provenance_id";
 
 fn scan_row(r: &Row) -> rusqlite::Result<ScanView> {
@@ -1132,6 +1135,7 @@ fn scan_row(r: &Row) -> rusqlite::Result<ScanView> {
         public_id: r.get(1)?,
         operation: r.get(2)?,
         targets: json(r.get(3)?).unwrap_or(Value::Null),
+        extractors: json(r.get(16)?).unwrap_or(Value::Null),
         state: r.get(4)?,
         outcome: r.get(5)?,
         requested_at: r.get(6)?,

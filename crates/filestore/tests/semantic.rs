@@ -188,7 +188,7 @@ fn revision_graphs_reject_cycles_and_foreign_parents() {
 fn ledger_replays_a_retried_command_once() {
     let e = env();
     e.write("a.txt", b"a");
-    let req = ScanRequest { operation: Operation::Inventory, targets: vec![dir("", None)] };
+    let req = ScanRequest { operation: Operation::Inventory, targets: vec![dir("", None)], extractors: vec![] };
     let payload = json!({"operation": "inventory", "targets": req.targets});
     let submit = |p: &serde_json::Value| ledger::run(&e.cat, Some("req-1"), "submit_scan", p, |c| scan::submit(&c.conn, &req, None));
     let (first, fresh) = submit(&payload).unwrap();
@@ -200,7 +200,7 @@ fn ledger_replays_a_retried_command_once() {
     assert!(matches!(submit(&other), Err(Error::Conflict(_))), "same ID, different payload");
     // A failed first attempt consumes nothing.
     let failed = ledger::run(&e.cat, Some("req-2"), "submit_scan", &payload, |c| {
-        scan::submit(&c.conn, &ScanRequest { operation: Operation::Verify, targets: vec![] }, None)
+        scan::submit(&c.conn, &ScanRequest { operation: Operation::Verify, targets: vec![], extractors: vec![] }, None)
     });
     assert!(failed.is_err());
     assert_eq!(e.count("SELECT count(*) FROM command_ledger"), 1);

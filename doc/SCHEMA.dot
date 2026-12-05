@@ -40,6 +40,7 @@ digraph filestore_schema {
     <TR><TD PORT="public_id" ALIGN="LEFT" CELLPADDING="3">public_id <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT>  <FONT COLOR="#7C3AED">UQ</FONT></TD></TR>
     <TR><TD PORT="operation" ALIGN="LEFT" CELLPADDING="3">operation <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
     <TR><TD PORT="targets" ALIGN="LEFT" CELLPADDING="3">targets <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="extractors" ALIGN="LEFT" CELLPADDING="3">extractors <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
     <TR><TD PORT="requested_at" ALIGN="LEFT" CELLPADDING="3">requested_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
     <TR><TD PORT="provenance_id" ALIGN="LEFT" CELLPADDING="3">provenance_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
     <TR><TD PORT="state" ALIGN="LEFT" CELLPADDING="3">state <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>

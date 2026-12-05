@@ -52,6 +52,7 @@ CREATE TABLE scans (
     public_id       TEXT NOT NULL UNIQUE,
     operation       TEXT NOT NULL CHECK (operation IN ('inventory', 'verify', 'check')),
     targets         TEXT NOT NULL,         -- JSON, normalized
+    extractors      TEXT NOT NULL DEFAULT '[]', -- JSON, requested besides the defaults
     requested_at    INTEGER NOT NULL,
     provenance_id   INTEGER REFERENCES action_provenance(id),
     state           TEXT NOT NULL DEFAULT 'queued'
@@ -67,7 +68,8 @@ CREATE TABLE scans (
     error           TEXT,
     publication_seq INTEGER UNIQUE,
     CHECK ((state = 'closed') = (outcome IS NOT NULL)),
-    CHECK (publication_seq IS NULL OR outcome IN ('succeeded', 'finished_with_gaps'))
+    CHECK (publication_seq IS NULL OR outcome IN ('succeeded', 'finished_with_gaps')),
+    CHECK (extractors = '[]' OR operation = 'verify')   -- DESIGN.md §4.2
 ) STRICT;
 
 CREATE TRIGGER scans_closed_immutable BEFORE UPDATE ON scans

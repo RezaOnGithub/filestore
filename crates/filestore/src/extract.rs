@@ -1,9 +1,13 @@
 //! Extractors: programs that compute derived metadata from a verified Blob's
-//! bytes alone. This prototype ships one streaming extractor, `sniff`, which
-//! detects the file format from its leading bytes. Seeking extractors would
-//! run on the open handle after the hash; none ship yet.
+//! bytes alone. The registry lists them: `sniff`, a streaming extractor that
+//! detects the file format from its leading bytes, runs on every full read;
+//! others run only when a Verify request names them. Seeking extractors
+//! would run on the open handle after the hash; none ship yet.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::{Error, Result};
 
 pub trait StreamExtractor {
     fn name(&self) -> &'static str;
@@ -14,8 +18,107 @@ pub trait StreamExtractor {
     fn finish(&mut self) -> Option<Value>;
 }
 
-pub fn default_stream_extractors() -> Vec<Box<dyn StreamExtractor>> {
-    vec![Box::new(Sniff::default())]
+/// Makes a streaming extractor for a canonical configuration.
+pub type MakeStream = fn(&str) -> Box<dyn StreamExtractor>;
+
+/// How the scanner makes an extractor.
+#[derive(Clone, Copy)]
+pub enum Make {
+    /// A fresh instance for each full read.
+    Stream(MakeStream),
+}
+
+pub struct Registered {
+    pub name: &'static str,
+    /// Runs on every full read. Otherwise the extractor runs only during
+    /// the full reads of a Verify request that names it (DESIGN.md §4.2).
+    pub default: bool,
+    /// Validate requested settings (a JSON object) and return their
+    /// canonical encoding, which is part of the extractor's identity.
+    pub canonical: fn(&Value) -> std::result::Result<String, String>,
+    pub make: Make,
+}
+
+static REGISTRY: &[Registered] = &[Registered {
+    name: "sniff",
+    default: true,
+    canonical: no_settings,
+    make: Make::Stream(make_sniff),
+}];
+
+/// Every extractor this build knows, by name.
+pub fn registry() -> &'static [Registered] {
+    REGISTRY
+}
+
+pub fn lookup(name: &str) -> Option<&'static Registered> {
+    REGISTRY.iter().find(|e| e.name == name)
+}
+
+/// An extractor that a Verify request names, with its settings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ExtractorRequest {
+    pub name: String,
+    /// A JSON object; absent means the extractor's defaults.
+    #[serde(default = "empty_object")]
+    pub config: Value,
+}
+
+fn empty_object() -> Value {
+    json!({})
+}
+
+/// A requested extractor with its canonical configuration, as a scan
+/// request stores it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub name: String,
+    pub config: String,
+}
+
+/// Validate a request's extractor selection: known, request-only extractors,
+/// each named once, with valid settings.
+pub fn select(requests: &[ExtractorRequest]) -> Result<Vec<Selected>> {
+    let mut selected: Vec<Selected> = Vec::new();
+    for r in requests {
+        let Some(e) = lookup(&r.name) else {
+            let names: Vec<&str> = REGISTRY.iter().filter(|e| !e.default).map(|e| e.name).collect();
+            let offer = if names.is_empty() {
+                "none can be requested".to_string()
+            } else {
+                format!("request one of: {}", names.join(", "))
+            };
+            return Err(Error::Invalid(format!("unknown extractor {:?}; {offer}", r.name)));
+        };
+        if e.default {
+            return Err(Error::Invalid(format!(
+                "extractor {} runs on every full read; a request does not name it",
+                e.name
+            )));
+        }
+        if selected.iter().any(|s| s.name == e.name) {
+            return Err(Error::Invalid(format!("extractor {} is named twice", e.name)));
+        }
+        let config = (e.canonical)(&r.config).map_err(|m| Error::Invalid(format!("extractor {}: {m}", e.name)))?;
+        selected.push(Selected {
+            name: e.name.to_string(),
+            config,
+        });
+    }
+    Ok(selected)
+}
+
+/// The canonical configuration of an extractor that has no settings.
+fn no_settings(v: &Value) -> std::result::Result<String, String> {
+    match v.as_object() {
+        Some(m) if m.is_empty() => Ok("{}".into()),
+        Some(_) => Err("it takes no settings".into()),
+        None => Err("its settings must be a JSON object".into()),
+    }
+}
+
+fn make_sniff(_config: &str) -> Box<dyn StreamExtractor> {
+    Box::new(Sniff::default())
 }
 
 const HEAD: usize = 8192;
