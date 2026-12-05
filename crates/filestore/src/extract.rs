@@ -32,7 +32,8 @@ impl StreamExtractor for Sniff {
     }
 
     fn version(&self) -> &'static str {
-        "1"
+        // 2: common image, audio, and video containers.
+        "2"
     }
 
     fn config(&self) -> String {
@@ -78,6 +79,9 @@ fn sniff(h: &[u8], total: u64) -> Value {
     if starts(b"\xFF\xD8\xFF") {
         return json!({"format": "jpeg"});
     }
+    if let Some(format) = sniff_media(h) {
+        return format;
+    }
     if starts(b"PK\x03\x04") {
         let find = |needle: &[u8]| h.windows(needle.len()).any(|w| w == needle);
         let kind = if find(b"word/") {
@@ -108,8 +112,6 @@ fn sniff(h: &[u8], total: u64) -> Value {
         (b"MZ", "pe"),
         (b"{\\rtf", "rtf"),
         (b"%!PS", "postscript"),
-        (b"ID3", "mp3"),
-        (b"OggS", "ogg"),
         (b"RIFF", "riff"),
         (b"\x28\xB5\x2F\xFD", "zstd"),
         (b"\xFD7zXZ\x00", "xz"),
@@ -118,10 +120,6 @@ fn sniff(h: &[u8], total: u64) -> Value {
         if starts(magic) {
             return json!({"format": format});
         }
-    }
-    if h.len() >= 12 && &h[4..8] == b"ftyp" {
-        let brand = String::from_utf8_lossy(&h[8..12]).trim().to_string();
-        return json!({"format": "iso-bmff", "brand": brand});
     }
     let text = h.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(h);
     if is_text(text) {
@@ -143,6 +141,131 @@ fn sniff(h: &[u8], total: u64) -> Value {
         return json!({"format": format});
     }
     json!({"format": "binary"})
+}
+
+/// Image, audio, and video formats beyond the classic image signatures
+/// above. The format names are what the thumbnail extractor dispatches on.
+fn sniff_media(h: &[u8]) -> Option<Value> {
+    let starts = |p: &[u8]| h.starts_with(p);
+    let at = |i: usize, p: &[u8]| h.get(i..i + p.len()) == Some(p);
+    let format = |f: &str| Some(json!({"format": f}));
+    if starts(b"RIFF") {
+        for (kind, f) in [(b"WEBP", "webp"), (b"WAVE", "wav"), (b"AVI ", "avi")] {
+            if at(8, kind) {
+                return format(f);
+            }
+        }
+    }
+    if starts(b"II*\x00") || starts(b"MM\x00*") {
+        return format("tiff");
+    }
+    // "BM" alone is too weak: also require zero reserved bytes and a known
+    // DIB header size.
+    if starts(b"BM") && h.len() >= 18 && h[6..10] == [0, 0, 0, 0] {
+        let dib = u32::from_le_bytes(h[14..18].try_into().unwrap());
+        if [12, 40, 52, 56, 64, 108, 124].contains(&dib) {
+            return format("bmp");
+        }
+    }
+    if starts(b"8BPS\x00\x01") || starts(b"8BPS\x00\x02") {
+        return format("psd");
+    }
+    if starts(b"FORM") && (at(8, b"AIFF") || at(8, b"AIFC")) {
+        return format("aiff");
+    }
+    if starts(b"fLaC") {
+        return format("flac");
+    }
+    if starts(b"OggS") {
+        return format("ogg");
+    }
+    if starts(b"ID3") && h.len() >= 5 && (2..=4).contains(&h[3]) && h[4] != 0xFF {
+        return format("mp3");
+    }
+    if starts(b"\x1A\x45\xDF\xA3") {
+        // EBML: the DocType says which Matroska profile.
+        let find = |needle: &[u8]| h.windows(needle.len()).any(|w| w == needle);
+        return if find(b"webm") {
+            format("webm")
+        } else if find(b"matroska") {
+            format("matroska")
+        } else {
+            format("ebml")
+        };
+    }
+    if starts(b"\x30\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\x00\xAA\x00\x62\xCE\x6C") {
+        return format("asf");
+    }
+    if starts(b"FLV\x01") {
+        return format("flv");
+    }
+    // MPEG transport stream: a sync byte at the start of every 188-byte
+    // packet in the head, at least four of them.
+    // M2TS (AVCHD) puts a 4-byte timestamp before each packet.
+    let ts = |packets: &[u8], size: usize| packets.len() >= 4 * size && packets.chunks_exact(size).all(|p| p[0] == 0x47);
+    if ts(h, 188) || (h.len() > 4 && ts(&h[4..], 192)) {
+        return format("mpeg-ts");
+    }
+    if starts(b"\x00\x00\x01\xBA") || starts(b"\x00\x00\x01\xB3") {
+        return format("mpeg");
+    }
+    // An MPEG audio frame header without an ID3 tag in front, or AAC in
+    // ADTS. `FF FE` and `FF FF` would be Layer I, which is rare, while
+    // `FF FE` is also the byte-order mark of UTF-16 text.
+    if h.len() >= 4 && h[0] == 0xFF && h[1] < 0xFE {
+        let (version, layer) = ((h[1] >> 3) & 3, (h[1] >> 1) & 3);
+        if h[1] & 0xF6 == 0xF0 && (h[2] >> 2) & 0xF < 13 {
+            return format("aac");
+        }
+        let (bitrate, rate) = (h[2] >> 4, (h[2] >> 2) & 3);
+        if h[1] & 0xE0 == 0xE0 && version != 1 && layer != 0 && bitrate != 15 && rate != 3 {
+            return format(if layer == 1 { "mp3" } else { "mpeg-audio" });
+        }
+    }
+    if h.len() >= 12 && &h[4..8] == b"ftyp" {
+        return Some(iso_bmff(h));
+    }
+    if h.len() >= 8 && h[0] == 0 && [b"moov", b"mdat", b"wide", b"pnot"].iter().any(|a| &h[4..8] == *a) {
+        // QuickTime files from before `ftyp` existed start with an atom;
+        // the zero byte of its size keeps text such as "the wide sea" out.
+        return format("quicktime");
+    }
+    None
+}
+
+/// An ISO base media file: an image when a compatible brand says so,
+/// otherwise classified by its major brand. Unknown brands (camera raw
+/// formats, for example) stay `iso-bmff`.
+fn iso_bmff(h: &[u8]) -> Value {
+    let size = u32::from_be_bytes(h[0..4].try_into().unwrap()) as usize;
+    let end = size.min(h.len());
+    let major: &[u8; 4] = h[8..12].try_into().unwrap();
+    let mut brands = vec![major];
+    if end > 16 {
+        brands.extend(h[16..end].as_chunks::<4>().0);
+    }
+    let any = |set: &[&[u8; 4]]| brands.iter().any(|b| set.contains(b));
+    let is = |set: &[&[u8; 4]]| set.contains(&major);
+    let format = if any(&[b"avif", b"avis"]) {
+        "avif"
+    } else if any(&[b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"]) {
+        "heif"
+    } else if is(&[b"qt  "]) {
+        "quicktime"
+    } else if is(&[b"M4A ", b"M4B ", b"M4P "]) {
+        "m4a"
+    } else if major.starts_with(b"3g") {
+        "3gp"
+    } else if is(&[
+        b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"mp71", b"avc1", b"dash", b"mmp4",
+        b"M4V ", b"M4VH", b"M4VP", b"MSNV", b"XAVC", b"f4v ", b"F4V ",
+    ]) {
+        "mp4"
+    } else {
+        "iso-bmff"
+    };
+    let brand = String::from_utf8_lossy(major).trim().to_string();
+    json!({"format": format, "brand": brand})
 }
 
 fn is_text(h: &[u8]) -> bool {
@@ -175,5 +298,73 @@ mod tests {
         assert_eq!(run(b"hello\nworld")["format"], "text");
         assert_eq!(run(b"  <!DOCTYPE html><html>")["format"], "html");
         assert_eq!(run(b"\x00\x01\x02")["format"], "binary");
+    }
+
+    fn ftyp(major: &[u8; 4], compatible: &[&[u8; 4]]) -> Vec<u8> {
+        let mut b = ((16 + 4 * compatible.len()) as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(b"ftyp");
+        b.extend_from_slice(major);
+        b.extend_from_slice(&[0, 0, 2, 0]);
+        for c in compatible {
+            b.extend_from_slice(*c);
+        }
+        b.extend_from_slice(b"\x00\x00\x00\x08free");
+        b
+    }
+
+    #[test]
+    fn media_formats() {
+        let mut ts = vec![0u8; 800];
+        let mut m2ts = vec![0u8; 800];
+        for i in 0..4 {
+            ts[i * 188] = 0x47;
+            m2ts[4 + i * 192] = 0x47;
+        }
+        let mut bmp = b"BM\x36\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00".to_vec();
+        bmp.extend_from_slice(&[0; 40]);
+        let cases: Vec<(Vec<u8>, &str)> = vec![
+            (b"RIFF\x24\x00\x00\x00WEBPVP8 ".to_vec(), "webp"),
+            (b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec(), "wav"),
+            (b"RIFF\x24\x00\x00\x00AVI LIST".to_vec(), "avi"),
+            (b"RIFF\x24\x00\x00\x00CDXAfmt ".to_vec(), "riff"),
+            (b"II*\x00\x08\x00\x00\x00".to_vec(), "tiff"),
+            (b"MM\x00*\x00\x00\x00\x08".to_vec(), "tiff"),
+            (bmp, "bmp"),
+            (b"BMW owners' manual, chapter 1".to_vec(), "text"),
+            (b"8BPS\x00\x01".to_vec(), "psd"),
+            (b"FORM\x00\x00\x00\x10AIFFCOMM".to_vec(), "aiff"),
+            (b"fLaC\x00\x00\x00\x22".to_vec(), "flac"),
+            (b"OggS\x00\x02".to_vec(), "ogg"),
+            (b"ID3\x03\x00\x00\x00\x00\x00\x00".to_vec(), "mp3"),
+            (b"\xFF\xFB\x90\x64\x00".to_vec(), "mp3"),
+            (b"\xFF\xFD\x90\x64\x00".to_vec(), "mpeg-audio"),
+            (b"\xFF\xF1\x50\x80\x00".to_vec(), "aac"),
+            (b"\xFF\xFEh\x00i\x00".to_vec(), "binary"),
+            (b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm".to_vec(), "webm"),
+            (b"\x1A\x45\xDF\xA3\xA3\x42\x82\x88matroska".to_vec(), "matroska"),
+            (b"\x30\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\x00\xAA\x00\x62\xCE\x6C\x00".to_vec(), "asf"),
+            (b"FLV\x01\x05".to_vec(), "flv"),
+            (ts, "mpeg-ts"),
+            (m2ts, "mpeg-ts"),
+            (b"\x00\x00\x01\xBA\x44\x00".to_vec(), "mpeg"),
+            (b"\x00\x00\x00\x08wide\x00\x00\x00\x10mdat".to_vec(), "quicktime"),
+            (b"the wide sea".to_vec(), "text"),
+            (b"ID3 tags name the artist".to_vec(), "text"),
+            (ftyp(b"isom", &[b"isom", b"iso2", b"avc1", b"mp41"]), "mp4"),
+            (ftyp(b"qt  ", &[b"qt  "]), "quicktime"),
+            (ftyp(b"M4A ", &[b"M4A ", b"isom"]), "m4a"),
+            (ftyp(b"3gp4", &[b"3gp4"]), "3gp"),
+            (ftyp(b"heic", &[b"mif1", b"heic"]), "heif"),
+            (ftyp(b"mif1", &[b"mif1", b"avif", b"miaf"]), "avif"),
+            (ftyp(b"crx ", &[b"crx ", b"isom"]), "iso-bmff"),
+        ];
+        for (bytes, format) in cases {
+            let v = run(&bytes);
+            assert_eq!(v["format"], format, "{bytes:?}: {v}");
+            assert_eq!(sniff(&bytes, bytes.len() as u64), v, "chunking changes nothing");
+        }
+        assert_eq!(run(&ftyp(b"mp42", &[b"mp42", b"isom"])), json!({"format": "mp4", "brand": "mp42"}));
+        // An ftyp box cut short within the sniffed head.
+        assert_eq!(run(b"\x00\x00\x00\x20ftypisom\x00\x00")["format"], "mp4");
     }
 }
