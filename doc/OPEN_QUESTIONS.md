@@ -30,10 +30,10 @@ far as the evidence shows). "File" means only the object on disk. **Content
 digest** replaces "Match ID". **Advisor** replaces "analyzer"; **extractor** and
 **derived metadata** replace "Blob analysis". A **manifest** is a file whose
 content a built-in JSON extractor or a registered **converter** script has
-rendered as JSON records. A **link statement** ties Blobs to a manifest, and a
-**bundle** is a link statement that fixes the files' relative layout, with or
-without a manifest. A **thumbnail override** shows another Blob's thumbnail for
-a Blob.
+rendered as JSON records. A **link statement** asserts about a set of Blobs
+that a manifest describes them, that they form a **bundle**, or both. A bundle
+fixes the files' relative layout, with or without a manifest. A **thumbnail
+override** shows another Blob's thumbnail for a Blob.
 
 ## Q1. Root replacement, filesystem context, and epoch ordering
 
@@ -725,9 +725,10 @@ directory? How does the submitting program identify itself?
 **Decision:**
 
 - A statement is JSON Lines submitted as a command. It names its submitter by
-  name, version, and configuration and, unless it is a bundle (Q14), one
-  manifest by ID. Each line links one Blob, optionally to one record and one
-  entry inside it, with an optional role.
+  name, version, and configuration, and one manifest by ID. The manifest is
+  required unless the statement is a bundle, where it is optional (Q14). Each
+  line links one Blob, optionally to one record and one entry inside the
+  manifest, with an optional role.
 - The header names the manifest by ID. Looking up a manifest from a path is the
   frontend's or the tool's job.
 - A line names its file by Blob ID or by path. A Blob ID is taken as stated, and

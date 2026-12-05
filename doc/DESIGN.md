@@ -1658,11 +1658,11 @@ export listing thousands of entries, the file list of a mirrored directory, a
 package index. Three separate things are recorded about it, and each has its own
 source:
 
-| Part             | Source                                          | Nature                                                                 |
-| ---------------- | ----------------------------------------------- | ---------------------------------------------------------------------- |
-| Manifest records | An extractor, from the manifest Blob's bytes    | Derived data: a function of those bytes.                               |
-| Link statement   | A command submitted to Filestore                | An assertion that the manifest describes certain Blobs.                |
-| Bundle           | A link statement that also fixes relative paths | A declared identity for a group of files whose layout must not change. |
+| Part             | Source                                                                 | Nature                                                                                  |
+| ---------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Manifest records | An extractor, from the manifest Blob's bytes                           | Derived data: a function of those bytes.                                                |
+| Link statement   | A command submitted to Filestore                                       | An assertion that a manifest describes certain Blobs, that they form a bundle, or both. |
+| Bundle           | A link statement that fixes relative paths, with or without a manifest | A declared identity for a group of files whose layout must not change.                  |
 
 These are independent steps. A manifest can exist with no links. A manifest can
 be linked to the Blobs it describes without any bundle, and most sidecars are. A
@@ -1736,8 +1736,8 @@ Section 4.1 already treats the catalog as being as sensitive as the files.
 
 ### 12.2 Link statements
 
-A link statement asserts that a manifest describes a set of Blobs, or, as a
-bundle under section 12.3, that a set of Blobs has a fixed layout. It is
+A link statement asserts that a manifest describes a set of Blobs, that the
+Blobs form a bundle with a fixed layout under section 12.3, or both. It is
 submitted as a command, as JSON Lines on standard input or through the command
 interface, and it is never read from the managed tree. An accepted statement is
 stored in the catalog, recorded as a semantic operation, and kept in history.
