@@ -5,13 +5,14 @@ Work through the numbered issues in order, recording the decision here and
 updating the relevant design sections when a decision is made. Directions
 explicitly marked proposed are not yet accepted requirements.
 
-Q1 through Q12 are resolved. Q13 and the detailed rules of Q14 are proposed and
-await review. Q15 and Q16 are open. Proposals that are not yet part of the
-design, including running an extractor outside a scan and storage of large
-extractor outputs, are in [IDEAS.md](IDEAS.md). Root replacement and rebinding
-must support backups restored off the original host. The catalog's logical
-archive and Blob identities must survive a change of host, filesystem, path, or
-inode numbers when the catalog is preserved.
+Q1 through Q14 are resolved; review reopened Q12 and replaced its registered
+schemas with converter scripts. Q15 and Q16 are open. Q17 and Q18 are resolved,
+with the details they mark as proposed or open. Proposals that are not yet part
+of the design, including running an extractor outside a scan, are in
+[IDEAS.md](IDEAS.md). Root replacement and rebinding must support backups
+restored off the original host. The catalog's logical archive and Blob
+identities must survive a change of host, filesystem, path, or inode numbers
+when the catalog is preserved.
 
 The three scan operations are **Inventory** (names, hierarchy, and metadata),
 **Verify** (exact Blob identity), and **Check** (sampled fingerprint comparison,
@@ -28,9 +29,11 @@ The model's four nouns are **Blob** (which bytes), **Location** (where),
 far as the evidence shows). "File" means only the object on disk. **Content
 digest** replaces "Match ID". **Advisor** replaces "analyzer"; **extractor** and
 **derived metadata** replace "Blob analysis". A **manifest** is a file whose
-content is rendered as validated records, a **link statement** ties it to the
-Blobs it describes, and a **bundle** is a link statement that also fixes the
-files' relative layout.
+content a built-in JSON extractor or a registered **converter** script has
+rendered as JSON records. A **link statement** ties Blobs to a manifest, and a
+**bundle** is a link statement that fixes the files' relative layout, with or
+without a manifest. A **thumbnail override** shows another Blob's thumbnail for
+a Blob.
 
 ## Q1. Root replacement, filesystem context, and epoch ordering
 
@@ -538,8 +541,8 @@ read derived metadata. Only extractors and scans access the managed tree.
 **Implementation consequence:** `blob_analyses` becomes `blob_derived_metadata`
 with extractor columns, in its own schema section. `action_provenance` uses
 advisor columns. The `analysis` schema group splits into `metadata` and
-`advice`. Q11 later settled extractor identity and execution; storage of large
-outputs remains a proposal in IDEAS.md.
+`advice`. Q11 later settled extractor identity and execution, and Q18 the
+storage of large outputs.
 
 **Acceptance cases:** Generating suggestions reads no file content and performs
 no required database write. An extractor produces no suggestion. Derived
@@ -592,8 +595,9 @@ replacement evidence, as in Q1.
 
 ## Q11. Extractor identity, runs, and execution
 
-**Status:** Resolved; decision incorporated into DESIGN.md. Storage of large
-outputs and running an extractor outside a scan remain proposals in IDEAS.md.
+**Status:** Resolved; decision incorporated into DESIGN.md. Q18 later settled
+storage of large outputs. Running an extractor outside a scan remains a proposal
+in IDEAS.md.
 
 **References:**
 [Derived metadata and extractors](DESIGN.md#42-derived-metadata-and-extractors),
@@ -639,11 +643,14 @@ nothing. A failed or timed-out extractor leaves the content result intact, and
 outputs of an unaccepted read are discarded. Retraction removes results from
 default views and deletes nothing.
 
-## Q12. Manifests and schemas
+## Q12. Manifests and converters
 
-**Status:** Resolved; decision incorporated into DESIGN.md.
+**Status:** Resolved; decision incorporated into DESIGN.md. Reopened on review
+and changed: registered schemas are removed, and converters are registered
+scripts under Q17. The earlier decision is recorded below.
 
-**References:** [Manifests and schemas](DESIGN.md#121-manifests-and-schemas),
+**References:**
+[Manifests and converters](DESIGN.md#121-manifests-and-converters),
 [schema](DESIGN.md#134-extractor-runs-derived-metadata-and-manifests).
 
 **Issue:** Descriptive data about files, such as sidecars, exports, and package
@@ -656,34 +663,53 @@ be added to a directory whose layout must not change.
 **Decision:** A manifest is a plain file, read where it sits, with no Filestore
 envelope and no Blob IDs. An extractor renders its content as JSON records: the
 built-in `json` and `jsonl` extractors for files that are already JSON, and a
-user-supplied converter running as an extractor for any other format. Filestore
-knows no manifest formats.
+registered converter script (Q17) for any other format. Filestore knows no
+manifest formats. There is one manifest per Blob and extractor identity (name,
+version, configuration), and it has a public ID.
 
-A schema is a Blob holding a JSON Schema, parsed by the built-in `json-schema`
-extractor and registered by a user operation under a unique name and version.
-Every manifest names a registered schema. Every record is validated, and
-validation is all or nothing. A Verify request marks a file as a manifest by
-naming the extractor, configuration, and schema, and that request is the record
-of the user's decision. Records are stored one row each as SQLite JSONB.
+There are no registered schemas. A schema is not a Blob, and Filestore pins no
+schema dialect. Validating the records is the converter's concern, in the same
+way that checksums inside a manifest are the submitter's. Filestore requires
+only that every record is valid JSON. Admission stays all or nothing: if the
+converter fails, times out, or emits anything that is not a JSON record, no
+manifest is created, the file remains an ordinary Blob, and a diagnostic says
+why. A link's `entry` is still checked against the actual record.
 
-**Implementation consequence:** `manifest_schemas`, `manifests`, and
-`manifest_records` join the extractor tables. Section 1 of DESIGN.md now says
-that the catalog holds data derived from file contents, including a copy of what
-a manifest says. The JSON Schema dialect and operational size limits are
-implementation work.
+This gives something up: the catalog no longer guarantees that records from two
+different converters share a shape. Records of one extractor identity are
+grouped by that identity.
+
+A Verify request marks a file as a manifest by naming the extractor and its
+configuration, and that request is the record of the user's decision. Records
+are stored one row each as SQLite JSONB.
+
+**Earlier decision and why it changed:** The first decision made a schema a Blob
+holding a JSON Schema, parsed by a built-in `json-schema` extractor in a pinned
+dialect and registered by a user operation under a unique name and version.
+Every manifest named a registered schema, every record was validated against
+it, and `manifest_schemas` and a `schema_id` on extractions and manifests
+recorded this. The schema-as-Blob rule was a leftover from an earlier attempt at
+bundles. A schema is a decision about how to read data, not evidence about the
+tree, and with converters as scripts the converter already defines the record
+shape and can check it.
+
+**Implementation consequence:** `manifests` and `manifest_records` join the
+extractor tables, together with Q17's `converters`. `manifest_schemas` and every
+`schema_id` are removed. Section 1 of DESIGN.md says that the catalog holds data
+derived from file contents, including a copy of what a manifest says.
+Operational size limits are implementation work.
 
 **Acceptance cases:** Marking a file as a manifest adds no file to the managed
-tree and leaves the manifest untouched. One failing record creates no manifest
-and leaves an ordinary Blob with a diagnostic. A JSON Lines file yields one
-record per line. A manifest in another format is rendered by a converter on the
-verified original. A manifest may describe another manifest with no special
-case.
+tree and leaves the manifest untouched. A converter that fails, times out, or
+prints a line that is not JSON creates no manifest and leaves an ordinary Blob
+with a diagnostic. A JSON Lines file yields one record per line. Records from
+two converters are accepted even when their shapes differ. A manifest may
+describe another manifest with no special case.
 
 ## Q13. Link statements
 
-**Status:** Proposed. Submitting links as a statement, not a file, is agreed.
-The specification in DESIGN.md section 12.2 answers the questions below and
-awaits review.
+**Status:** Resolved; decision incorporated into DESIGN.md. Q14 amends it: a
+bundle's statement need not name a manifest.
 
 **References:** [Link statements](DESIGN.md#122-link-statements),
 [command acceptance](DESIGN.md#101-command-acceptance-and-database-witnesses),
@@ -696,38 +722,45 @@ name Blob IDs instead, and who is then responsible? How are links corrected
 later? What happens when a Blob already carries links from an unrelated run or
 directory? How does the submitting program identify itself?
 
-**Proposed decision:**
+**Decision:**
 
-- A statement is JSON Lines submitted as a command. It names one manifest by ID
-  and its submitter by name, version, and configuration. Each line links one
-  Blob, optionally to one record and one entry inside it, with an optional role.
+- A statement is JSON Lines submitted as a command. It names its submitter by
+  name, version, and configuration and, unless it is a bundle (Q14), one
+  manifest by ID. Each line links one Blob, optionally to one record and one
+  entry inside it, with an optional role.
+- The header names the manifest by ID. Looking up a manifest from a path is the
+  frontend's or the tool's job.
 - A line names its file by Blob ID or by path. A Blob ID is taken as stated, and
   the submitter is responsible for it. A path is resolved from evidence already
   in the catalog and resolves only to a verified occurrence that later evidence
   leaves unchanged. A file that may have been modified is rejected as
   `modified_since_verification`; the remedy is to Verify it and resubmit.
-- A statement never reads the filesystem. A frontend that wants a fresh look
-  runs Inventory or Verify first and passes that scan's publication sequence as
-  `observed_since`.
-- A statement is accepted or rejected as a whole, and a rejection lists every
-  failing line.
+- A statement never reads the filesystem and never triggers a scan.
+  `observed_since` is how a submitter demands fresh evidence: it runs Inventory
+  or Verify first and passes that scan's publication sequence. This follows the
+  rule for the whole tool: scan first, then act.
+- A statement is accepted or rejected as a whole. One invalid or unresolved line
+  rejects it, and the rejection lists every failing line.
+- `role` is stored and displayed, not interpreted. Advisors may read roles to
+  propose actions.
 - Links belong to their statement. Links from unrelated statements on one Blob
   coexist; none is merged or overridden.
 - An accepted statement is immutable. A correction is a new statement that
-  replaces the earlier one as a whole, and a statement can also be withdrawn.
-  Both leave history intact.
+  replaces the earlier one as a whole, and it may name a different manifest. A
+  statement can also be withdrawn. Both leave history intact.
 
-**Points to confirm in review:** Rejecting a whole statement for one unresolved
-line. Requiring the manifest's ID in the header, with path lookup left to
-frontends. Leaving `role` uninterpreted. Allowing a replacement to name a
-different manifest. `observed_since` as the way to demand fresh evidence,
-instead of letting a statement trigger its own scan.
+**Confirmed in review:** All five points that the proposal left to review:
+rejecting a whole statement for one unresolved line, naming the manifest by ID
+with path lookup left to frontends and tools, leaving `role` uninterpreted,
+allowing a replacement to name a different manifest, and `observed_since`
+instead of a statement that triggers its own scan.
 
 **Implementation consequence:** `link_statements` and `manifest_links` join the
 semantic tables, and a statement is a semantic operation that passes through the
 command acceptance layer. Path resolution uses the interpretation component's
-occurrence state. The text forms of public IDs and of path components that are
-not valid UTF-8 are implementation work.
+occurrence state. The API needs a lookup from a path or a Blob to its manifests,
+so that a frontend or tool can find the ID to name. The text forms of public IDs
+and of path components that are not valid UTF-8 are implementation work.
 
 **Acceptance cases:** A statement naming only Blob IDs is accepted without
 consulting filesystem evidence. A path whose later observation differs in size
@@ -738,38 +771,51 @@ supersedes the earlier statement in one transaction, and both remain stored.
 
 ## Q14. Bundles
 
-**Status:** Resolved in concept and name. The rules in DESIGN.md section 12.3
-are proposed and await review with Q13.
+**Status:** Resolved; decision incorporated into DESIGN.md. The detailed rules
+were confirmed with Q13, and review made the manifest optional.
 
 **References:** [Bundles](DESIGN.md#123-bundles),
 [comparison report](DESIGN.md#33-bindings-identity-epochs-and-restores).
 
-**Issue:** Some files and their manifest form a unit whose directory layout must
-not change: a mirror of a public directory, a tree bound by a Merkle root, a
-software package. The design had no identity for a tree, by intent, and no way
-to say that a layout is part of what must be preserved. Not every file with a
-manifest belongs to such a unit.
+**Issue:** Some files form a unit whose directory layout must not change: a
+mirror of a public directory, a tree bound by a Merkle root, a software package,
+a directory the user simply wants frozen. The design had no identity for a tree,
+by intent, and no way to say that a layout is part of what must be preserved.
+Not every file with a manifest belongs to such a unit, and not every such unit
+has a manifest.
 
-**Decision:** A **bundle** is a link statement that also records a relative path
-for every linked Blob. It is a fixed mapping from relative path to Blob,
-together with its manifest. It is declared by a user, never inferred, and it is
-optional: a manifest can be linked without one.
+**Decision:** A **bundle** is a link statement with `bundle: true` in which
+every line has a relative path. It is a fixed mapping from relative path to
+Blob, optionally together with a manifest. Some bundles never have a manifest:
+a directory the user simply wants frozen. A bundle is declared by a user, never
+inferred, and a manifest can be linked without one.
 
-**Proposed rules:** A bundle is identified by its statement and defined by
-content, so it can occur at one base directory, at several, or at none. Checking
-a directory against it reuses the restore comparison, classifying each expected
-path and counting unlisted files as added. The occurrence is `intact`,
-`plausibly intact`, `damaged`, or `unresolved`. Filestore detects changes inside
-a bundle and does not prevent them, and it does not interpret a Merkle root,
-checksum list, or signature found in a manifest.
+In the header, `manifest` is required for a statement that is not a bundle and
+optional for a bundle. A line may give `record` or `entry` only when its
+statement names a manifest. `role` is allowed either way, and `submitter` stays
+required. A bundle declared without a manifest can later be superseded, through
+`replaces`, by one that names a manifest.
 
-**Implementation consequence:** No table is added beyond Q13's. A scan request's
-comparison reference may be a bundle and a base directory.
+**Rules:** A bundle is identified by its statement and defined by content, so it
+can occur at one base directory, at several, or at none. Checking a directory
+against it reuses the restore comparison, classifying each expected path and
+counting unlisted files as added. The occurrence is `intact`,
+`plausibly intact`, `damaged`, or `unresolved`. The check never reads manifest
+records, so it and its states are the same with or without a manifest. Filestore
+detects changes inside a bundle and does not prevent them, and it does not
+interpret a Merkle root, checksum list, or signature found in a manifest.
+
+**Implementation consequence:** `link_statements.manifest_id` becomes optional.
+No table is added beyond Q13's. A scan request's comparison reference may be a
+bundle and a base directory.
 
 **Acceptance cases:** A linked manifest without `bundle` records no layout. A
-bundle moved intact to another directory is `intact` at the new base. One
-changed or missing expected path makes it `damaged`. Unlisted files are counted
-as added and do not change the state.
+bundle without a manifest is accepted, and a line in it that gives `record` or
+`entry` rejects the statement. A statement that is not a bundle and names no
+manifest is rejected. A bundle without a manifest can be superseded by one that
+names a manifest. A bundle moved intact to another directory is `intact` at the
+new base. One changed or missing expected path makes it `damaged`. Unlisted
+files are counted as added and do not change the state.
 
 ## Q15. Scan request lifecycle
 
@@ -812,6 +858,134 @@ operating system releases the lock when the process exits, which gives the
 process-lifetime guarantee. A long-running frontend is the same code taking the
 shared lock per operation, not a separate architecture.
 
+## Q17. External tools and converter scripts
+
+**Status:** Resolved; decision incorporated into DESIGN.md. Storing converter
+scripts in the catalog, and naming a converter's version in a Verify request,
+are proposed. How a converter receives its configuration, and whether its
+deadline covers installing its dependencies, are open.
+
+**References:**
+[External programs](DESIGN.md#42-derived-metadata-and-extractors),
+[manifests and converters](DESIGN.md#121-manifests-and-converters),
+[schema](DESIGN.md#134-extractor-runs-derived-metadata-and-manifests).
+
+**Issue:** Some extractors need programs that Filestore does not contain:
+decoders for thumbnails, and converters for manifests in formats Filestore does
+not know. Q12 first called a converter something "the user supplies" without
+saying what it is, how it receives the bytes, how it reports records, or how a
+manifest can later be traced to the code that rendered it. The design also did
+not say what the prototype may assume about tools installed on the host, and
+PLANS.md recommended sandboxing decoders with `bwrap`.
+
+**Decision:**
+
+- A converter is a Python script with PEP 723 inline metadata, run with
+  `uv run`. It is a seeking extractor: it runs after the hash, on the same
+  handle, before the final handle comparison, with a deadline. The verified file
+  is passed as an open, seekable descriptor (`/dev/fd/3`), never as a path, so
+  the output is a function of the bytes. The script prints JSON Lines on
+  standard output, one record per line, and exits with status 0 on success.
+- The documents advise, but do not require, that a converter declare its
+  records as `pydantic` models and validate before printing, and that it pin
+  its dependency versions in the inline metadata so its output stays
+  reproducible. A differing re-run is an `extractor_output_conflict`, as for any
+  extractor.
+- Registering a converter is a logged user operation that carries the script
+  text. The catalog stores the text under a name and version, unique as a pair
+  and immutable; a changed script is a new version. Filestore runs its stored
+  copy, so every manifest traces to the exact script that produced it. A
+  converter's extractor identity is its registered name and version, plus the
+  canonical configuration it was run with.
+- Scripts must be readable in the UI. A frontend lists registered converters and
+  shows their source, and a manifest's view leads to its converter's script.
+- The prototype assumes a well-equipped, non-adversarial host. Built-in
+  extractors shell out to mainstream tools (`ffmpeg`, `pdftoppm`, ImageMagick)
+  with a deadline and without a sandbox. A missing tool is a diagnostic and no
+  output; it never fails the content result.
+- Where a job would need an obscure tool, prefer a `uv`-run PEP 723 script using
+  established Python libraries over a niche or hand-rolled Rust dependency.
+- Sandboxing decoders is out of scope for the prototype. A child still receives
+  the open descriptor and never a path.
+
+**Proposed:** The owner stated the requirement that scripts be readable in the
+UI; storing their text in the catalog, in DESIGN.md's `converters` table, is
+the chosen way to meet it. A Verify request names a converter by name and
+version (`scan_extractions.converter_id`), so the version that runs never
+depends on what was registered last.
+
+**Open:** How a converter receives the configuration that is part of its
+identity, for example as an argument or in its environment. Whether a
+converter's deadline also covers `uv` installing its dependencies on first use.
+
+**Implementation consequence:** A converter runner duplicates the read handle
+onto descriptor 3, runs the stored script with `uv run` under a deadline, and
+reads JSON Lines from standard output. `uv` and the mainstream tools are
+expected on the host. Registration needs a semantic operation, an API, and a
+frontend view of the source. The extractor recipe in PLANS.md no longer
+mentions sandboxing.
+
+**Acceptance cases:** A converter receives the file only as descriptor 3, and
+its output does not depend on the file's name or Location. A converter that
+fails, times out, or prints a line that is not JSON yields no manifest, an
+ordinary Blob, and a diagnostic. Registering a changed script creates a new
+version and leaves the earlier one unchanged. A manifest leads to the stored
+script that rendered it. A missing external tool yields a diagnostic and no
+output, and the content result stands.
+
+## Q18. Thumbnails and the thumbnail override
+
+**Status:** Resolved; decision incorporated into DESIGN.md. What happens when an
+override names a Blob that has no thumbnail yet is open.
+
+**References:**
+[Thumbnails](DESIGN.md#42-derived-metadata-and-extractors),
+[override](DESIGN.md#11-lineages-revisions-and-tags),
+[schema](DESIGN.md#136-semantic-identities-and-changes).
+
+**Issue:** Thumbnails were the standard example of a seeking extractor, but
+their sources, their storage, and when they are computed were not designed;
+storage of large outputs was a proposal in IDEAS.md. A derived thumbnail can
+also be the wrong picture, for example a frame grab of a video whose item has a
+separate cover image, and the user had no way to choose a better one.
+
+**Decision:**
+
+- A thumbnail is derived metadata from a seeking extractor. It is computed only
+  when a Verify request names that extractor, never by default.
+- An image is scaled. A PDF gives its first page (`pdftoppm`). A media file
+  gives its embedded cover image when it has one and otherwise a frame grab
+  (`ffmpeg` for both). Q17's rules for external tools apply.
+- Large outputs such as thumbnails are files in the catalog directory, named by
+  Blob ID, as PLANS.md describes.
+- A thumbnail override is a user operation, logged with before and after values
+  and reversible, that sets "the thumbnail shown for Blob X comes from Blob Y".
+  Y is named by Blob ID, not uploaded. Display resolves the override first (Y's
+  thumbnail) and otherwise shows X's own thumbnail. The override attaches to
+  content, so every copy of X shares it. It keeps working if Y's file later
+  leaves the tree, because Y's thumbnail is in the catalog under Y's Blob ID.
+  Clearing the override restores the derived thumbnail.
+- An override is not derived metadata, because it is not a function of X's
+  bytes. It is a semantic record, alongside tags.
+- An advisor may propose an override from a link's `role`, for example a file
+  linked with the role `thumbnail`.
+
+**Open:** What happens when Y has no thumbnail yet: reject the override with a
+remedy, or accept it and show nothing until Y is verified with the thumbnail
+extractor.
+
+**Implementation consequence:** `blob_thumbnail_overrides` joins the semantic
+tables, with at most one row per Blob. DESIGN.md section 4.2 now specifies the
+storage of large outputs. Running an extractor outside a scan remains a proposal
+in IDEAS.md; Blobs verified before the thumbnail extractor existed get
+thumbnails from a Verify that names it, which an advisor can propose.
+
+**Acceptance cases:** No thumbnail is computed unless a Verify names its
+extractor. An override shows Y's thumbnail at every occurrence of X, keeps
+working after Y's file leaves the tree, and is logged with before and after
+values. Clearing it restores X's derived thumbnail. An override changes no
+derived metadata of X.
+
 ## Other implementation decisions already recorded
 
 [The implementation plan](DESIGN.md#15-implementation-sequence-and-acceptance-cases)
@@ -819,11 +993,11 @@ also leaves shared protocol test vectors, validation of the provisional sampling
 parameters, supported filesystem validation, native metadata encodings,
 operational resource limits, concrete SQLite DDL and migrations (including Q4
 closure enforcement), the interpretation component's query interface and
-reason-code catalogue, extractor isolation and limits, the JSON Schema dialect,
-the text forms of public IDs and paths, Q6's command protocol and
-application-ledger representation, and the freshness score curve and
-presentation of mixed evidence for implementation. These remain implementation
-work; they should not be mistaken for new contradictions in the architecture.
+reason-code catalogue, extractor time limits, the text forms of public IDs and
+paths, Q6's command protocol and application-ledger representation, and the
+freshness score curve and presentation of mixed evidence for implementation.
+These remain implementation work; they should not be mistaken for new
+contradictions in the architecture.
 
 Retain the settled boundaries through implementation: complete history
 retention, explicit uncertainty, strict evidence attachment, independent content
