@@ -2070,9 +2070,12 @@ Blob (section 11). Because the image's thumbnail is in the catalog, the override
 keeps working if `__ia_thumb.jpg` later leaves the tree.
 
 **Several bundles.** A second item that happens to contain the same video bytes
-is declared as its own bundle. The video's Blob then carries links from both
-statements. A view of the file at `mirror/crab/crab.mp4` lists both and marks
-the `crab` bundle's links as the ones that apply at that Location.
+is declared as its own bundle. Four current statements now link the video's
+Blob: the file-list statement that is not a bundle, the `crab_meta.xml`
+statement, the replacement `crab` bundle, and the second item's bundle. The
+first `crab` bundle is superseded and stays only in history. A view of the file
+at `mirror/crab/crab.mp4` lists every current statement that links the Blob and
+marks the `crab` bundle's links as the ones that apply at that Location.
 
 ## 13. Provisional Database Schema
 
