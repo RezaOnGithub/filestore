@@ -657,7 +657,8 @@ boundary rules, sampling parameters, retry limits, and scanner version.
 A Verify request may also name extractors under section 4.2: a set applied to
 every file the request reads in full, and extractors for individual file
 targets, such as the one that renders a manifest. The request records the
-extractor and its configuration; the session records the version that ran.
+extractor and its configuration, and for a registered converter also its
+version (section 12.1); the session records the version that ran.
 
 | Operation   | Work performed                                                                                                                                                                                   | Content conclusion                                                                         |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
