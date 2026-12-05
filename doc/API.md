@@ -316,7 +316,7 @@ why. Otherwise, a scan that failed on an integrity error included, it is:
 
 | Field | Type | |
 | --- | --- | --- |
-| `counts` | object | Integers: `dirs_listed`, `listing_failures`, `listing_retries`, `entries`, `files_verified` (full reads that recognized content), `blobs_new`, `blobs_recognized`, `sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline`, `unreadable`, `unstable`, `not_regular`, `integrity_errors`, `location_unconfirmed`, `read_retries`, `bytes_read`, `boundaries`, `symlinks`, `other_types`. |
+| `counts` | object | Integers: `dirs_listed`, `listing_failures`, `listing_retries`, `entries`, `files_verified` (full reads that recognized content), `blobs_new`, `blobs_recognized`, `sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline`, `unreadable`, `unstable`, `not_regular`, `integrity_errors`, `location_unconfirmed`, `read_retries`, `bytes_read`, `boundaries`, `symlinks`, `other_types`, `extractor_runs` (runs of requested extractors such as `thumbnail`; content that already has a result for the extractor is skipped and not counted), `extractor_failures` (of those, the ones that produced nothing; each has a diagnostic). |
 | `gaps` | integer | Number of gaps. |
 | `gaps_by_code` | object | [Gap code](#gap-codes) → count. |
 | `targets` | object[] | Per requested target: its `path`, `kind`, `depth` (omitted when unlimited), `status` (a [target status](#target-statuses)), and `reason` (omitted unless the target failed or was not started). |
@@ -453,7 +453,12 @@ root replaced or on another filesystem when it starts also sets
 
 Severity `info`, `warning`, or `error`. Codes: every gap code and fatal
 code, plus `listing_retry`, `read_retry`, `entry_metadata_failed`,
-`baseline_conflict`, `extractor_output_conflict`.
+`baseline_conflict`, `extractor_output_conflict` (a re-run produced a
+different result; the first is kept), and, as warnings for an extractor
+that produced nothing for a file, `extractor_tool_missing` (a program it
+needs is not installed), `extractor_timeout` (killed at the deadline), and
+`extractor_failed`. None of these is a gap: the file's content result
+stands.
 
 ### Advisors
 
@@ -497,7 +502,18 @@ holds it).
 An extractor computes derived metadata from the bytes of a full read; its
 results appear in [Blob detail](#get-apiblobsid). `sniff` (the format)
 runs on every full read and cannot be requested. Others run only during
-the full reads of a `verify` request that names them in `extractors`.
+the full reads of a `verify` request that names them in `extractors`:
+
+* `thumbnail`, settings `{"size": N}` (16 to 1024, default 256): a PNG at
+  most `N` pixels wide and high. An image is scaled with ImageMagick, a
+  PDF gives its first page through `pdftoppm`, and an audio or video file
+  its embedded cover image or else a frame of its video, through `ffmpeg`.
+  Audio without a cover gives a result without an image
+  (`{"source": "none", …}`). Formats are those `sniff` recognizes; for
+  other content the extractor does not run. Content that already has a
+  thumbnail under the same identity is skipped. A missing tool, a failure,
+  or a run longer than 30 s gives a [diagnostic](#diagnostics) and no
+  result.
 
 ### Cancellation results
 
@@ -661,7 +677,7 @@ Response: array of
 | `id`, `size`, `created_at` | | As in the list. |
 | `admitted_scan` | integer | Scan that first recognized it. |
 | `admitted_path` | string | Where. |
-| `metadata` | object[] | Extractor output: `{extractor, version, config, payload, scan, created_at}`; `config` is JSON text, `payload` an object, e.g. `{"format": "pdf", "version": "1.7"}`. |
+| `metadata` | object[] | Extractor output: `{extractor, version, config, payload, scan, created_at}`; `config` is JSON text, `payload` an object, e.g. `{"format": "pdf", "version": "1.7"}`. A [thumbnail](#extractors) payload has `source` and, when there is an image, `artifact` (its path in the catalog directory), `media_type`, `size`, `width`, and `height`. The hash of the artifact that the catalog keeps with it is left out. |
 | `baselines` | string[] | Sampling policies with a stored sample baseline; only files over 1 MiB have one. |
 | `occurrences` | object[] | Every occurrence whose content evidence or last verification is this Blob, any epoch: `{path, status, present, verified_at, content_at, ended_at, end_reason}`. `status` is `formerly_verified` where the location now holds other content. |
 | `recognitions` | integer | Full reads that recognized it. |

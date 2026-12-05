@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::ids::{new_public_id, now_ms};
-use crate::{Error, Result, artifacts, pathenc, query};
+use crate::{Error, Result, artifacts, extract, pathenc, query};
 
 pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = include_str!("schema.sql");
@@ -32,6 +32,8 @@ pub struct Catalog {
     pub recovered: usize,
     /// Orphaned artifact files removed when this process opened the catalog.
     pub swept: usize,
+    /// How seeking extractors run in this process's scans.
+    pub extraction: extract::Settings,
     /// Subtree counts, keyed by projection state (see `query::aggregates`).
     pub(crate) aggregates: RefCell<Option<Arc<query::Aggregates>>>,
 }
@@ -147,6 +149,7 @@ impl Catalog {
             _lock: lock,
             recovered,
             swept,
+            extraction: extract::Settings::default(),
             aggregates: RefCell::new(None),
         })
     }

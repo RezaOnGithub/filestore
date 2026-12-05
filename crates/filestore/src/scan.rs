@@ -22,12 +22,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::extract::{self, ExtractorRequest, MakeStream, Selected, StreamExtractor};
+use crate::extract::{self, ArtifactOut, ExtractorRequest, MakeStream, SeekError, SeekingExtractor, Selected, Settings, StreamExtractor};
 use crate::fsx::{self, Kind, Meta};
 use crate::ids::{new_public_id, now_ms};
 use crate::pathenc;
 use crate::sample::{self, Plan, SamplePolicy, TokenHasher};
-use crate::{Error, Result, catalog, project};
+use crate::{Catalog, Error, Result, artifacts, catalog, project};
 
 pub const SCANNER_VERSION: &str = concat!("filestore-scanner/", env!("CARGO_PKG_VERSION"));
 /// One retry after an unstable attempt; permission failures are not retried.
@@ -272,6 +272,10 @@ struct Counts {
     boundaries: u64,
     symlinks: u64,
     other_types: u64,
+    /// Runs of seeking extractors, failed ones included; a run skipped
+    /// because its result exists is not counted.
+    extractor_runs: u64,
+    extractor_failures: u64,
 }
 
 #[derive(Serialize)]
@@ -314,7 +318,18 @@ struct Stream {
     bytes: u64,
     error: Option<String>,
     after: Option<Meta>,
-    outputs: Vec<(&'static str, &'static str, String, Value)>,
+    outputs: Vec<Output>,
+    /// Seeking extractors that ran and produced nothing.
+    failures: Vec<(&'static str, SeekError)>,
+}
+
+/// One extractor's result for a read, admitted only with the content.
+struct Output {
+    name: &'static str,
+    version: String,
+    config: String,
+    payload: Value,
+    artifact: Option<ArtifactOut>,
 }
 
 /// Content outcome of one read attempt.
@@ -378,6 +393,8 @@ struct Run<'a> {
     buf: Vec<u8>,
     batch: Option<Instant>,
     extractors: Extractors,
+    catalog_dir: std::path::PathBuf,
+    settings: Settings,
 }
 
 /// The extractors that run on this scan's full reads: the default ones,
@@ -385,10 +402,11 @@ struct Run<'a> {
 #[derive(Default)]
 struct Extractors {
     stream: Vec<(MakeStream, String)>,
+    seek: Vec<Box<dyn SeekingExtractor>>,
 }
 
 impl Extractors {
-    fn new(selected: &[Selected]) -> Result<Extractors> {
+    fn new(selected: &[Selected], settings: &Settings) -> Result<Extractors> {
         let mut x = Extractors::default();
         let defaults = extract::registry().iter().filter(|e| e.default).map(|e| Ok((e, (e.canonical)(&json!({}))?)));
         let requested = selected.iter().map(|s| {
@@ -399,6 +417,7 @@ impl Extractors {
             let (e, config) = r.map_err(|m: String| Error::Invalid(m))?;
             match e.make {
                 extract::Make::Stream(make) => x.stream.push((make, config)),
+                extract::Make::Seek(make) => x.seek.push(make(&config, settings)),
             }
         }
         Ok(x)
@@ -406,18 +425,18 @@ impl Extractors {
 
     /// Name, version, and configuration of each, for `scans.policy`.
     fn identities(&self) -> Value {
-        self.stream
-            .iter()
-            .map(|(make, config)| {
-                let e = make(config);
-                json!({"name": e.name(), "version": e.version(), "config": e.config()})
-            })
-            .collect()
+        let stream = self.stream.iter().map(|(make, config)| {
+            let e = make(config);
+            json!({"name": e.name(), "version": e.version(), "config": e.config()})
+        });
+        let seek = self.seek.iter().map(|e| json!({"name": e.name(), "version": e.version(), "config": e.config()}));
+        stream.chain(seek).collect()
     }
 }
 
-/// Execute a queued scan to completion.
-pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome> {
+/// Execute a queued scan of `cat` to completion.
+pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome> {
+    let (conn, root_path) = (&cat.conn, cat.root());
     let (op, targets_json, selected_json, state): (String, String, String, String) = conn
         .query_row(
             "SELECT operation, targets, extractors, state FROM scans WHERE id = ?1",
@@ -434,7 +453,11 @@ pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks)
     let selected: Vec<Selected> = serde_json::from_str(&selected_json)?;
     let policy = SamplePolicy::default();
     let policy_id = ensure_policy(conn, &policy)?;
-    let extractors = if op == Operation::Inventory { Ok(Extractors::default()) } else { Extractors::new(&selected) };
+    let extractors = if op == Operation::Inventory {
+        Ok(Extractors::default())
+    } else {
+        Extractors::new(&selected, &cat.extraction)
+    };
     let policy_json = json!({
         "retry_limit": RETRY_LIMIT,
         "sampling": if op == Operation::Inventory { Value::Null } else { policy.encoding().into() },
@@ -549,6 +572,8 @@ pub fn run(conn: &Connection, root_path: &Path, scan_id: i64, hooks: &dyn Hooks)
         buf: vec![0u8; READ_BUFFER],
         batch: None,
         extractors,
+        catalog_dir: cat.dir().to_path_buf(),
+        settings: cat.extraction.clone(),
     };
     let executed = run.execute(&targets, &root_meta).and_then(|r| {
         run.commit_batch()?;
@@ -1479,13 +1504,14 @@ impl Run<'_> {
     }
 
     /// Stream the whole file through the hasher, the sample token, and the
-    /// streaming extractors; then check stability and location and commit.
+    /// streaming extractors, and run the seeking extractors on it; then
+    /// check stability and location and commit.
     fn full_read(&mut self, read_id: i64, loc: i64, rel: &[u8], file: &mut File, meta: &Meta, attempt: u32) -> Result<Content> {
         // No write transaction stays open while a large file is hashed.
         if meta.size >= LARGE_READ {
             self.commit_batch()?;
         }
-        let s = self.stream(file, meta);
+        let s = self.stream(file, meta)?;
         let lc = self.location_check(rel, meta);
         self.batch()?;
         let stable = s.error.is_none() && s.after.is_some_and(|a| a.stable_against(meta)) && s.bytes == meta.size;
@@ -1503,7 +1529,7 @@ impl Run<'_> {
         Ok(content)
     }
 
-    fn stream(&mut self, file: &mut File, meta: &Meta) -> Stream {
+    fn stream(&mut self, file: &mut File, meta: &Meta) -> Result<Stream> {
         let mut hasher = blake3::Hasher::new();
         let mut token = match self.policy.plan(meta.size) {
             Plan::Full => None,
@@ -1542,30 +1568,84 @@ impl Run<'_> {
             }
         }
         self.buf = buf;
-        // Seeking extractors would run here, on the same handle, before the
-        // final handle comparison. None ship in this prototype.
+        let digest = *hasher.finalize().as_bytes();
+        let mut outputs = Vec::new();
+        let mut failures = Vec::new();
+        if error.is_none() {
+            for e in extractors.iter_mut() {
+                if let Some(payload) = e.finish() {
+                    outputs.push(Output {
+                        name: e.name(),
+                        version: e.version().to_string(),
+                        config: e.config(),
+                        payload,
+                        artifact: None,
+                    });
+                }
+            }
+            // Seeking extractors run here, on the same handle, before the
+            // final handle comparison, so that it covers their time (§3.4).
+            if offset == meta.size {
+                self.seek(file, meta.size, &digest, &mut outputs, &mut failures)?;
+            }
+        }
         let after = fsx::meta_of(&*file).ok();
-        let outputs = if error.is_none() {
-            extractors
-                .iter_mut()
-                .filter_map(|e| Some((e.name(), e.version(), e.config(), e.finish()?)))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Stream {
-            digest: Some(*hasher.finalize().as_bytes()),
+        Ok(Stream {
+            digest: Some(digest),
             token: token.and_then(TokenHasher::finish),
             bytes: offset,
             error,
             after,
             outputs,
+            failures,
+        })
+    }
+
+    /// Run the seeking extractors that apply to this content and have no
+    /// result for it yet. The Blob may not exist yet; when it does, its
+    /// results are found through the digest, which stays in the catalog.
+    fn seek(
+        &mut self,
+        file: &File,
+        size: u64,
+        digest: &[u8; 32],
+        outputs: &mut Vec<Output>,
+        failures: &mut Vec<(&'static str, SeekError)>,
+    ) -> Result<()> {
+        let streamed: Vec<(&'static str, Value)> = outputs.iter().map(|o| (o.name, o.payload.clone())).collect();
+        let streamed: Vec<(&str, &Value)> = streamed.iter().map(|(n, v)| (*n, v)).collect();
+        let mut due = Vec::new();
+        for (i, x) in self.extractors.seek.iter().enumerate() {
+            if x.applies(size, &streamed) && !(self.settings.skip_existing && has_result(self.conn, digest, x.as_ref())?) {
+                due.push(i);
+            }
         }
+        if due.is_empty() {
+            return Ok(());
+        }
+        // An external program may take long: hold no write transaction.
+        self.commit_batch()?;
+        for i in due {
+            let x = &self.extractors.seek[i];
+            self.counts.extractor_runs += 1;
+            match x.run(file, &streamed, Instant::now() + self.settings.deadline) {
+                Ok(out) => outputs.push(Output {
+                    name: x.name(),
+                    version: x.version().to_string(),
+                    config: x.config().to_string(),
+                    payload: out.payload,
+                    artifact: out.artifact,
+                }),
+                Err(e) => failures.push((x.name(), e)),
+            }
+        }
+        Ok(())
     }
 
     /// Recognize or admit the Blob, its baseline, and extractor outputs for
     /// an accepted full read. Runs inside the result transaction.
     fn admit(&mut self, read_id: i64, loc: i64, meta: &Meta, s: &Stream) -> Result<(Content, Option<String>, Option<i64>)> {
+        let mut public_id = None;
         let digest = s.digest.expect("digest of a complete read");
         let existing: Option<(i64, i64)> = self
             .conn
@@ -1604,7 +1684,13 @@ impl Run<'_> {
                         "INSERT INTO blobs (public_id, digest, size, admitted_from_read_id, created_at)
                          VALUES (?1, ?2, ?3, ?4, ?5)",
                     )?
-                    .execute(params![new_public_id("blob"), digest.as_slice(), meta.size as i64, read_id, now_ms()])?;
+                    .execute(params![
+                        &*public_id.insert(new_public_id("blob")),
+                        digest.as_slice(),
+                        meta.size as i64,
+                        read_id,
+                        now_ms()
+                    ])?;
                 self.counts.blobs_new += 1;
                 self.conn.last_insert_rowid()
             }
@@ -1617,7 +1703,32 @@ impl Run<'_> {
                 )?
                 .execute(params![blob_id, self.policy_id, token.as_slice(), read_id, now_ms()])?;
         }
-        for (name, version, config, payload) in &s.outputs {
+        for o in &s.outputs {
+            let (name, version, config) = (o.name, &o.version, &o.config);
+            let mut payload = o.payload.clone();
+            // An artifact is a file named by the Blob's public ID; the payload
+            // refers to it and records its hash, so a differing re-run is a
+            // conflict like any other.
+            let artifact = match (&o.artifact, payload.as_object_mut()) {
+                (None, _) => None,
+                (Some(a), Some(fields)) => {
+                    let blob = match &public_id {
+                        Some(p) => p.clone(),
+                        None => self.conn.query_row("SELECT public_id FROM blobs WHERE id = ?1", [blob_id], |r| r.get(0))?,
+                    };
+                    let rel = artifacts::relative_path(&blob, &artifacts::file_name(name, version, config, a.extension));
+                    fields.insert("artifact".into(), json!(rel));
+                    fields.insert("media_type".into(), json!(a.media_type));
+                    fields.insert("size".into(), json!(a.bytes.len()));
+                    fields.insert("blake3".into(), json!(blake3::hash(&a.bytes).to_hex().as_str()));
+                    Some((rel, &a.bytes))
+                }
+                (Some(_), None) => {
+                    self.counts.extractor_failures += 1;
+                    self.diag(Some(loc), "warning", "extractor_failed", &format!("{name}: its payload is not a JSON object"))?;
+                    continue;
+                }
+            };
             let payload = payload.to_string();
             let stored: Option<(String, i64)> = self
                 .conn
@@ -1636,6 +1747,15 @@ impl Run<'_> {
                     self.diag(Some(loc), "warning", "extractor_output_conflict", &msg)?;
                 }
                 None => {
+                    // The file is in place before the row that refers to it
+                    // commits; if the row never does, the sweep removes it.
+                    if let Some((rel, bytes)) = artifact
+                        && let Err(e) = artifacts::write(&self.catalog_dir, &rel, bytes)
+                    {
+                        self.counts.extractor_failures += 1;
+                        self.diag(Some(loc), "warning", "extractor_failed", &format!("{name}: cannot store {rel}: {e}"))?;
+                        continue;
+                    }
                     self.conn
                         .prepare_cached(
                             "INSERT INTO derived_metadata (blob_id, extractor, version, config, payload,
@@ -1645,6 +1765,18 @@ impl Run<'_> {
                         .execute(params![blob_id, name, version, config, payload, self.scan_id, read_id, now_ms()])?;
                 }
             }
+        }
+        for (name, e) in &s.failures {
+            self.counts.extractor_failures += 1;
+            let (code, msg) = match e {
+                SeekError::Missing(tool) => ("extractor_tool_missing", format!("{name}: {tool} is not installed")),
+                SeekError::Timeout(tool) => (
+                    "extractor_timeout",
+                    format!("{name}: {tool} did not finish within {:?} and was killed", self.settings.deadline),
+                ),
+                SeekError::Failed(m) => ("extractor_failed", format!("{name}: {m}")),
+            };
+            self.diag(Some(loc), "warning", code, &msg)?;
         }
         Ok((Content::FullRecognition, None, Some(blob_id)))
     }
@@ -1796,6 +1928,16 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether a seeking extractor's identity has a result for this content.
+fn has_result(conn: &Connection, digest: &[u8; 32], x: &dyn SeekingExtractor) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM derived_metadata d JOIN blobs b ON b.id = d.blob_id
+             WHERE b.digest = ?1 AND d.extractor = ?2 AND d.version = ?3 AND d.config = ?4)",
+        )?
+        .query_row(params![digest.as_slice(), x.name(), x.version(), x.config()], |r| r.get(0))?)
 }
 
 fn display_dir(rel: &[u8]) -> String {

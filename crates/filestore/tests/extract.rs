@@ -1,11 +1,17 @@
-//! Extractors: which run, and what a scan records about them.
+//! Extractors: which run, what a scan records about them, and the thumbnail
+//! extractor with scripts standing in for its tools.
 
 mod common;
 
-use common::{dir, env};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use common::{Env, big, dir, env, file};
 use filestore::extract::ExtractorRequest;
 use filestore::scan::{self, Operation, RunOutcome, ScanRequest};
-use filestore::{Error, query};
+use filestore::{Catalog, Error, query};
 use serde_json::{Value, json};
 
 fn request(name: &str, config: Value) -> ExtractorRequest {
@@ -48,4 +54,281 @@ fn the_policy_records_the_extractors_that_ran() {
     assert_eq!(ran(e.scan(Operation::Inventory, vec![dir("", None)])), Value::Null, "Inventory reads no content");
     assert_eq!(ran(e.scan(Operation::Verify, vec![dir("", None)])), sniff);
     assert_eq!(ran(e.scan(Operation::Check, vec![dir("", None)])), sniff);
+}
+
+// ----- the thumbnail extractor, with scripts standing in for its tools ------
+
+/// The start of a PNG of the given size: enough for the extractor's checks.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+    b.extend(b"\x00\x00\x00\x00IEND\xaeB`\x82");
+    b
+}
+
+/// A file that `sniff` takes for a PNG image, different for each seed.
+fn image(seed: u8) -> Vec<u8> {
+    let mut b = png(640, 480);
+    b.extend(big(seed, 4096));
+    b
+}
+
+fn thumbnail() -> Vec<ExtractorRequest> {
+    vec![request("thumbnail", json!({}))]
+}
+
+/// Install shell scripts as the thumbnail extractor's tools. Each answers a
+/// version query; otherwise `magick` runs `magick_body` and the others fail.
+/// Returns the directory that holds them, for the files a test shares with
+/// its scripts.
+fn fake_tools(e: &mut Env, magick_body: &str) -> PathBuf {
+    let tools = e._tmp.path().join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    for (name, body) in [("magick", magick_body), ("pdftoppm", "exit 1"), ("ffmpeg", "exit 1"), ("ffprobe", "exit 1")] {
+        let path = tools.join(name);
+        let script = format!("#!/bin/sh\ncase \"$1\" in -version|-v) echo '{name} version fake-1'; exit 0;; esac\n{body}\n");
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let x = &mut e.cat.extraction;
+    (x.magick, x.pdftoppm, x.ffmpeg, x.ffprobe) =
+        (tools.join("magick"), tools.join("pdftoppm"), tools.join("ffmpeg"), tools.join("ffprobe"));
+    tools
+}
+
+/// Payloads of the stored thumbnail results, oldest first.
+fn thumbnails(e: &Env) -> Vec<Value> {
+    let mut stmt = e
+        .cat
+        .conn
+        .prepare("SELECT payload FROM derived_metadata WHERE extractor = 'thumbnail' ORDER BY id")
+        .unwrap();
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|p| serde_json::from_str(&p.unwrap()).unwrap())
+        .collect()
+}
+
+fn diagnostics(e: &Env, code: &str) -> Vec<String> {
+    let mut stmt = e.cat.conn.prepare("SELECT message FROM diagnostics WHERE code = ?1 ORDER BY id").unwrap();
+    stmt.query_map([code], |r| r.get(0)).unwrap().map(|m| m.unwrap()).collect()
+}
+
+/// Files under `<catalog>/artifacts`, relative to the catalog.
+fn artifact_files(e: &Env) -> Vec<String> {
+    let top = e.cat.dir().join("artifacts");
+    let mut out = Vec::new();
+    for d in fs::read_dir(&top).into_iter().flatten() {
+        let d = d.unwrap().path();
+        for f in fs::read_dir(&d).unwrap() {
+            out.push(f.unwrap().path().strip_prefix(e.cat.dir()).unwrap().display().to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+fn policy(e: &Env, r: &RunOutcome) -> Value {
+    query::scan_detail(&e.cat.conn, r.scan_id).unwrap().scan.policy.unwrap()
+}
+
+#[test]
+fn a_thumbnail_is_made_from_the_open_file_and_stored_as_an_artifact() {
+    let mut e = env();
+    let tools = e._tmp.path().join("tools");
+    let (log, seen, out) = (tools.join("log"), tools.join("seen"), tools.join("out.png"));
+    fake_tools(
+        &mut e,
+        &format!("echo \"$@\" >> {}\ncat /dev/fd/3 > {}\ncat {}", log.display(), seen.display(), out.display()),
+    );
+    fs::write(&out, png(256, 192)).unwrap();
+    let content = image(1);
+    e.write("pics/a.png", &content);
+
+    // A Verify that does not name the extractor runs no tool.
+    let r = e.scan(Operation::Verify, vec![dir("", None)]);
+    assert_eq!(r.summary["counts"]["extractor_runs"], 0);
+    assert!(!log.exists());
+    assert!(thumbnails(&e).is_empty());
+
+    let r = e.verify_extracting(vec![dir("", None)], thumbnail());
+    assert_eq!(r.outcome, "succeeded", "{:#}", r.summary);
+    assert_eq!(r.summary["counts"]["extractor_runs"], 1);
+    assert_eq!(fs::read(&seen).unwrap(), content, "the tool read the file as descriptor 3");
+    let args = fs::read_to_string(&log).unwrap();
+    assert!(args.contains("png:/dev/fd/3[0]"), "{args}");
+    assert!(!args.contains("a.png") && !args.contains(e.root.to_str().unwrap()), "no path: {args}");
+
+    let blob = e.state("pics/a.png").unwrap().blob.unwrap();
+    let t = thumbnails(&e);
+    assert_eq!(t.len(), 1);
+    let rel = t[0]["artifact"].as_str().unwrap();
+    assert!(rel.starts_with(&format!("artifacts/{blob}/thumbnail-")) && rel.ends_with(".png"), "{rel}");
+    assert_eq!(t[0]["media_type"], "image/png");
+    assert_eq!(t[0]["source"], "image");
+    assert_eq!((t[0]["width"].as_u64(), t[0]["height"].as_u64()), (Some(256), Some(192)));
+    assert_eq!(t[0]["size"].as_u64(), Some(png(256, 192).len() as u64));
+    assert_eq!(fs::read(e.cat.dir().join(rel)).unwrap(), png(256, 192));
+    assert_eq!(artifact_files(&e), vec![rel.to_string()]);
+
+    let ran = policy(&e, &r)["extractors"].clone();
+    let thumb = ran.as_array().unwrap().iter().find(|x| x["name"] == "thumbnail").unwrap();
+    assert_eq!(thumb["config"], r#"{"size":256}"#);
+    let version = thumb["version"].as_str().unwrap();
+    assert!(version.starts_with("1;magick=fake-1;pdftoppm=fake-1;ffmpeg=fake-1;ffprobe=fake-1"), "{version}");
+    assert_eq!(query::scan_detail(&e.cat.conn, r.scan_id).unwrap().scan.extractors[0]["name"], "thumbnail");
+
+    // No content digest in any payload, artifact path included.
+    let leaks = "SELECT count(*) FROM derived_metadata d, blobs b WHERE instr(lower(d.payload), lower(hex(b.digest))) > 0";
+    assert_eq!(e.count(leaks), 0);
+    // The artifact's own hash detects a differing re-run; Blob detail
+    // leaves it out.
+    let hash = t[0]["blake3"].as_str().unwrap();
+    let detail = query::to_json(&query::blob_detail(&e.cat, &blob).unwrap());
+    assert!(!detail.to_string().contains(hash), "{detail}");
+    let shown = detail["metadata"].as_array().unwrap().iter().find(|m| m["extractor"] == "thumbnail").unwrap();
+    assert_eq!(shown["payload"]["artifact"], rel);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_file_changed_while_the_tool_runs_is_unstable_and_keeps_no_thumbnail() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    let out = e._tmp.path().join("tools/out.png");
+    let path = e.root.join("a.png");
+    fake_tools(&mut e, &format!("printf x >> '{}'\ncat {}", path.display(), out.display()));
+    fs::write(&out, png(16, 16)).unwrap();
+
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(r.summary["gaps_by_code"]["unstable"], 1, "{:#}", r.summary);
+    assert_eq!(r.summary["counts"]["extractor_runs"], 2, "the retry ran it again");
+    assert_eq!(e.count("SELECT count(*) FROM blobs"), 0);
+    assert!(thumbnails(&e).is_empty());
+    assert!(artifact_files(&e).is_empty(), "no artifact is written for an unstable read");
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn an_existing_thumbnail_is_not_made_again() {
+    let mut e = env();
+    let tools = e._tmp.path().join("tools");
+    let (log, out) = (tools.join("log"), tools.join("out.png"));
+    fake_tools(&mut e, &format!("echo run >> {}\ncat {}", log.display(), out.display()));
+    fs::write(&out, png(32, 32)).unwrap();
+    e.write("a.png", &image(1));
+    e.write("b.png", &image(2));
+    e.write("copy-of-a.png", &image(1));
+    let runs = || fs::read_to_string(&log).unwrap_or_default().lines().count();
+
+    let r = e.verify_extracting(vec![dir("", None)], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_runs"], 2, "the copy's content already has one");
+    assert_eq!(runs(), 2);
+    let r = e.verify_extracting(vec![dir("", None)], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_runs"], 0);
+    assert_eq!(runs(), 2);
+    assert_eq!(thumbnails(&e).len(), 2);
+    assert!(diagnostics(&e, "extractor_output_conflict").is_empty());
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_tool_past_the_deadline_is_killed_and_the_content_stands() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    fake_tools(&mut e, "sleep 30");
+    e.cat.extraction.deadline = Duration::from_millis(500);
+
+    let started = Instant::now();
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+    assert_eq!(r.outcome, "succeeded", "a failed extractor is no gap: {:#}", r.summary);
+    assert_eq!(r.summary["counts"]["extractor_failures"], 1);
+    assert_eq!(e.state("a.png").unwrap().content, "verified");
+    let msgs = diagnostics(&e, "extractor_timeout");
+    assert_eq!(msgs.len(), 1);
+    assert!(msgs[0].contains("magick") && msgs[0].contains("killed"), "{msgs:?}");
+    assert!(thumbnails(&e).is_empty());
+    assert!(artifact_files(&e).is_empty());
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_rerun_that_differs_is_a_conflict_and_the_first_result_stays() {
+    let mut e = env();
+    let tools = e._tmp.path().join("tools");
+    let (flag, first, second) = (tools.join("ran"), tools.join("first.png"), tools.join("second.png"));
+    fake_tools(
+        &mut e,
+        &format!(
+            "if [ -e {flag} ]; then cat {second}; else touch {flag}; cat {first}; fi",
+            flag = flag.display(),
+            first = first.display(),
+            second = second.display()
+        ),
+    );
+    fs::write(&first, png(200, 100)).unwrap();
+    fs::write(&second, png(100, 200)).unwrap();
+    // Re-running an extractor whose result exists happens only in tests.
+    e.cat.extraction.skip_existing = false;
+    e.write("a.png", &image(1));
+
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    let before = thumbnails(&e);
+    assert_eq!(before[0]["width"], 200);
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_runs"], 1);
+    assert_eq!(diagnostics(&e, "extractor_output_conflict").len(), 1);
+    assert_eq!(thumbnails(&e), before, "the first result is kept");
+    let rel = before[0]["artifact"].as_str().unwrap();
+    assert_eq!(fs::read(e.cat.dir().join(rel)).unwrap(), png(200, 100), "and so is its file");
+    assert_eq!(artifact_files(&e).len(), 1);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_missing_tool_is_a_diagnostic_and_the_content_stands() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    let tools = fake_tools(&mut e, "exit 1");
+    e.cat.extraction.magick = tools.join("not-installed");
+
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(r.outcome, "succeeded", "{:#}", r.summary);
+    assert_eq!(e.state("a.png").unwrap().content, "verified");
+    assert_eq!(diagnostics(&e, "extractor_tool_missing"), vec!["thumbnail: magick is not installed"]);
+    assert!(thumbnails(&e).is_empty());
+    let ran = policy(&e, &r)["extractors"].clone();
+    let thumb = ran.as_array().unwrap().iter().find(|x| x["name"] == "thumbnail").unwrap();
+    assert!(thumb["version"].as_str().unwrap().contains(";magick=missing;"), "{thumb}");
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn opening_the_catalog_removes_artifacts_that_no_result_refers_to() {
+    let mut e = env();
+    let out = e._tmp.path().join("tools/out.png");
+    fake_tools(&mut e, &format!("cat {}", out.display()));
+    fs::write(&out, png(16, 16)).unwrap();
+    e.write("a.png", &image(1));
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    let kept = artifact_files(&e);
+    assert_eq!(kept.len(), 1);
+    let blob = e.state("a.png").unwrap().blob.unwrap();
+    for orphan in [format!("artifacts/{blob}/thumbnail-0000000000000000.png"), "artifacts/blob_gone/x.png".into()] {
+        let p = e.cat.dir().join(orphan);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b"left by a rolled-back result").unwrap();
+    }
+
+    let common::Env { _tmp, cat, .. } = e;
+    let dir = cat.dir().to_path_buf();
+    drop(cat);
+    let cat = Catalog::open(&dir).unwrap();
+    assert_eq!(cat.swept, 2);
+    assert!(dir.join(&kept[0]).exists());
+    assert!(!dir.join("artifacts/blob_gone").exists());
+    assert_eq!(fs::read_dir(dir.join(format!("artifacts/{blob}"))).unwrap().count(), 1);
 }

@@ -168,8 +168,7 @@ impl Worker {
             scan_id: id,
             ..Default::default()
         });
-        let root = self.cat.root().to_path_buf();
-        let result = scan::run(&self.cat.conn, &root, id, &WorkerHooks(&self.shared));
+        let result = scan::run(&self.cat, id, &WorkerHooks(&self.shared));
         match &result {
             Ok(r) => eprintln!(
                 "scan #{id}: {}{}",

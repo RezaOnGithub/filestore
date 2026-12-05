@@ -1041,11 +1041,17 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
          WHERE blob_id = ?1 ORDER BY id",
     )?;
     for row in stmt.query_map([id], |r| {
+        let mut payload: Value = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or(Value::Null);
+        // An artifact's hash stays in the catalog: it serves only to detect
+        // a differing re-run, and it is a fingerprint of the content.
+        if let Some(fields) = payload.as_object_mut().filter(|f| f.contains_key("artifact")) {
+            fields.remove("blake3");
+        }
         Ok(DerivedView {
             extractor: r.get(0)?,
             version: r.get(1)?,
             config: r.get(2)?,
-            payload: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or(Value::Null),
+            payload,
             scan: r.get(4)?,
             created_at: r.get(5)?,
         })

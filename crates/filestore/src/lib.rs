@@ -18,6 +18,7 @@ pub mod query;
 pub mod sample;
 pub mod scan;
 pub mod semantic;
+pub mod thumbnail;
 pub mod tool;
 
 pub use catalog::Catalog;

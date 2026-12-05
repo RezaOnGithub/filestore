@@ -42,7 +42,7 @@ fn accepting_a_scan_suggestion_records_provenance_and_rejects_stale_ones() {
         )
         .unwrap();
     assert_eq!(advisor, "unidentified-files");
-    scan::run(&e.cat.conn, e.cat.root(), r.id, &NoHooks).unwrap();
+    scan::run(&e.cat, r.id, &NoHooks).unwrap();
     assert!(suggestion(&e, "unidentified-files").is_none());
 
     // The same proposal is no longer offered once the catalog changed.
@@ -112,7 +112,7 @@ fn moved_files_are_suggested_for_verify_not_transferred() {
     assert_eq!(e.state("new/x.txt").unwrap().content, "unidentified");
     assert!(suggestion(&e, "unidentified-files").is_none(), "not suggested twice");
     let r = advise::accept_scan(&e.cat, &s.id).unwrap();
-    scan::run(&e.cat.conn, e.cat.root(), r.id, &NoHooks).unwrap();
+    scan::run(&e.cat, r.id, &NoHooks).unwrap();
     assert_eq!(blob_at(&e, "new/x.txt"), x, "Verify recovers the Blob");
 }
 

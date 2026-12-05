@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use filestore::Catalog;
+use filestore::extract::ExtractorRequest;
 use filestore::project;
 use filestore::scan::{self, Hooks, NoHooks, Operation, RunOutcome, ScanRequest, Target, TargetKind};
 use rusqlite::OptionalExtension;
@@ -40,11 +41,18 @@ pub fn file(path: &str) -> Target {
 impl Env {
     pub fn scan_with(&self, operation: Operation, targets: Vec<Target>, hooks: &dyn Hooks) -> RunOutcome {
         let r = scan::submit(&self.cat.conn, &ScanRequest { operation, targets, extractors: Vec::new() }, None).unwrap();
-        scan::run(&self.cat.conn, self.cat.root(), r.id, hooks).unwrap()
+        scan::run(&self.cat, r.id, hooks).unwrap()
     }
 
     pub fn scan(&self, operation: Operation, targets: Vec<Target>) -> RunOutcome {
         self.scan_with(operation, targets, &NoHooks)
+    }
+
+    /// A Verify that also runs the named extractors.
+    pub fn verify_extracting(&self, targets: Vec<Target>, extractors: Vec<ExtractorRequest>) -> RunOutcome {
+        let req = ScanRequest { operation: Operation::Verify, targets, extractors };
+        let r = scan::submit(&self.cat.conn, &req, None).unwrap();
+        scan::run(&self.cat, r.id, &NoHooks).unwrap()
     }
 
     pub fn write(&self, rel: &str, data: &[u8]) {

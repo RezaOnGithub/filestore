@@ -1,13 +1,22 @@
 //! Extractors: programs that compute derived metadata from a verified Blob's
-//! bytes alone. The registry lists them: `sniff`, a streaming extractor that
-//! detects the file format from its leading bytes, runs on every full read;
-//! others run only when a Verify request names them. Seeking extractors
-//! would run on the open handle after the hash; none ship yet.
+//! bytes alone. The registry lists them. `sniff`, a streaming extractor
+//! that detects the file format from its leading bytes, runs on every full
+//! read. `thumbnail` (`thumbnail.rs`), a seeking extractor, runs only when a
+//! Verify request names it.
+//!
+//! The two kinds attach to a full read at the two points of DESIGN.md §3.4:
+//! a streaming extractor is fed the bytes as they are hashed; a seeking
+//! extractor runs afterwards on the same open handle, before the final
+//! handle comparison, so that comparison covers its time.
+
+use std::fs::File;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, Result};
+use crate::{Error, Result, thumbnail};
 
 pub trait StreamExtractor {
     fn name(&self) -> &'static str;
@@ -18,14 +27,93 @@ pub trait StreamExtractor {
     fn finish(&mut self) -> Option<Value>;
 }
 
+/// What a seeking extractor found: a small JSON payload and, for a large
+/// output, an artifact file (`artifacts.rs`).
+pub struct SeekOutput {
+    pub payload: Value,
+    pub artifact: Option<ArtifactOut>,
+}
+
+pub struct ArtifactOut {
+    pub media_type: &'static str,
+    pub extension: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// Why a seeking extractor produced nothing. Each is a diagnostic; none
+/// changes the content result.
+#[derive(Debug)]
+pub enum SeekError {
+    /// The named program is not installed.
+    Missing(String),
+    /// The named program did not finish by the deadline and was killed.
+    Timeout(String),
+    Failed(String),
+}
+
+pub trait SeekingExtractor {
+    fn name(&self) -> &'static str;
+    /// Includes what identifies the behaviour of the external programs it
+    /// runs.
+    fn version(&self) -> &str;
+    /// Canonical encoding of every setting that affects the output.
+    fn config(&self) -> &str;
+    /// Whether there is anything to do for this content, decided from the
+    /// outputs of the streaming extractors of the same read (`sniff`).
+    fn applies(&self, size: u64, streamed: &[(&str, &Value)]) -> bool;
+    /// Run against the open, fully read handle, by `deadline`. Must not
+    /// modify anything.
+    fn run(&self, file: &File, streamed: &[(&str, &Value)], deadline: Instant) -> std::result::Result<SeekOutput, SeekError>;
+}
+
+/// How seeking extractors run on this host. A scan takes them from the
+/// catalog (`Catalog::extraction`); tests substitute scripts for the tools.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Programs the thumbnail extractor runs, looked up in `PATH` unless
+    /// given as paths.
+    pub magick: PathBuf,
+    pub pdftoppm: PathBuf,
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
+    /// One run of a seeking extractor, every program it starts included,
+    /// must finish within this time; it is killed at the deadline.
+    pub deadline: Duration,
+    /// Skip a seeking extractor whose result for the Blob and identity
+    /// exists (§4.2). Only tests turn this off: conflict detection, which
+    /// keeps the first result when a re-run differs, is otherwise never
+    /// reached for a seeking extractor.
+    pub skip_existing: bool,
+}
+
+/// The default deadline of a seeking extractor's run.
+pub const DEADLINE: Duration = Duration::from_secs(30);
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            magick: "magick".into(),
+            pdftoppm: "pdftoppm".into(),
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+            deadline: DEADLINE,
+            skip_existing: true,
+        }
+    }
+}
+
 /// Makes a streaming extractor for a canonical configuration.
 pub type MakeStream = fn(&str) -> Box<dyn StreamExtractor>;
+/// Makes a seeking extractor for a canonical configuration.
+pub type MakeSeek = fn(&str, &Settings) -> Box<dyn SeekingExtractor>;
 
 /// How the scanner makes an extractor.
 #[derive(Clone, Copy)]
 pub enum Make {
     /// A fresh instance for each full read.
     Stream(MakeStream),
+    /// One instance for the whole scan.
+    Seek(MakeSeek),
 }
 
 pub struct Registered {
@@ -39,12 +127,20 @@ pub struct Registered {
     pub make: Make,
 }
 
-static REGISTRY: &[Registered] = &[Registered {
-    name: "sniff",
-    default: true,
-    canonical: no_settings,
-    make: Make::Stream(make_sniff),
-}];
+static REGISTRY: &[Registered] = &[
+    Registered {
+        name: "sniff",
+        default: true,
+        canonical: no_settings,
+        make: Make::Stream(make_sniff),
+    },
+    Registered {
+        name: thumbnail::NAME,
+        default: false,
+        canonical: thumbnail::canonical,
+        make: Make::Seek(thumbnail::make),
+    },
+];
 
 /// Every extractor this build knows, by name.
 pub fn registry() -> &'static [Registered] {

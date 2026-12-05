@@ -201,7 +201,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
     }
     let r = scan::submit(&cat.conn, &ScanRequest { operation, targets, extractors }, None)?;
     let t = Instant::now();
-    let out = scan::run(&cat.conn, cat.root(), r.id, &CliHooks(std::cell::Cell::new(Instant::now())))?;
+    let out = scan::run(&cat, r.id, &CliHooks(std::cell::Cell::new(Instant::now())))?;
     println!(
         "scan #{} {}: {} in {:.2?}{}",
         out.scan_id,
