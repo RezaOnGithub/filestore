@@ -67,12 +67,11 @@ filestore rebuild --catalog DIR      # recompute the projection, compare with th
 ```
 
 For UI development, run `npm run dev` in `web/`. It proxies `/api` to a
-server on the default port. The API needs the token cookie, and cookies
-are per host, not per port: open the URL that `filestore serve` printed
-once, then the dev server at http://127.0.0.1:5173/, which listens on
-127.0.0.1 for this reason (`localhost` is another host to the browser).
-`filestore serve --web DIR` serves the UI from `DIR` instead of the
-embedded copy.
+server on the default port. The UI keeps the token per origin, and the
+dev server is another origin: open it once with the token in the
+fragment, for example `http://localhost:5173/#token=<token>` with the
+address Vite prints. `filestore serve --web DIR` serves the UI from `DIR`
+instead of the embedded copy.
 
 ## A tour
 
