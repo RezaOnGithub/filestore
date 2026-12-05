@@ -1921,6 +1921,156 @@ Merkle root, checksum list, or signature found in a manifest. Its own check is
 against Blobs; verifying a manifest's internal integrity claims is the
 submitter's concern.
 
+### 12.4 Example: an Archive.org item
+
+An item downloaded from Archive.org shows the three parts separately. The item
+`crab` sits in `mirror/crab`:
+
+```text
+mirror/crab/
+    crab.mp4                the uploaded video
+    crab.ogv                a derivative that Archive.org generated
+    __ia_thumb.jpg          the item's thumbnail
+    crab_meta.xml           item metadata: title, creator, date
+    crab_files.xml          the file list: every file with its size, format, and checksums
+    crab_meta.sqlite        the metadata again, as a SQLite database
+    crab_archive.torrent    a torrent of the item
+```
+
+**Verify.** A Verify of `mirror/crab` recognizes seven Blobs. The XML and SQLite
+files are ordinary Blobs like the others. Nothing yet says that any of them
+describes anything.
+
+**Manifest.** The user marks `crab_files.xml` as a manifest. The file is not
+JSON, so it needs a converter. The user has registered this script as the
+converter `ia-files`, version `1`:
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pydantic==2.14.4"]
+# ///
+"""Render an Archive.org _files.xml, read from descriptor 3, as one record."""
+import json
+import xml.etree.ElementTree as ET
+
+from pydantic import BaseModel
+
+
+class File(BaseModel):
+    name: str
+    source: str
+    original: str | None = None
+    format: str | None = None
+    size: int | None = None
+    md5: str | None = None
+
+
+class FileList(BaseModel):
+    files: list[File]
+
+
+FIELDS = ("original", "format", "size", "md5")
+root = ET.parse("/dev/fd/3").getroot()
+files = [File(name=f.get("name"), source=f.get("source"),
+              **{c.tag: c.text for c in f if c.tag in FIELDS})
+         for f in root.iter("file")]
+print(json.dumps(FileList(files=files).model_dump(exclude_none=True)))
+```
+
+The Verify request names `ia-files` version `1`. The converter runs on the
+verified bytes and prints the list as one record, which its models have
+validated:
+
+```text
+{"files": [{"name": "crab.mp4", "source": "original", "format": "MPEG4", "size": 48213504, "md5": "…"},
+           {"name": "crab.ogv", "source": "derivative", "original": "crab.mp4", "format": "Ogg Video", "size": 20577311, "md5": "…"},
+           …]}
+```
+
+The record is valid JSON and the converter exits with status 0, so a manifest
+with its own public ID now exists, and the catalog can be queried for what the
+file list says. The manifest's view leads to the script above. `crab_files.xml`
+is unchanged. Inside the record, `"crab.mp4"` is still only a string: no Blob is
+tied to it. That cannot be derived metadata, because which Blobs a manifest
+describes depends on its neighbors and not on its bytes (section 4.2).
+
+`crab_meta.xml` becomes a second manifest the same way, through a converter of
+its own, with one record about the item as a whole. `crab_meta.sqlite` could
+become a third.
+
+**Link statement.** A tool that understands Archive.org items looks up the
+manifest of `mirror/crab/crab_files.xml` and submits a statement about it:
+
+```text
+{"filestore_links": 1, "manifest": "<file-list manifest id>", "submitter": {"name": "ia-linker", "version": "0.3.1", "configuration": "default"}, "base": "mirror/crab"}
+{"path": "crab.mp4", "entry": "$.files[0]", "role": "original"}
+{"path": "crab.ogv", "entry": "$.files[1]", "role": "derivative"}
+```
+
+Each path resolves to the Blob verified there, and the catalog records that this
+Blob is described by that entry of that manifest. The statement is a catalog
+record. No file is written to `mirror/crab`, and no Blob is created to hold the
+links. Every occurrence of the video's bytes, in this directory or any other,
+now shows its Archive.org entry.
+
+The file list carries checksums. Comparing them with the files is the tool's
+business before it submits. Filestore stores them as part of the record and does
+not interpret them.
+
+A statement names one manifest. Linking the item metadata takes a second
+statement about the `crab_meta.xml` manifest, whose lines give no `entry`,
+because that record describes every file of the item as a whole.
+
+**Bundle.** The item is also a unit: the torrent and the file list both name the
+files by their paths inside it. A bundle records that layout, and it needs no
+manifest. Right after the download, before any manifest exists, the user freezes
+the directory with a statement that has one line for each of the seven files:
+
+```text
+{"filestore_links": 1, "submitter": {…}, "base": "mirror/crab", "bundle": true}
+{"path": "crab.mp4"}
+{"path": "crab.ogv"}
+…
+```
+
+Once the file list is a manifest, the tool replaces that statement with one that
+names it, so that the lines can also point at entries. The replacement declares
+a new bundle with the same layout, which supersedes the first:
+
+```text
+{"filestore_links": 1, "manifest": "<file-list manifest id>", "submitter": {…}, "base": "mirror/crab", "bundle": true, "replaces": "<first statement id>"}
+{"path": "crab.mp4", "entry": "$.files[0]", "role": "original"}
+{"path": "crab.ogv", "entry": "$.files[1]", "role": "derivative"}
+{"path": "__ia_thumb.jpg", "entry": "$.files[2]", "role": "thumbnail"}
+{"path": "crab_files.xml"}
+…
+```
+
+The bundle is the mapping from those seven relative paths to their Blobs, now
+together with the manifest. The check reads no manifest records, so it gives the
+same results for either statement. Checking a directory against the bundle
+gives:
+
+| Situation                                              | Result                         |
+| ------------------------------------------------------ | ------------------------------ |
+| `mirror/crab` verified, untouched                      | `intact`                       |
+| The directory moved to `archive/ia/crab`, verified     | `intact` at the new base       |
+| Checked with Check; the large files match by sample    | `plausibly intact`             |
+| `crab.ogv` deleted or edited                           | `damaged`                      |
+| `notes.txt` added beside the files                     | `intact`, with one added file  |
+| `crab.mp4` could not be opened during the check        | `unresolved`                   |
+
+**Thumbnail.** Filestore does not interpret the role `thumbnail`, but an advisor
+may read it and propose showing `__ia_thumb.jpg` as the thumbnail of the video.
+Accepting sets a thumbnail override on the video's Blob (section 11), which
+keeps working if `__ia_thumb.jpg` later leaves the tree.
+
+**Several bundles.** A second item that happens to contain the same video bytes
+is declared as its own bundle. The video's Blob then carries links from both
+statements. A view of the file at `mirror/crab/crab.mp4` lists both and marks
+the `crab` bundle's links as the ones that apply at that Location.
+
 ## 13. Provisional Database Schema
 
 Use logical `plumbing`, `metadata`, `advice`, and `semantic` groups in one
