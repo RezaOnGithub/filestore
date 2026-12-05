@@ -21,6 +21,7 @@ Read before changing behavior:
 
 ```sh
 (cd web && npm install && npm run typecheck && npm run build)   # UI into web/dist
+(cd web && npm run dev)          # open the token URL serve printed once, then http://127.0.0.1:5173/
 cargo build                      # workspace; reads web/dist at run time, works without it
 cargo build --release            # realistic timings; embeds web/dist, fails without it
 cargo test                       # unit + integration tests (create trees under .local/test-tmp)
