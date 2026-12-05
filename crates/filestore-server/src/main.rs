@@ -203,7 +203,7 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
         let app = axum::Router::new()
             .merge(api::router(handle.clone()))
             .merge(web::router(web))
-            .layer(axum::middleware::from_fn_with_state(auth::Auth::new(token, addr.port()), auth::guard));
+            .layer(axum::middleware::from_fn_with_state(auth::Auth::new(token), auth::guard));
         let h = handle.clone();
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {

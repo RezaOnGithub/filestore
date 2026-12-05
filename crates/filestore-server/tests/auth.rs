@@ -1,5 +1,5 @@
-//! The access token: required on every `/api` request, given to a browser
-//! as a cookie by `/?token=`, kept private in `<catalog>/token`.
+//! The access token: required on every `/api` request as a bearer header,
+//! never taken from a cookie, kept private in `<catalog>/token`.
 
 mod common;
 
@@ -19,7 +19,11 @@ fn api_requests_without_the_token_are_refused() {
         ("GET", "/api/status"),
         ("GET", "/api/tree"),
         ("GET", "/api/scans"),
+        // Requests without a body, which a page on another origin could
+        // send if the browser added a credential by itself.
         ("POST", "/api/root/adopt"),
+        ("POST", "/api/scans/1/cancel"),
+        ("POST", "/api/suggestions/sug_0/accept"),
         ("GET", "/api/no-such-route"),
         ("GET", "/api"),
     ] {
@@ -30,21 +34,20 @@ fn api_requests_without_the_token_are_refused() {
     let r = srv.request("POST", "/api/scans").json(&json!({"operation": "inventory", "targets": []})).send();
     r.assert_error(StatusCode::UNAUTHORIZED);
 
-    // Wrong credentials of every kind.
+    // Wrong credentials of every kind; a cookie never authenticates, even
+    // one holding the valid token.
     let wrong = format!("{}0", &srv.token[1..]);
-    let cookie = format!("filestore_token_{}", srv.port);
     for (name, value) in [
         ("authorization", format!("Bearer {wrong}")),
         ("authorization", format!("Basic {}", srv.token)),
         ("authorization", srv.token.clone()),
-        ("cookie", format!("{cookie}={wrong}")),
-        ("cookie", format!("filestore_token_1={}", srv.token)),
-        ("cookie", format!("{cookie}=")),
+        ("cookie", format!("filestore_token_{}={}", srv.port, srv.token)),
+        ("cookie", format!("token={}", srv.token)),
     ] {
         srv.request("GET", "/api/status").header(name, &value).send().assert_error(StatusCode::UNAUTHORIZED);
     }
 
-    // A page reached through DNS rebinding has neither header nor cookie.
+    // A page reached through DNS rebinding has no bearer header.
     let r = srv.request("GET", "/api/status").header("host", "evil.example").send();
     r.assert_error(StatusCode::UNAUTHORIZED);
 
@@ -59,29 +62,14 @@ fn api_requests_without_the_token_are_refused() {
 }
 
 #[test]
-fn token_url_sets_a_cookie_that_authenticates() {
+fn the_old_token_url_sets_no_cookie() {
     let s = scratch();
     let srv = Server::start(&s);
+    // Just the UI (404 when it is not built), with no cookie.
     let r = srv.request("GET", &format!("/?token={}", srv.token)).send();
-    assert_eq!(r.status, StatusCode::SEE_OTHER);
-    assert_eq!(r.header("location"), Some("/"));
-    let set = r.header("set-cookie").expect("a cookie");
-    let mut parts = set.split("; ");
-    let pair = parts.next().unwrap();
-    assert_eq!(pair, format!("filestore_token_{}={}", srv.port, srv.token));
-    let mut attrs: Vec<&str> = parts.collect();
-    attrs.sort();
-    assert_eq!(attrs, ["HttpOnly", "Path=/", "SameSite=Strict"]);
-
-    let r = srv.request("GET", "/api/status").header("cookie", &format!("other=1; {pair}")).send();
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-
-    // A wrong token gets no cookie.
-    for bad in [format!("{}0", &srv.token[1..]), String::new(), "x".into()] {
-        let r = srv.request("GET", &format!("/?token={bad}")).send();
-        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-        assert_eq!(r.header("set-cookie"), None);
-    }
+    assert!(matches!(r.status, StatusCode::OK | StatusCode::NOT_FOUND), "{r:?}");
+    assert_eq!(r.header("set-cookie"), None);
+    assert!(!r.body.contains(srv.token.as_str()));
 }
 
 #[test]
@@ -182,6 +170,7 @@ fn no_response_contains_the_token() {
     for path in &paths {
         let r = srv.authed("GET", path).send();
         assert!(!r.body.contains(t.as_str()), "{path}: {}", r.body);
+        assert_eq!(r.header("set-cookie"), None, "{path}");
         for (name, value) in &r.headers {
             assert!(!value.to_str().unwrap_or("").contains(t.as_str()), "{path}: header {name}");
         }

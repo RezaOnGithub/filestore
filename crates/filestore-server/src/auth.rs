@@ -1,11 +1,12 @@
-//! The access token. Every `/api` request must present it, so neither a
-//! page from another origin (DNS rebinding included) nor another local user
-//! can use the API.
+//! The access token. Every `/api` request must present it as
+//! `Authorization: Bearer <token>`, so neither a page from another origin
+//! (DNS rebinding and pages on other local ports included) nor another
+//! local user can use the API without reading the token.
 //!
-//! `serve` keeps the token in `<catalog>/token` (mode 0600) and prints a URL
-//! containing it. Opening `/?token=<token>` stores it in a cookie and
-//! redirects to `/`; tools send `Authorization: Bearer <token>` instead.
-//! Static files need no token.
+//! `serve` keeps the token in `<catalog>/token` (mode 0600) and prints
+//! `http://<listen>/#token=<token>`; the web UI takes it from the fragment.
+//! No cookie is used: a browser would send it by itself, to every port of
+//! the host. Static files need no token.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -14,11 +15,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Redirect, Response};
-use serde::Deserialize;
+use axum::response::{IntoResponse, Response};
 
 use crate::api::ApiError;
 
@@ -69,65 +69,29 @@ pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
 
 pub struct Auth {
     token: String,
-    /// Cookies are per host, not per port: servers on other ports of the
-    /// same host each need their own cookie name.
-    cookie: String,
 }
 
 impl Auth {
-    pub fn new(token: String, port: u16) -> Arc<Auth> {
-        Arc::new(Auth {
-            token,
-            cookie: format!("filestore_token_{port}"),
+    pub fn new(token: String) -> Arc<Auth> {
+        Arc::new(Auth { token })
+    }
+
+    /// Whether the request carries `Authorization: Bearer <token>`.
+    fn accepts(&self, headers: &HeaderMap) -> bool {
+        headers.get_all(header::AUTHORIZATION).iter().any(|v| {
+            v.to_str().ok().and_then(|v| v.split_once(' ')).is_some_and(|(scheme, token)| {
+                scheme.eq_ignore_ascii_case("bearer")
+                    && constant_time_eq::constant_time_eq(token.trim().as_bytes(), self.token.as_bytes())
+            })
         })
     }
-
-    fn matches(&self, presented: &str) -> bool {
-        constant_time_eq::constant_time_eq(presented.as_bytes(), self.token.as_bytes())
-    }
-
-    /// Whether the request carries the token, as a bearer token or cookie.
-    fn accepts(&self, headers: &HeaderMap) -> bool {
-        let bearer = headers.get_all(header::AUTHORIZATION).iter().any(|v| {
-            v.to_str()
-                .ok()
-                .and_then(|v| v.split_once(' '))
-                .is_some_and(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && self.matches(token.trim()))
-        });
-        bearer
-            || headers.get_all(header::COOKIE).iter().any(|v| {
-                v.to_str().is_ok_and(|v| {
-                    v.split(';')
-                        .filter_map(|c| c.trim().split_once('='))
-                        .any(|(name, value)| name == self.cookie && self.matches(value))
-                })
-            })
-    }
 }
 
-#[derive(Deserialize)]
-struct Login {
-    token: Option<String>,
-}
-
-/// Middleware for the whole app: `/api` requires the token, and
-/// `GET /?token=<token>` exchanges it for a cookie.
+/// Middleware for the whole app: every `/api` request needs the token.
 pub async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    if path == "/api" || path.starts_with("/api/") {
-        if !auth.accepts(req.headers()) {
-            return unauthorized();
-        }
-    } else if path == "/"
-        && req.method() == Method::GET
-        && let Ok(Query(Login { token: Some(token) })) = Query::<Login>::try_from_uri(req.uri())
-    {
-        if !auth.matches(&token) {
-            return (StatusCode::UNAUTHORIZED, "invalid token: open the URL that `filestore serve` printed\n")
-                .into_response();
-        }
-        let cookie = format!("{}={}; HttpOnly; SameSite=Strict; Path=/", auth.cookie, auth.token);
-        return ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response();
+    if (path == "/api" || path.starts_with("/api/")) && !auth.accepts(req.headers()) {
+        return unauthorized();
     }
     next.run(req).await
 }
