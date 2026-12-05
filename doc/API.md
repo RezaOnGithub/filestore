@@ -44,11 +44,13 @@ need no token.
 * **Tools** read `<catalog>/token` and send `Authorization: Bearer <token>`
   (the scheme is case-insensitive).
 * **The web UI.** `serve` prints `http://<listen>/#token=<token>`; the
-  fragment is not sent to the server. The UI takes the token from it,
-  keeps it in the browser's `localStorage` for that origin (scheme, host,
-  and port), removes it from the address bar, and sends it as a bearer
-  header with every request. Later loads of the plain address use the
-  stored token; a token in the fragment replaces it.
+  fragment is not sent to the server. The UI removes the token from the
+  address bar, tries it with `GET /api/status`, and only if the server
+  accepts it keeps it in the browser's `localStorage` for that origin
+  (scheme, host, and port), replacing a stored one; a refused or unusable
+  token is dropped and the stored one kept. It sends the stored token as
+  a bearer header with every request, so later loads of the plain address
+  work too.
 * **Nothing else authenticates.** No cookie is set or accepted: a `Cookie`
   header holding the token is still 401. Tokens are compared in constant
   time. The server does not check `Host`.

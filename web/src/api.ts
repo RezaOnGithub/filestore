@@ -38,26 +38,52 @@ function token(): string | null {
   }
 }
 
-/**
- * Take the access token from the URL fragment (`#token=…`, as in the URL
- * that `filestore serve` prints), keep it in localStorage for this origin,
- * and remove it from the address bar, leaving the rest of the fragment.
- * A token in the fragment replaces a stored one. Returns whether there was
- * one.
- */
-export function takeTokenFromUrl(): boolean {
-  const params = new URLSearchParams(location.hash.slice(1));
-  const t = params.get("token");
-  if (t === null) return false;
-  params.delete("token");
+function storeToken(t: string) {
   memoryToken = t;
   try {
     localStorage.setItem(TOKEN_KEY, t);
   } catch {
     // Kept in memory for this page only.
   }
+}
+
+/** Headers carrying token `t`. Throws a TypeError if `t` cannot be sent. */
+function authHeaders(t: string | null): Headers {
+  const h = new Headers();
+  if (t) h.set("authorization", `Bearer ${t}`);
+  return h;
+}
+
+/**
+ * Take the access token from the URL fragment (`#token=…`, as in the URL
+ * that `filestore serve` prints) and remove it from the address bar,
+ * leaving the rest of the fragment. Returns it, or null if there was none.
+ * The token is not used until `adoptToken` has tried it.
+ */
+export function takeTokenFromUrl(): string | null {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const t = params.get("token");
+  if (t === null) return null;
+  params.delete("token");
   const rest = params.toString();
   history.replaceState(history.state, "", rest ? `#${rest}` : location.pathname + location.search);
+  return t;
+}
+
+/**
+ * Try a token from the URL against the server and keep it, replacing the
+ * stored one, only if the server accepts it. A refused or unusable token
+ * leaves the stored one in place, so that a link to `/#token=<anything>`
+ * cannot log the user out. Returns whether it was kept.
+ */
+export async function adoptToken(t: string): Promise<boolean> {
+  try {
+    const res = await fetch("/api/status", { headers: authHeaders(t) });
+    if (!res.ok) return false;
+  } catch {
+    return false;
+  }
+  storeToken(t);
   return true;
 }
 
@@ -69,13 +95,18 @@ export function onUnauthorized(f: () => void) {
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {};
-  const t = token();
-  if (t) headers.authorization = `Bearer ${t}`;
+  let headers: Headers;
+  try {
+    headers = authHeaders(token());
+  } catch {
+    // A stored token that cannot be sent in a header is no token at all.
+    unauthorized();
+    throw new ApiError(401, "the stored access token cannot be used");
+  }
   const init: RequestInit = { method, headers };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
-    headers["content-type"] = "application/json";
+    headers.set("content-type", "application/json");
   }
   let res: Response;
   try {

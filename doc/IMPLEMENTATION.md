@@ -657,14 +657,18 @@ not replace the status, so last-known evidence stays visible.
   * Status chips filter the table; column headers sort it.
   * Tag and Lineage actions are disabled with an explanation unless every
     selected file is verified.
-* **Access token.** On load the UI takes `token` from the URL fragment,
-  keeps it in `localStorage` (per origin, port included), and removes it
-  from the address bar with `history.replaceState`, keeping the
-  navigation state; every request sends it as a bearer header, so a plain
-  `<img src="/api/…">` cannot authenticate. When the API answers 401, the
-  UI replaces every view with one message: open the URL that
-  `filestore serve` printed. It keeps polling `/api/status`; opening that
-  URL, also in a tab that shows the message, recovers.
+* **Access token.** On load, and when the fragment changes, the UI takes
+  `token` from the URL fragment and removes it from the address bar with
+  `history.replaceState`, keeping the navigation state. It tries the token
+  with `GET /api/status` and keeps it in `localStorage` (per origin, port
+  included) only if the server accepts it, so a link to
+  `/#token=<anything>` cannot replace a working token. Every request sends
+  the stored token as a bearer header, so a plain `<img src="/api/…">`
+  cannot authenticate. When the API answers 401, or the stored token
+  cannot be put in a header, the UI replaces every view with one message:
+  open the URL that `filestore serve` printed. It keeps polling
+  `/api/status`; opening that URL, also in a tab that shows the message,
+  recovers.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
   the catalog" instead of failing.
