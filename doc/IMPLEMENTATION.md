@@ -644,6 +644,10 @@ not replace the status, so last-known evidence stays visible.
   * Status chips filter the table; column headers sort it.
   * Tag and Lineage actions are disabled with an explanation unless every
     selected file is verified.
+* **Access token.** When the API answers 401, the UI replaces every view
+  with one message: open the URL that `filestore serve` printed. It keeps
+  polling `/api/status` and recovers by itself once the cookie is set, in
+  another tab for example.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
   the catalog" instead of failing.

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { api } from "./api";
+import { api, onUnauthorized } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
 import { plural } from "./util";
 
@@ -56,6 +56,8 @@ export interface Toast {
 
 interface AppCtx {
   status: ServerStatus | null;
+  /** The server refused a request: this browser lacks the access token. */
+  unauthorized: boolean;
   version: number;
   busy: boolean;
   nav: Nav;
@@ -76,6 +78,7 @@ export function useApp(): AppCtx {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [unauthorized, setUnauthorized] = useState(false);
   const [nav, setNav] = useState<Nav>(readHash);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const timer = useRef<number | undefined>(undefined);
@@ -94,6 +97,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const s = await api.status();
       busy = !!s.busy;
       setStatus(s);
+      setUnauthorized(false);
     } catch {
       setStatus(null);
     }
@@ -101,6 +105,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    onUnauthorized(() => setUnauthorized(true));
     poll();
     const onHash = () => setNav(readHash());
     window.addEventListener("popstate", onHash);
@@ -136,6 +141,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value: AppCtx = {
     status,
+    unauthorized,
     version: status?.data_version ?? 0,
     busy: !!status?.busy,
     nav,

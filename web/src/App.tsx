@@ -32,10 +32,11 @@ const TABS: [Tab, string][] = [
 ];
 
 function Shell() {
-  const { nav, go, status, toasts } = useApp();
+  const { nav, go, status, toasts, unauthorized } = useApp();
   const sugg = useApi(() => api.suggestions(), []);
   const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
   const semCount = (sugg.data?.length ?? 0) - scanCount;
+  if (unauthorized) return <Unauthorized />;
   return (
     <div className="app">
       <header>
@@ -83,6 +84,23 @@ function Shell() {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Shown instead of every view while the server refuses this browser. */
+function Unauthorized() {
+  return (
+    <div className="app">
+      <header>
+        <span className="logo">Filestore</span>
+      </header>
+      <main>
+        <div className="banner error">
+          This browser does not have the access token for this Filestore server. Open the URL that <span className="mono">filestore serve</span> printed when it started; it ends in{" "}
+          <span className="mono">/?token=…</span>. The token is also in the file <span className="mono">token</span> in the catalog directory.
+        </div>
+      </main>
     </div>
   );
 }

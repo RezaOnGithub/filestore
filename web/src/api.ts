@@ -26,6 +26,13 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorized = () => {};
+
+/** Set what happens when the server refuses a request for lack of the access token. */
+export function onUnauthorized(f: () => void) {
+  unauthorized = f;
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const init: RequestInit = { method, headers: {} };
   if (body !== undefined) {
@@ -40,6 +47,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     // retry of a committed command returns the original result.
     res = await fetch(url, init);
   }
+  if (res.status === 401) unauthorized();
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText);
