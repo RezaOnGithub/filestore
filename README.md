@@ -17,11 +17,16 @@ Requirements: Linux 5.6+ (for `openat2`), Rust 1.88+, Node 20+.
 
 ```sh
 cd web && npm install && npm run build && cd ..
-cargo build --release
+cargo build --release        # embeds the UI built into web/dist
 target/release/filestore serve --catalog ~/filestore-catalog --root ~/Documents
 # open http://127.0.0.1:7878/
 ```
 
+* Build the UI first. The release binary embeds it, so the binary is
+  self-contained: copy `target/release/filestore` anywhere and run it from
+  there. A release build without `web/dist` fails and says to build the UI.
+  Debug builds read `web/dist` from the source tree while they run, and
+  serve only the API while it is missing.
 * `--root` is only needed the first time; it creates the catalog. The catalog
   directory must be **outside** the root, and vice versa.
 * The scanner only reads: it never modifies, moves, or deletes your files.
@@ -53,7 +58,8 @@ filestore rebuild --catalog DIR      # recompute the projection, compare with th
 ```
 
 For UI development, run `npm run dev` in `web/`. It proxies `/api` to a
-server on the default port.
+server on the default port. `filestore serve --web DIR` serves the UI from
+`DIR` instead of the embedded copy.
 
 ## A tour
 
@@ -175,7 +181,7 @@ crates/filestore/          synchronous core: catalog, scanner, projection, queri
   src/schema.sql           SQLite schema with closure and immutability triggers
   tests/                   scanner, projection, advisor, semantic, regression, and known-limitation tests
 crates/filestore-server/   `filestore` binary: CLI, Axum API, single worker thread
-web/                       Vite + React + TypeScript UI (served from web/dist)
+web/                       Vite + React + TypeScript UI (built into web/dist, embedded by release builds)
 doc/DESIGN.md              the design (proposal); OPEN_QUESTIONS.md and IDEAS.md beside it
 doc/IMPLEMENTATION.md      deviations, edge cases, and design decisions of this prototype
 doc/PLANS.md               scope, ordered plans (thumbnails to tag search); extractor recipe

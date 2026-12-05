@@ -20,10 +20,11 @@ Read before changing behavior:
 ## Commands
 
 ```sh
-cargo build                      # workspace; --release for realistic timings
+(cd web && npm install && npm run typecheck && npm run build)   # UI into web/dist
+cargo build                      # workspace; reads web/dist at run time, works without it
+cargo build --release            # realistic timings; embeds web/dist, fails without it
 cargo test                       # unit + integration tests (create trees under .local/test-tmp)
 cargo clippy --all-targets       # keep warning-free
-(cd web && npm install && npm run typecheck && npm run build)   # UI; served from web/dist
 target/release/filestore serve --catalog .local/cat --root <dir>   # http://127.0.0.1:7878/
 target/release/filestore rebuild --catalog .local/cat              # projection must come out identical
 python3 doc/schema_dot.py > doc/SCHEMA.dot                         # after any schema change

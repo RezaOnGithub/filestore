@@ -1,6 +1,7 @@
 //! `filestore`: command-line entry point and HTTP server.
 
 mod api;
+mod web;
 mod worker;
 
 use std::net::SocketAddr;
@@ -12,7 +13,6 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use filestore::scan::{self, Hooks, Operation, Progress, ScanRequest, Target, TargetKind};
 use filestore::{Catalog, advise, pathenc, project};
-use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Parser)]
 #[command(name = "filestore", version, about = "Filestore prototype: file evidence, presence checks, and Lineages")]
@@ -38,7 +38,8 @@ enum Cmd {
         root: Option<PathBuf>,
         #[arg(long, default_value = "127.0.0.1:7878")]
         listen: SocketAddr,
-        /// Directory with the built web UI.
+        /// Serve the web UI from this directory instead of the built-in copy
+        /// (for UI development).
         #[arg(long)]
         web: Option<PathBuf>,
     },
@@ -172,10 +173,6 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
     Ok(())
 }
 
-fn default_web_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist")
-}
-
 fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Option<PathBuf>) -> Result<()> {
     if !Catalog::exists(&catalog) {
         let Some(root) = root else {
@@ -193,17 +190,9 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
     eprintln!("catalog {}  root {}", cat.dir().display(), cat.root().display());
     let handle = worker::spawn(cat)?;
 
-    let web = web.unwrap_or_else(default_web_dir);
-    let index = web.join("index.html");
-    if !index.exists() {
-        eprintln!(
-            "warning: no web UI at {} (run `npm run build` in web/); serving the API only",
-            web.display()
-        );
-    }
     let app = axum::Router::new()
         .nest("/api", api::router(handle.clone()))
-        .fallback_service(ServeDir::new(&web).not_found_service(ServeFile::new(index)));
+        .merge(web::router(web));
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async move {

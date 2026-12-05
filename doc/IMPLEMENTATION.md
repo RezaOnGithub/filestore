@@ -613,6 +613,12 @@ not replace the status, so last-known evidence stays visible.
 
 * **Stack.** React and TypeScript with no component library; the CSS is
   hand-written for density (13 px, compact tables, sticky headers).
+* **Serving.** A release build embeds `web/dist` in the binary
+  (`rust-embed`, `crates/filestore-server/src/web.rs`), so the binary needs
+  no source tree; `build.rs` fails a release build when `web/dist` is
+  missing. A debug build reads `web/dist` at run time and serves only the
+  API while it is missing. `serve --web DIR` serves the UI from `DIR`
+  instead. Any path outside `/api` that names no file gets `index.html`.
 * **Navigation state** lives in the URL hash, so reloads and back/forward
   work.
 * **Polling.** `useApi` refetches when its inputs change or when
