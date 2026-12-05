@@ -592,8 +592,12 @@ Response: Entry[] (without `subtree`).
 #### `GET /api/blobs`
 
 Query: `filter` (optional, a [blob filter](#blob-filters); others are
-400), `q` (optional: a substring of the Blob ID or of a current path that
-holds it, case-insensitive for ASCII).
+400), `q` (optional). With `q`, a Blob is listed when `q` is a substring
+of its ID or of a current path whose content evidence is about it:
+verified or plausible, but also ruled out (`changed`), so a Blob can match
+through a path that its `paths` does not list. As in
+[search](#get-apisearch), only ASCII letters match regardless of case, and
+`%` and `_` are literal.
 
 Response: array of
 

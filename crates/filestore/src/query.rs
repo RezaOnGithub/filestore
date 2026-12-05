@@ -935,12 +935,12 @@ pub fn blobs(cat: &Catalog, filter: &str, q: Option<&str>, limit: i64) -> Result
         other => return Err(Error::Invalid(format!("unknown blob filter {other:?}"))),
     };
     let qcond = match q.map(str::trim).filter(|q| !q.is_empty()) {
-        Some(_) => "AND (b.public_id LIKE ?2 OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
+        Some(_) => "AND (b.public_id LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
                      WHERE o.content_blob_id = b.id AND o.ended_seq IS NULL AND o.epoch_id = ?1
-                       AND lower(CAST(l.path AS TEXT)) LIKE ?2))",
+                       AND lower(CAST(l.path AS TEXT)) LIKE ?2 ESCAPE '\\'))",
         None => "AND ?2 IS NULL",
     };
-    let pattern = q.map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("%{}%", q.to_lowercase()));
+    let pattern = q.map(str::trim).filter(|q| !q.is_empty()).map(contains_pattern);
     let sql = format!(
         "SELECT b.id, b.public_id, b.size, b.created_at, {present},
                 (SELECT payload FROM derived_metadata d WHERE d.blob_id = b.id AND d.extractor = 'sniff'
