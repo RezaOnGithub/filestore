@@ -475,16 +475,21 @@ async fn add_revision(State(h): State<Handle>, ApiPath(lineage): ApiPath<String>
 #[derive(Deserialize)]
 struct RevisionPatch {
     /// Absent: unchanged; `null` or empty: cleared.
-    #[serde(default)]
-    label: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    label: Option<Option<String>>,
     parents: Option<Vec<String>>,
+}
+
+/// For a field whose absence means something else than `null`: a present
+/// field, `null` included, is `Some`; an absent one stays `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 async fn update_revision(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<RevisionPatch>) -> ApiResult {
     ok(h
         .call(move |w| {
-            let label = b.label.map(|v| v.as_str().map(String::from));
-            semantic::update_revision(&w.cat.conn, &id, label, b.parents)?;
+            semantic::update_revision(&w.cat.conn, &id, b.label, b.parents)?;
             w.changed();
             Ok(json!({}))
         })

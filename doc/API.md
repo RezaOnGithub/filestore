@@ -809,9 +809,8 @@ removed or from another Lineage.
 
 Body, both optional:
 
-* `label`: a string sets the label (trimmed); an empty string clears it.
-  An absent `label` or `null` leaves it unchanged. (Any other JSON type
-  clears it.)
+* `label`: a string sets the label (trimmed); `null` or an empty string
+  clears it; absent, it is unchanged. Any other type is 400.
 * `parents`: string[] replaces the parents: live revisions of the same
   Lineage, not the revision itself, not one of its descendants (400).
 
