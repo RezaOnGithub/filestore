@@ -2649,11 +2649,13 @@ Implement in this order:
    silently activate a binding.
 4. Lineages, revision graphs, scoped tags, semantic change history, and reviewed
    advisor proposals with provenance attached to accepted user actions.
-5. Extractor identities, runs, and derived metadata, with the built-in JSON
-   extractors. Registered converters and manifests. Link statements with path
-   resolution, replacement, and withdrawal. Bundles and their comparison report.
-   This step depends on the read loop of step 1, the occurrences of step 2, the
-   comparison report of step 3, and the semantic operations of step 4.
+5. Extractor identities, runs, and derived metadata, with seeking extractors
+   and thumbnails. Then link statements with path resolution, replacement, and
+   withdrawal, and bundles with their comparison report. Then the built-in JSON
+   extractors, registered converters, and manifests, and link statements that
+   name a manifest. [PLANS.md](PLANS.md) orders this work in detail. This step
+   depends on the read loop of step 1, the occurrences of step 2, the comparison
+   report of step 3, and the semantic operations of step 4.
 
 Required acceptance cases include:
 

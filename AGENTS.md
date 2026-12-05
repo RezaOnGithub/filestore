@@ -103,9 +103,9 @@ scenarios.
   and update `doc/schema_dot.py` (groups, notes, logical references) if you
   add tables. There are no migrations yet (`SCHEMA_VERSION = 1`): a changed
   schema needs a fresh catalog. Say so in the change description.
-* **Extractors.** Follow the rules and recipe in doc/PLANS.md §3. Outputs
-  are a function of the bytes and keyed by `(name, version, config)`; bump
-  `version` when output can change.
+* **Extractors.** Follow the rules and recipe in doc/PLANS.md section 5.
+  Outputs are a function of the bytes and keyed by
+  `(name, version, config)`; bump `version` when output can change.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
   catalog and root under `.local/test-tmp`. Build real trees and run real
   scans. Prefer an integration test over mocking the filesystem. A bug in

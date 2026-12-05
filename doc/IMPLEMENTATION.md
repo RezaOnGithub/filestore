@@ -184,8 +184,8 @@ restores that keep the root's identity.
 Without the comparison report, deciding to adopt relies on the user's
 judgement. The workaround is to adopt, run Check, and review the results.
 After adoption, though, nothing distinguishes "restored correctly" from
-"different archive" except those Check results. The report is planned
-together with bundles ([PLANS.md](PLANS.md#2-manifests-link-statements-and-bundles)),
+"different archive" except those Check results. The report reuses the
+comparison module planned for bundles ([PLANS.md](PLANS.md#2-bundles)),
 because both compare a tree with an expected path→Blob mapping.
 
 ### 1.4 Filesystem comparison context (§3.3, Q10) — Equivalent, with a caveat
@@ -347,7 +347,7 @@ post-restore Checks useful (1.3).
   and never during Check. `sniff` is cheap and a pure function of the
   bytes, so running it everywhere is harmless and keeps format information
   available for all content. Expensive extractors must not follow this
-  pattern (see [PLANS.md](PLANS.md#3-recipe-adding-an-extractor)).
+  pattern (see [PLANS.md](PLANS.md#5-recipe-adding-an-extractor)).
 * **No `scan_extractions` or `extractor_runs` tables.** An output row in
   `derived_metadata` records its scan and read. The identity
   `(blob, extractor, version, config)` is unique, and a differing re-run
