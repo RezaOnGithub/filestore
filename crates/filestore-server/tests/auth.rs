@@ -164,11 +164,15 @@ fn an_unsafe_token_file_is_refused_not_repaired() {
     assert!(err.contains("is a symbolic link; delete it"), "{err}");
     fs::remove_file(&path).unwrap();
 
-    // Not a regular file.
+    // Not a regular file: a directory, or a FIFO, which must not hang.
     fs::create_dir(&path).unwrap();
     let err = refused(&s);
     assert!(err.contains("is not a regular file; delete it"), "{err}");
     fs::remove_dir(&path).unwrap();
+    assert!(Command::new("mkfifo").arg(&path).status().unwrap().success());
+    let err = refused(&s);
+    assert!(err.contains("is not a regular file; delete it"), "{err}");
+    fs::remove_file(&path).unwrap();
 
     // Restored, the token works again.
     fs::rename(&elsewhere, &path).unwrap();

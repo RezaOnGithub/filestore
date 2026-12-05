@@ -318,6 +318,7 @@ dependencies = [
  "constant_time_eq",
  "filestore",
  "getrandom",
+ "libc",
  "rust-embed",
  "serde",
  "serde_json",

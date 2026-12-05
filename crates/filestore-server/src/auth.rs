@@ -9,7 +9,7 @@
 //! the host. Static files need no token.
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
@@ -34,12 +34,19 @@ const BYTES: usize = 32;
 /// already have read it.
 pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
     let path = catalog_dir.join(FILE);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) => {
+    // The checks apply to the opened file, so nothing can be swapped in
+    // between check and read. O_NONBLOCK: opening a FIFO must not hang.
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path);
+    match opened {
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            bail!("{} is a symbolic link; delete it to create a new token", path.display());
+        }
+        Ok(mut file) => {
             let p = path.display();
-            if meta.file_type().is_symlink() {
-                bail!("{p} is a symbolic link; delete it to create a new token");
-            }
+            let meta = file.metadata().with_context(|| format!("examining {p}"))?;
             if !meta.is_file() {
                 bail!("{p} is not a regular file; delete it to create a new token");
             }
@@ -50,7 +57,8 @@ pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
                      delete it to create a new one"
                 );
             }
-            let text = fs::read_to_string(&path).with_context(|| format!("reading {p}"))?;
+            let mut text = String::new();
+            file.read_to_string(&mut text).with_context(|| format!("reading {p}"))?;
             let token = text.trim_end();
             if token.len() != 2 * BYTES || !token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
                 bail!("{} does not hold a valid token; delete it to create a new one", path.display());
@@ -82,7 +90,7 @@ pub fn load_or_create(catalog_dir: &Path) -> Result<String> {
             fs::rename(&tmp, &path).with_context(|| format!("creating {}", path.display()))?;
             Ok(token)
         }
-        Err(e) => Err(e).with_context(|| format!("examining {}", path.display())),
+        Err(e) => Err(e).with_context(|| format!("opening {}", path.display())),
     }
 }
 
