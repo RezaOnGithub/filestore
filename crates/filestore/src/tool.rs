@@ -3,7 +3,10 @@
 //! as descriptor 3 and never its path: a path may denote another object by
 //! now, while `/dev/fd/3` reaches the inode that was read, with an offset
 //! of its own. It runs in its own process group with no sandbox, and the
-//! whole group is killed at the deadline.
+//! whole group is killed at the deadline. Its working directory is `/`, so
+//! a program that writes a file where it runs, as `pdftoppm` does when
+//! given an output prefix, cannot write into the scanned tree even if
+//! Filestore was started there (AGENTS.md invariant 10).
 //!
 //! Synchronous, like the rest of the crate: one `poll` loop drains standard
 //! output and standard error, so a program that writes more than a pipe
@@ -54,7 +57,11 @@ pub enum ToolError {
 /// descriptor 3 and no standard input. Standard output is collected up to
 /// `max_output` bytes; beyond that the program is killed.
 pub fn run(mut cmd: Command, file: Option<&File>, deadline: Instant, max_output: usize) -> Result<Finished, ToolError> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .current_dir("/");
     if let Some(f) = file {
         let fd = f.as_raw_fd();
         // SAFETY: dup2 and fcntl are async-signal-safe, and this closure
@@ -223,6 +230,12 @@ mod tests {
         let r = run(sh("echo first >&2; echo 'last words' >&2; exit 3"), None, soon(), 1024).unwrap();
         assert_eq!(r.status.code(), Some(3));
         assert_eq!(r.failure(), "exit status 3: last words");
+    }
+
+    #[test]
+    fn the_program_runs_in_the_root_directory() {
+        let r = run(sh("pwd"), None, soon(), 1024).unwrap();
+        assert_eq!(r.stdout, b"/\n");
     }
 
     #[test]

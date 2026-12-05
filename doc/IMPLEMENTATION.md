@@ -387,10 +387,11 @@ post-restore Checks useful (1.3).
     finish, or reach their deadline, first.
 * **External programs** (`tool.rs`) get the read's open handle as
   descriptor 3, which they reopen as `/dev/fd/3`, and never a path. Each
-  runs in its own process group, without a sandbox (Q17), and the group is
-  killed when the extractor's deadline (30 s for one file, all its
-  programs together) passes or its standard output exceeds a cap. A
-  program that does not exist is reported as missing. The tool paths, the
+  runs in `/`, so that no file a tool might write where it runs lands in
+  the scanned tree, and in its own process group, without a sandbox
+  (Q17); the group is killed when the extractor's deadline (30 s for one
+  file, all its programs together) passes or its standard output exceeds
+  a cap. A program that does not exist is reported as missing. The tool paths, the
   deadline, and the skip switch are `Catalog::extraction`; the server and
   the CLI use the defaults, tests substitute scripts.
 * **Thumbnails** (`thumbnail.rs`), setting `size` (16–1024, default 256),
