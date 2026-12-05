@@ -53,8 +53,13 @@ pub struct Server {
 impl Server {
     /// Start a server for `s`, creating the catalog on first use.
     pub fn start(s: &Scratch) -> Server {
+        Server::start_with(s, &[])
+    }
+
+    /// `start` with more arguments for `serve`.
+    pub fn start_with(s: &Scratch, args: &[&std::ffi::OsStr]) -> Server {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_filestore"));
-        cmd.arg("serve").arg("--catalog").arg(&s.catalog).args(["--listen", "127.0.0.1:0"]);
+        cmd.arg("serve").arg("--catalog").arg(&s.catalog).args(["--listen", "127.0.0.1:0"]).args(args);
         if !s.catalog.exists() {
             cmd.arg("--root").arg(&s.root);
         }

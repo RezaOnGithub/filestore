@@ -681,7 +681,9 @@ not replace the status, so last-known evidence stays visible.
 * **Server.** `crates/filestore-server/tests` start the real binary on an
   ephemeral port against a scratch catalog and talk to it over HTTP
   (`ureq`); `tests/common/mod.rs` there starts and stops the servers.
-  `auth.rs` covers the access token, `errors.rs` the error shape.
+  `auth.rs` covers the access token, `errors.rs` the error shape,
+  `routes.rs` the behaviour of single routes, and `web.rs` serving the UI
+  with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption. Those scripts are
