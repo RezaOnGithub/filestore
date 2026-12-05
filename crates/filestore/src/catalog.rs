@@ -1,7 +1,8 @@
 //! Catalog directory, database connection, process lock, and recovery.
 //!
-//! Layout: `<catalog>/catalog.sqlite` and `<catalog>/lock`. The scan root is
-//! stored relative to the catalog directory and must lie outside it.
+//! Layout: `<catalog>/catalog.sqlite`, `<catalog>/lock`, and extractor
+//! artifacts under `<catalog>/artifacts/` (see `artifacts.rs`). The scan
+//! root is stored relative to the catalog directory and must lie outside it.
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -15,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::ids::{new_public_id, now_ms};
-use crate::{Error, Result, pathenc, query};
+use crate::{Error, Result, artifacts, pathenc, query};
 
 pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = include_str!("schema.sql");
@@ -29,6 +30,8 @@ pub struct Catalog {
     _lock: File,
     /// Scans recovered as abandoned when this process opened the catalog.
     pub recovered: usize,
+    /// Orphaned artifact files removed when this process opened the catalog.
+    pub swept: usize,
     /// Subtree counts, keyed by projection state (see `query::aggregates`).
     pub(crate) aggregates: RefCell<Option<Arc<query::Aggregates>>>,
 }
@@ -101,8 +104,9 @@ impl Catalog {
         dir.join(DB_FILE).exists()
     }
 
-    /// Open an existing catalog, taking the process lock and recovering
-    /// sessions left running by a previous process.
+    /// Open an existing catalog, taking the process lock, recovering
+    /// sessions left running by a previous process, and removing artifact
+    /// files that no result refers to.
     pub fn open(dir: &Path) -> Result<Catalog> {
         let dir = dir
             .canonicalize()
@@ -135,12 +139,14 @@ impl Catalog {
              WHERE state = 'running'",
             [now_ms()],
         )?;
+        let swept = artifacts::sweep(&conn, &dir)?;
         Ok(Catalog {
             conn,
             dir,
             root,
             _lock: lock,
             recovered,
+            swept,
             aggregates: RefCell::new(None),
         })
     }

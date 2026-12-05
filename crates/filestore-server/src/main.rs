@@ -231,6 +231,9 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
     if cat.recovered > 0 {
         eprintln!("recovered {} interrupted scan(s) as abandoned", cat.recovered);
     }
+    if cat.swept > 0 {
+        eprintln!("removed {} orphaned artifact file(s)", cat.swept);
+    }
     eprintln!("catalog {}  root {}", cat.dir().display(), cat.root().display());
     let token = auth::load_or_create(cat.dir())?;
     let handle = worker::spawn(cat)?;

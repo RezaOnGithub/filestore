@@ -5,6 +5,7 @@
 //! access; the server does so with one worker thread that owns the catalog.
 
 pub mod advise;
+pub mod artifacts;
 pub mod catalog;
 pub mod error;
 pub mod extract;
