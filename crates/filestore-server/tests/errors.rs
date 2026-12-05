@@ -48,6 +48,50 @@ fn unparseable_input_is_a_json_error() {
     srv.authed("POST", "/api/scans/99999999999999999999/cancel").send().assert_error(StatusCode::BAD_REQUEST);
 }
 
+/// Every route that takes a JSON body, with a body it would accept.
+const BODY_ROUTES: [(&str, &str, &str); 11] = [
+    ("POST", "/api/scans", r#"{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}"#),
+    ("POST", "/api/suggestions/sug_0/accept", r#"{"request_id": "r"}"#),
+    ("POST", "/api/tag-hierarchies", r#"{"name": "h"}"#),
+    ("POST", "/api/tags", r#"{"hierarchy": "hier_0", "name": "t"}"#),
+    ("PATCH", "/api/tags/tag_0", r#"{"name": "t"}"#),
+    ("POST", "/api/assignments", r#"{"target_kind": "blob", "target": "blob_0", "hierarchy": "hier_0"}"#),
+    ("POST", "/api/lineages", r#"{"title": "L"}"#),
+    ("PATCH", "/api/lineages/lin_0", r#"{"title": "L"}"#),
+    ("POST", "/api/lineages/lin_0/revisions", r#"{"blob": "blob_0"}"#),
+    ("PATCH", "/api/revisions/rev_0", r#"{"label": "v"}"#),
+    ("PUT", "/api/settings", r#"{"verify_horizon_days": 730}"#),
+];
+
+#[test]
+fn every_body_route_answers_bad_bodies_with_the_error_shape() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    for (method, path, good) in BODY_ROUTES {
+        let send = |content_type: Option<&str>, body: &str| {
+            let r = srv.authed(method, path);
+            match content_type {
+                Some(t) => r.header("content-type", t),
+                None => r,
+            }
+            .body(body)
+            .send()
+        };
+        for bad in ["{", "[]", "{\"request_id\": 5, \"name\": 5, \"title\": 5, \"label\": 5}"] {
+            let r = send(Some("application/json"), bad);
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{method} {path} {bad}: {}", r.body);
+            r.assert_error(StatusCode::BAD_REQUEST);
+        }
+        let r = send(Some("text/plain"), good);
+        assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{method} {path}: {}", r.body);
+        r.assert_error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        // The body of /accept is optional: without a content type it is
+        // ignored, and the unknown suggestion is the error.
+        let expected = if path.ends_with("/accept") { StatusCode::CONFLICT } else { StatusCode::UNSUPPORTED_MEDIA_TYPE };
+        send(None, good).assert_error(expected);
+    }
+}
+
 #[test]
 fn unknown_routes_and_wrong_methods_are_json_errors() {
     let s = scratch();
