@@ -95,7 +95,11 @@ impl Server {
         };
         let (base, token) = url.split_once("/#token=").unwrap();
         let port = base.rsplit(':').next().unwrap().parse().unwrap();
+        // A fresh connection per request: after an early answer, such as a
+        // 401 before the body was read, the server may close a connection
+        // that a pool would hand to the next request.
         let agent = ureq::Agent::config_builder()
+            .max_idle_connections(0)
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)
