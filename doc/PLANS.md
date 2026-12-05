@@ -25,7 +25,9 @@ The prototype has these limits by intent. They are not gaps to close:
 
 0. **Housekeeping** (done): an embedded web UI, an access token for the
    API, one error shape, and an API reference.
-1. **Thumbnails** (DESIGN.md §4.2 and §11; Q17, Q18).
+1. **Thumbnails** (DESIGN.md §4.2 and §11; Q17, Q18). Items 1–4 (the
+   backend) are built; the UI, the backfill advisor, and the override
+   remain.
 2. **Bundles** (§12.2, §12.3; Q13, Q14), with the link statements they are
    declared by. A bundle's manifest is optional, so bundles come before
    manifests.
@@ -40,7 +42,7 @@ Several pieces of groundwork are shared between the steps:
 
 | Groundwork | Built in | Needed by |
 | --- | --- | --- |
-| Request-level extractor selection | step 1 | thumbnails, backfill, manifests |
+| Request-level extractor selection (built) | step 1 | thumbnails, backfill, manifests |
 | A comparison Blob per file target in Check/Verify | step 2 | bundles, "check this candidate after a move", restore report |
 | An expected-tree comparison report | step 2 | bundles, restore report (§3.3) |
 | Link statement tables and submission | step 2 | bundles, links to manifests |
@@ -64,7 +66,7 @@ DESIGN.md §4.2 and Q18 define thumbnails, §11 the override, and Q17 the
 rules for external tools. Apart from one open detail of the override, this
 step raises no new design questions. It builds, in order:
 
-1. **Request-level extractor selection.** Add
+1. **Request-level extractor selection** (built). Add
    `extractors: Vec<ExtractorRequest>` to `ScanRequest` (Verify only):
 
    ```rust
@@ -78,14 +80,19 @@ step raises no new design questions. It builds, in order:
      `scan_extractions` and `extractor_runs`.
    * **Check stays extractor-free.** Check rejects extractor requests,
      per §4.2.
-2. **The seeking-extractor hook** at the attachment point marked in
+
+   As built, `config` is a JSON object in the request, stored in
+   canonical form; the CLI takes `--extractor NAME[=SETTINGS]`.
+2. **The seeking-extractor hook** (built) at the attachment point marked in
    `Run::stream`, as the recipe in section 5 describes.
-3. **The thumbnail extractor.** Request-only, never in the default set.
+3. **The thumbnail extractor** (built). Request-only, never in the default set.
    An image is scaled; a PDF gives its first page through `pdftoppm`; a
    media file gives its embedded cover image when it has one and otherwise
    a frame grab, both through `ffmpeg`. Section 5 lists the commands. A
    missing tool records a diagnostic and produces no output.
-4. **Artifact storage and the artifact endpoint**, as section 5 describes.
+4. **Artifact storage and the artifact endpoint** (built), as section 5
+   describes. Entries and Blob detail name a Blob's current thumbnail
+   (`thumbnail`), so the UI needs no probing.
 5. **UI.** The Blob panel and the Browse detail pane show the thumbnail. An
    optional thumbnail column in Browse loads images lazily.
 6. **The backfill advisor.** It proposes "Verify N files whose content
@@ -430,11 +437,14 @@ that is not yet active.
   }
   ```
 
-* **Registration.** `extract::default_stream_extractors()` lists the
-  extractors that run.
+* **Registration.** `extract::registry()` lists the extractors by name,
+  each in the default set (run on every full read) or request-only (run
+  only in a Verify that names it), with a function that canonicalizes its
+  settings and one that makes it.
 * **Execution.** `Run::stream` (`scan.rs`) feeds every chunk of every full
-  read to them, alongside BLAKE3 and the sample token. Afterwards it calls
-  `finish` only if the read had no I/O error.
+  read to the streaming extractors, alongside BLAKE3 and the sample token.
+  Afterwards it calls `finish` only if the read had no I/O error, and then
+  runs the seeking extractors (`Run::seek`) on the same handle.
 * **Admission.** `Run::admit` stores each output in `derived_metadata`,
   keyed by `(blob, name, version, config)`, in the same savepoint as the
   content result, and only when the read is accepted (stable, complete,
@@ -443,7 +453,8 @@ that is not yet active.
   diagnostic is recorded.
 * **Display.** The Blob panel in the UI shows every output's JSON.
   `query::format_label` turns `sniff` output into the *Content* column's
-  format text.
+  format text; `thumbnail` in entries and Blob detail names the current
+  thumbnail artifact.
 
 ### Rules every extractor must follow
 
@@ -453,9 +464,10 @@ that is not yet active.
 2. **Identity.** Bump `version` whenever the output for some input could
    change. Put every output-affecting setting in `config`, in canonical form
    (for example sorted JSON).
-3. **Bounded and cheap.** Use constant memory or a stated cap. Until
-   request-level selection exists (step 1), streaming extractors run on
-   *every* full read, including Check's full reads of small files.
+3. **Bounded and cheap.** Use constant memory or a stated cap. Streaming
+   extractors in the default set run on *every* full read, including
+   Check's full reads of small files; anything costly must be
+   request-only.
 4. **Privacy (§4.1).** Outputs stay inside the catalog. Never emit a
    content digest or anything matchable against public hash lists (a
    SHA-256 of the file, for example) into fields the API returns. If such a
@@ -511,9 +523,8 @@ valid UTF-8.
    production version should validate in place and keep only the trailing
    incomplete sequence.
 
-2. **Register it** in `default_stream_extractors()`. Once step 1 lands,
-   register it in `extract::registry()` instead, either in the default set
-   or request-only.
+2. **Register it** in `extract::registry()`, either in the default set or
+   request-only, with a function that canonicalizes its settings.
 3. **Test chunking invariance.** Add a unit test that feeds the same bytes
    in several chunk sizes and asserts identical output, the way `sniff` is
    tested.
@@ -532,6 +543,18 @@ A thumbnailer needs the whole file through a seekable handle and often an
 external decoder, so it cannot be a streaming extractor. The framework
 below implements §4.2's second attachment point and the
 `with-blob` idea in IDEAS.md.
+
+Built (`extract.rs`, `scan.rs`, `tool.rs`, `thumbnail.rs`,
+`artifacts.rs`); IMPLEMENTATION.md 1.10 describes the result. Where it
+differs from the sketch below: the trait's `version` and `config` return
+`&str`, `run` also receives the streaming outputs and returns a
+`SeekOutput` or a `SeekError` (missing tool, timeout, failure); tools run
+in their own process group, killed as a whole at the deadline; the
+commands are those of the table in IMPLEMENTATION.md 1.10 (`pdftoppm`
+writes to standard output only without an output prefix, and `ffprobe`
+chooses between cover and frame); and an artifact's name hashes the
+version with the configuration, because a version that includes tool
+versions is long and may hold any character.
 
 **1. Trait.**
 

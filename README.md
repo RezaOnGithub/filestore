@@ -13,7 +13,10 @@ content. The interface makes the strength of each piece of evidence visible:
 
 ## Running it on your own data
 
-Requirements: Linux 5.6+ (for `openat2`), Rust 1.88+, Node 20+.
+Requirements: Linux 5.6+ (for `openat2`), Rust 1.88+, Node 20+. Thumbnails
+need ImageMagick 7 (`magick`), `pdftoppm` (Poppler), and `ffmpeg` with
+`ffprobe` on the `PATH`; without one of them the formats it handles get
+none, and the rest works.
 
 ```sh
 cd web && npm install && npm run build && cd ..
@@ -54,7 +57,7 @@ target/release/filestore serve --catalog ~/filestore-catalog --root ~/Documents
     are, and `filestore` warns when one is not.
 * The scanner only reads: it never modifies, moves, or deletes your files.
   The catalog is as sensitive as the files, though: it holds paths, sizes,
-  content digests, and tags.
+  content digests, tags, and thumbnails (under `<catalog>/artifacts/`).
 * For a first try, point `--root` at a directory with a few thousand files.
   Verify reads every byte (the 4.4 GiB test corpus takes about 10 s on an
   SSD once cached; your disk sets the pace). Inventory is cheap.
@@ -75,10 +78,15 @@ catalog lock, so it cannot run while the server holds that catalog.
 
 ```sh
 filestore init    --catalog DIR --root DIR
-filestore scan    --catalog DIR inventory|verify|check [PATH ...] [--depth N]
+filestore scan    --catalog DIR inventory|verify|check [PATH ...] [--depth N] [--extractor NAME[=SETTINGS]]
 filestore suggest --catalog DIR      # print the advisors' suggestions
 filestore rebuild --catalog DIR      # recompute the projection, compare with the incremental one
 ```
+
+`--extractor thumbnail` (Verify only) also makes a thumbnail of every image,
+PDF, and audio or video file read, if it has none yet;
+`--extractor 'thumbnail={"size":128}'` chooses another size than 256 pixels.
+Through the API, a Verify request names it in `extractors` (doc/API.md).
 
 For UI development, run `npm run dev` in `web/`. It proxies `/api` to a
 server on the default port. The UI keeps the token per origin, and the
@@ -150,7 +158,7 @@ targets, results, gaps, diagnostics, and the accepted proposal it came from.
 | Advisors with evidence, uncertainty, provenance on acceptance, stale-proposal rejection (§10) | ✔ |
 | Idempotent command acceptance (§10.1) | ✔, client request IDs only |
 | Exclusive tag hierarchies on Blobs, Lineages, and revisions; Lineages with revision DAGs; operation log (§11) | ✔ |
-| Extractors (§4.2) | one streaming extractor (`sniff`, format detection) |
+| Extractors (§4.2) | `sniff` (format detection) on every full read; `thumbnail` when a Verify names it: ImageMagick, `pdftoppm`, or `ffmpeg` on the open file, stored under `<catalog>/artifacts/` |
 | Verification horizon (§6.4) | setting plus *overdue* status and advisor; no score |
 | Manifests, link statements, bundles (§12) | ✘ |
 | Candidate bindings and the restore comparison report (§3.3) | ✘ |
@@ -172,10 +180,12 @@ extractors are in [doc/PLANS.md](doc/PLANS.md).
 * **Schema (§13).** Flatter than the provisional schema. A scan row is both
   request and session (one session per request, Q15). Root bindings and
   activations are reduced to identity epochs, and adoption appends a new
-  epoch. Extractor runs are folded into `derived_metadata`. Assignments live
-  in one `tag_assignments` table. Semantic changes are stored as JSON on
-  `semantic_ops`. Occurrences are a materialized projection table, not a
-  cache keyed by query. Public IDs are 128 random bits.
+  epoch. Extractor runs are folded into `derived_metadata` and the scan's
+  recorded policy, and large outputs are files beside the database.
+  Assignments live in one `tag_assignments` table. Semantic changes are
+  stored as JSON on `semantic_ops`. Occurrences are a materialized
+  projection table, not a cache keyed by query. Public IDs are 128 random
+  bits.
 * **Process model (Q16).** One process holds an exclusive `flock` on the
   catalog. Inside it, one worker thread owns the SQLite connection and runs
   every query, semantic operation, and scan in FIFO order. That is how a

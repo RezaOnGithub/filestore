@@ -30,6 +30,7 @@ cargo test                       # unit + integration tests (create trees under 
 cargo clippy --all-targets       # keep warning-free
 target/release/filestore serve --catalog .local/cat --root <dir>   # http://127.0.0.1:7878/
 target/release/filestore rebuild --catalog .local/cat              # projection must come out identical
+target/release/filestore scan --catalog .local/cat verify --extractor thumbnail   # also make thumbnails
 python3 doc/schema_dot.py > doc/SCHEMA.dot                         # after any schema change
 ```
 
@@ -128,6 +129,16 @@ scenarios.
 * **Extractors.** Follow the rules and recipe in doc/PLANS.md section 5.
   Outputs are a function of the bytes and keyed by
   `(name, version, config)`; bump `version` when output can change.
+  `extract::registry()` lists them: `sniff` runs on every full read, the
+  others only in a Verify that names them (Check refuses them). A seeking
+  extractor (`thumbnail.rs`) runs external programs through `tool::run`,
+  which passes the open handle as descriptor 3 and never a path, and kills
+  them at a deadline; its version includes the versions the tools report.
+  Large outputs are files under `<catalog>/artifacts/<blob id>/`
+  (`artifacts.rs`), written before the row that refers to them commits;
+  opening a catalog removes files no row refers to. Tests substitute
+  scripts for the tools through `Catalog::extraction`; tests that need the
+  real tools skip, saying so, when one is missing.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
   catalog and root under `.local/test-tmp`. Build real trees and run real
   scans. Prefer an integration test over mocking the filesystem. A bug in

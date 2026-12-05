@@ -221,12 +221,13 @@ filesystem UUID and are unaffected.
 * **Queued requests survive restarts.** The server re-enqueues them at
   startup. A queued request can be cancelled; it then closes with the extra
   outcome `cancelled` (Q15).
-* **No request-level options.** The sampling policy, retry limit, and
-  extractors are fixed; the session records what was used in
-  `scans.policy`. There is no per-target `comparison_blob_id` override, so a
-  file cannot be checked against a Blob the user names. That override is
-  needed for "check this candidate after a suspected move" and for bundles
-  (see [PLANS.md](PLANS.md)).
+* **One request-level option.** A Verify request may name extractors to
+  run besides the default ones (`scans.extractors`; see 1.10). The sampling
+  policy and retry limit are fixed. The session records what was used,
+  extractors included, in `scans.policy`. There is no per-target
+  `comparison_blob_id` override, so a file cannot be checked against a Blob
+  the user names. That override is needed for "check this candidate after
+  a suspected move" and for bundles (see [PLANS.md](PLANS.md)).
 * **Target normalization** (`scan::normalize_targets`) removes duplicates
   and targets covered by a directory target of sufficient depth. A file
   target at the *same* path as a directory target is kept.
@@ -248,8 +249,10 @@ filesystem UUID and are unaffected.
   one savepoint afterwards, as the proposal requires.
 * **Batching.** Consecutive attempts share one write transaction for up to
   250 ms (`BATCH_INTERVAL`). Each attempt's own atomic section nests inside
-  it as a savepoint. Before hashing a file of 8 MiB or more (`LARGE_READ`)
-  the batch is committed, so no transaction stays open during long reads.
+  it as a savepoint. Before hashing a file of 8 MiB or more (`LARGE_READ`),
+  and before a seeking extractor runs (1.10), the batch is committed, so no
+  transaction stays open during long reads or while an external program
+  runs.
 
   The reason: one commit per attempt cost about 33 WAL page writes per file
   and capped Verify at about 1,200 small files per second. Batching more
@@ -340,23 +343,103 @@ post-restore Checks useful (1.3).
 
 ### 1.10 Extractors (§4.2) — Simplified
 
-* **One built-in extractor.** `sniff` (format detection from the first
-  8 KiB) is the only extractor. It is streaming and runs on **every** full
-  read: Verify reads, and the full reads Check performs for files up to
-  1 MiB.
+* **Two extractors.** `extract::registry()` lists what this build knows:
+  * `sniff` (format detection from the first 8 KiB; version 2 recognizes
+    common image, audio, and video containers) is streaming and in the
+    default set. It runs on **every** full read: Verify reads, and the full
+    reads Check performs for files up to 1 MiB. The proposal says
+    extractors run only when a Verify request names them, and never during
+    Check. `sniff` is cheap and a pure function of the bytes, so running it
+    everywhere is harmless and keeps format information available for all
+    content. Expensive extractors must not follow this pattern (see
+    [PLANS.md](PLANS.md#5-recipe-adding-an-extractor)).
+  * `thumbnail` is a seeking extractor and request-only, as §4.2 requires.
+* **Selection.** A Verify request names request-only extractors with their
+  settings (`ScanRequest::extractors`); the settings are validated and
+  stored in canonical form, which is part of the identity. A Check or
+  Inventory request that names extractors is refused, as are unknown or
+  default extractors and one named twice; a CHECK constraint on `scans`
+  keeps the selection empty for anything but Verify. Every full read of
+  the scan runs them, Check's never.
+* **No `scan_extractions` or `extractor_runs` tables.** The request's
+  selection is `scans.extractors`; what ran, as `{name, version, config}`,
+  is `scans.policy.extractors`. An output row in `derived_metadata` records
+  its scan and read. The identity `(blob, extractor, version, config)` is
+  unique, and a differing re-run records an `extractor_output_conflict`
+  diagnostic and keeps the first result.
+* **Seeking extractors** (`Run::stream`, `Run::seek`) run after a complete
+  read without I/O error has been hashed, on the same handle, before the
+  final handle comparison, so a file that changes while one runs makes the
+  read unstable and nothing of it is kept (§3.4). One runs only if it
+  applies to the format `sniff` found and its identity has no result for
+  the content yet, looked up by digest inside the catalog (§4.2). The
+  write batch is committed first (1.6). A missing tool, a timeout, or
+  another failure is a warning diagnostic on the accepted read
+  (`extractor_tool_missing`, `extractor_timeout`, `extractor_failed`) and
+  no output; it is not a gap, and the content result stands. The scan
+  summary counts `extractor_runs` and `extractor_failures`.
+  * Because a result that exists is never recomputed, and the one
+    connection sees results of its own unpublished batch, conflict
+    detection is not reached for a seeking extractor in practice. It stays
+    as a guard; tests reach it by turning off
+    `extract::Settings::skip_existing`.
+  * Cancellation is still noticed only between files: a file's extractors
+    finish, or reach their deadline, first.
+* **External programs** (`tool.rs`) get the read's open handle as
+  descriptor 3, which they reopen as `/dev/fd/3`, and never a path. Each
+  runs in its own process group, without a sandbox (Q17), and the group is
+  killed when the extractor's deadline (30 s for one file, all its
+  programs together) passes or its standard output exceeds a cap. A
+  program that does not exist is reported as missing. The tool paths, the
+  deadline, and the skip switch are `Catalog::extraction`; the server and
+  the CLI use the defaults, tests substitute scripts.
+* **Thumbnails** (`thumbnail.rs`), setting `size` (16–1024, default 256),
+  choose their tool from the `sniff` format:
 
-  The proposal says extractors run only when a Verify request names them,
-  and never during Check. `sniff` is cheap and a pure function of the
-  bytes, so running it everywhere is harmless and keeps format information
-  available for all content. Expensive extractors must not follow this
-  pattern (see [PLANS.md](PLANS.md#5-recipe-adding-an-extractor)).
-* **No `scan_extractions` or `extractor_runs` tables.** An output row in
-  `derived_metadata` records its scan and read. The identity
-  `(blob, extractor, version, config)` is unique, and a differing re-run
-  records an `extractor_output_conflict` diagnostic and keeps the first
-  result.
-* **Omitted:** seeking extractors (the attachment point is marked in
-  `Run::stream`), retraction, and backfill outside a scan.
+  | Formats | Tool and output |
+  | --- | --- |
+  | PNG, JPEG, GIF, WebP, TIFF, BMP, PSD, HEIF, AVIF | `magick <coder>:/dev/fd/3[0] -auto-orient -thumbnail 'SxS>' … png:-`: the first frame, shrunk to fit, never enlarged |
+  | PDF | `pdftoppm -png -singlefile -f 1 -scale-to S /dev/fd/3`: the first page, fitted into the box |
+  | MP3, AAC, FLAC, Ogg, WAV, AIFF, MP4/M4A/MOV/3GP, Matroska/WebM, AVI, FLV, ASF, MPEG | `ffprobe` lists the streams; `ffmpeg` extracts the embedded cover (an attached picture), or else a frame of the first video stream chosen by its `thumbnail` filter, shrunk to fit |
+
+  The output must be a PNG no larger than the size on either side. The
+  encoders write no timestamps or text (`-strip`, `png:exclude-chunks`,
+  `-orient undefined`; `-map_metadata -1` and `bitexact` for ffmpeg), so a
+  re-run is byte-identical; the real-tool tests check that. Audio without
+  a cover gives a result without an image, `{"source": "none"}`: not a
+  failure, and not attempted again, so a later backfill advisor can tell
+  "nothing to show" from "never tried".
+* **The thumbnail's identity.** Its version is `1` followed by the version
+  each tool reports, `missing`, or `unknown`:
+  `1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=…;ffprobe=…`.
+  Another build of any of the four tools, or installing a missing one, is
+  another identity: the next thumbnail Verify makes a new result for every
+  content it reads, beside the earlier one, and views show the newest.
+  What the tools report does not cover the libraries they load (libjpeg,
+  libpng, zlib); a library update that changes output goes unnoticed,
+  because an existing result is not recomputed.
+* **Artifacts** (`artifacts.rs`). An output too large for a payload is a
+  file `<catalog>/artifacts/<blob id>/<extractor>-<h>.<ext>`, where `<h>`
+  is 16 hex digits of a BLAKE3 hash of the version and configuration: one
+  file per Blob and identity. PLANS.md put the version itself in the name;
+  a thumbnail's version is long and holds arbitrary characters, so it is
+  hashed. The file is written atomically (a synced temporary file, then a
+  rename) in the read's savepoint, before the row that refers to it; the
+  row commits with the batch. If the row never commits (a crash, a
+  rolled-back batch), the file is an orphan, which opening the catalog
+  removes (`Catalog::swept`; `serve` reports it). The payload records
+  `artifact` (the path relative to the catalog), `media_type`, `size`, and
+  `blake3` of the file, so a differing re-run is a conflict, which writes
+  no file. API responses leave the hash out: it is a fingerprint of the
+  content, like the thumbnail itself. Artifacts are not rows, so no
+  trigger guards them; they are written once per identity and never
+  replaced, except an orphan of the same name.
+* **Display.** `thumbnail` in entries and Blob detail names the artifact
+  of a Blob's most recent thumbnail result, if it has one (§4.2,
+  "Corrections"); `GET /api/blobs/{id}/artifacts/{name}` serves it.
+* **Omitted:** retraction, running an extractor outside a scan (a Verify
+  that names it is the backfill), and, for thumbnails, the UI, the backfill
+  advisor, and the override ([PLANS.md](PLANS.md#1-thumbnails) items 5–7).
 
 ### 1.11 Advisors and accepted-action provenance (§10, §13.5) — Simplified
 
@@ -507,7 +590,7 @@ ID suffices.
 
 | Situation | Behavior | Impact |
 | --- | --- | --- |
-| User cancels a running scan | The scanner stops before the next attempt. It records a `cancelled` gap and publishes what it completed as `finished_with_gaps`. | Long Verify runs can be stopped without losing finished work. Cancellation waits for the **current file** to finish: a single 100 GiB file cannot be interrupted mid-read. |
+| User cancels a running scan | The scanner stops before the next attempt. It records a `cancelled` gap and publishes what it completed as `finished_with_gaps`. | Long Verify runs can be stopped without losing finished work. Cancellation waits for the **current file** to finish, its requested extractors included (at most their 30 s deadline): a single 100 GiB file cannot be interrupted mid-read. |
 | Server receives Ctrl-C or SIGTERM | The running scan is cancelled; the server waits up to 30 s for it to finalize, then exits. | A clean stop publishes partial work. If the current file takes longer than 30 s, the process exits and the next start records the scan as *abandoned*. |
 | A worker job panics | The panic is caught; any open batch is rolled back; a running scan is closed as `failed` (unpublished); the worker continues. | One bad file cannot take the server down or leave a scan `running` forever. |
 | Requests submitted while a scan runs | The HTTP request waits until the worker reaches it (after the running scan), then the new scan runs. | Queuing several scans from the UI works, but each request appears to hang until the previous scan finishes. |
@@ -550,7 +633,7 @@ ID suffices.
 | --- | --- | --- |
 | Root configured through a symlink | `init` canonicalizes it; the catalog stores the resolved directory, relative to the catalog directory. | Re-pointing the symlink later does not change the catalog's root. |
 | Catalog inside the root, or the root inside the catalog | Rejected at `init`. | Catalog files are never scanned as archive content. |
-| Who can read the catalog | `init` creates the catalog directory with mode 0700. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
+| Who can read the catalog | `init` creates the catalog directory with mode 0700; thumbnails under `artifacts/` are inside it. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
 | Two catalogs on one root | Allowed; each has its own lock. | Read-only scanning means they do not interfere. |
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
@@ -603,7 +686,9 @@ not replace the status, so last-known evidence stays visible.
 
 * JSON over HTTP under `/api`, with paths in the lossless text form and
   content named only by public Blob IDs. [API.md](API.md) documents every
-  route.
+  route. The one route that answers with something else is
+  `GET /api/blobs/{id}/artifacts/{name}`, which returns a thumbnail; its
+  name stands for one extractor identity, so it is cached as immutable.
 * **Access token.** `serve` creates 256 random bits from the OS, as hex, in
   `<catalog>/token` (mode 0600, written through a temporary file) on first
   start and reuses them afterwards; the other subcommands never touch it.
@@ -692,12 +777,19 @@ not replace the status, so last-known evidence stays visible.
   comparison target after replacement, and immutability holes.
 * **Known simplifications.** `tests/limitations.rs` pins down the
   simplification described in 1.2.
+* **Extractors.** `tests/extract.rs` covers extractor selection and the
+  thumbnail extractor with shell scripts standing in for its tools (call
+  site, stability, skipping, deadline, conflicts, a missing tool, the
+  sweep). `tests/thumbnails.rs` runs ImageMagick, `pdftoppm`, and `ffmpeg`
+  on samples they make, and skips a test, saying so, when its tool is
+  missing.
 * **Server.** `crates/filestore-server/tests` start the real binary on an
   ephemeral port against a scratch catalog and talk to it over HTTP
   (`ureq`); `tests/common/mod.rs` there starts and stops the servers.
   `auth.rs` covers the access token, `errors.rs` the error shape,
-  `routes.rs` the behaviour of single routes, and `web.rs` serving the UI
-  with `--web`.
+  `routes.rs` the behaviour of single routes, `artifacts.rs` thumbnails
+  through the API and the CLI (with ImageMagick), and `web.rs` serving the
+  UI with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption. Those scripts are
@@ -711,9 +803,12 @@ not replace the status, so last-known evidence stays visible.
 | --- | --- | --- |
 | Sampling policy | 16 blocks × 64 KiB; full read up to 1 MiB | `sample.rs` |
 | Retries | 1 after an unstable read or listing; none after an open failure | `scan::RETRY_LIMIT` |
-| Write batching | 250 ms; committed before reads of ≥ 8 MiB | `scan::BATCH_INTERVAL`, `LARGE_READ` |
+| Write batching | 250 ms; committed before reads of ≥ 8 MiB and before a seeking extractor runs | `scan::BATCH_INTERVAL`, `LARGE_READ` |
 | Read buffer | 1 MiB | `scan::READ_BUFFER` |
 | `sniff` head | first 8 KiB | `extract.rs` |
+| Seeking extractor deadline | 30 s per file, all its programs together | `extract::DEADLINE` |
+| Thumbnail size | 256 px on the longer side (setting 16–1024) | `thumbnail::DEFAULT_SIZE` |
+| Tool output | 16 MiB of PNG at most | `thumbnail.rs` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
 | API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries | `api.rs` |
@@ -743,3 +838,10 @@ Release build, btrfs on NVMe, files in the page cache unless noted.
 
 Hashing is single-threaded. A cold disk or a spinning disk sets the pace for
 Verify; Check's fixed 16 seeks per large file are its dominant cost on HDDs.
+
+Thumbnails cost a process start or two per file, and the tool's own work.
+On a smaller machine (one vCPU, ext4), a thumbnail Verify of seven small
+files took 1.06 s for six runs: an image or PDF needs one program, a media
+file two (`ffprobe`, then `ffmpeg`). Starting the scan asks the four tools
+for their versions. A second such Verify, which found every result in
+place, took 3 ms.

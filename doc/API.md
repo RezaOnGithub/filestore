@@ -1176,3 +1176,132 @@ date: Sat, 05 Dec 2026 20:50:42 GMT
 
 {"error":"Failed to deserialize the JSON body into the target type: targets[0]: missing field `kind` at line 1 column 52"}
 ```
+
+### Thumbnails
+
+Run against a server for another tree: `media/` holds a JPEG photo
+(1200×800), a PNG drawing (300×600), an MP3 with an embedded cover
+(500×500), one without, and a short MP4 (640×360); `docs/` a one-page PDF
+(US Letter) and a text file. ImageMagick, `pdftoppm`, and `ffmpeg` are
+installed. The outputs are pasted from that run.
+
+A Verify that names the `thumbnail` extractor, with its default settings:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
+{"id":1,"public_id":"scan_bu72uiwewb6pclypukk2c55ghe"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/1" | jq "{outcome: .scan.outcome, extractors: .scan.extractors, ran: .scan.policy.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures}), diagnostics}"
+{
+  "outcome": "succeeded",
+  "extractors": [
+    {
+      "config": "{\"size\":256}",
+      "name": "thumbnail"
+    }
+  ],
+  "ran": [
+    {
+      "config": "{}",
+      "name": "sniff",
+      "version": "2"
+    },
+    {
+      "config": "{\"size\":256}",
+      "name": "thumbnail",
+      "version": "1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=7.1.6-0+deb13u1;ffprobe=7.1.6-0+deb13u1"
+    }
+  ],
+  "counts": {
+    "files_verified": 7,
+    "extractor_runs": 6,
+    "extractor_failures": 0
+  },
+  "diagnostics": []
+}
+```
+
+Six runs: the text file has a format the extractor does not handle. The
+MP3 without a cover was examined, but has no image to show, so its
+`thumbnail` is null:
+
+```
+$ curl -s -G -H "$H" --data-urlencode "path=media" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
+{"name":"clip.mp4","format":"mp4","blob":"blob_y4p2sfvbbfqtmv2rvyxpauyfkm","thumbnail":"thumbnail-40896631abb6e18c.png"}
+{"name":"drawing.png","format":"png 300×600","blob":"blob_nqyjvrdixmevynbdblzdcrwr3u","thumbnail":"thumbnail-40896631abb6e18c.png"}
+{"name":"photo.jpg","format":"jpeg","blob":"blob_whtp3qz2xvxnjrqkryw4fbclmi","thumbnail":"thumbnail-40896631abb6e18c.png"}
+{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_qhhadyowkqyu5ypdi7cqxwyr2m","thumbnail":"thumbnail-40896631abb6e18c.png"}
+{"name":"song.mp3","format":"mp3","blob":"blob_x6psr3ybzur36qnzm4acp5kiva","thumbnail":null}
+$ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
+{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_oatqps33354dhsn5uwycshmhwa","thumbnail":"thumbnail-40896631abb6e18c.png"}
+{"name":"notes.txt","format":"text","blob":"blob_qanvbkjqedxny24io7ftdint4u","thumbnail":null}
+```
+
+Every thumbnail of one extractor identity has the same name; the Blob ID
+in the URL tells them apart. The photo's result, and the thumbnail
+itself:
+
+```
+$ BLOB=blob_whtp3qz2xvxnjrqkryw4fbclmi
+$ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, metadata: [.metadata[] | select(.extractor == \"thumbnail\") | {version, config, payload}]}"
+{
+  "thumbnail": "thumbnail-40896631abb6e18c.png",
+  "metadata": [
+    {
+      "version": "1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=7.1.6-0+deb13u1;ffprobe=7.1.6-0+deb13u1",
+      "config": "{\"size\":256}",
+      "payload": {
+        "artifact": "artifacts/blob_whtp3qz2xvxnjrqkryw4fbclmi/thumbnail-40896631abb6e18c.png",
+        "height": 171,
+        "media_type": "image/png",
+        "size": 68525,
+        "source": "image",
+        "width": 256
+      }
+    }
+  ]
+}
+$ curl -s -D - -o photo.png -H "$H" "$BASE/api/blobs/$BLOB/artifacts/thumbnail-40896631abb6e18c.png"
+HTTP/1.1 200 OK
+content-type: image/png
+cache-control: private, max-age=31536000, immutable
+x-content-type-options: nosniff
+content-length: 68525
+date: Sat, 05 Dec 2026 23:27:27 GMT
+
+$ file photo.png
+photo.png: PNG image data, 256 x 171, 8-bit/color RGB, non-interlaced
+```
+
+The others came out at 256×144 (the MP4's frame), 128×256 (the drawing),
+256×256 (the cover), and 198×256 (the PDF's page). A second Verify that
+names the extractor finds every thumbnail in place and runs no tool:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
+{"id":2,"public_id":"scan_zxpf3ai54bzeluzt64eilevwvu"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/2" | jq "{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, blobs_new, extractor_runs, extractor_failures}), diagnostics}"
+{
+  "outcome": "succeeded",
+  "counts": {
+    "files_verified": 7,
+    "blobs_new": 0,
+    "extractor_runs": 0,
+    "extractor_failures": 0
+  },
+  "diagnostics": []
+}
+```
+
+Check runs no extractors:
+
+```
+$ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 73
+date: Sat, 05 Dec 2026 23:27:01 GMT
+
+{"error":"check runs no extractors; only a verify request may name them"}
+```
