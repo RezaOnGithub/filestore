@@ -91,6 +91,11 @@ scenarios.
 * **Errors.** `Error::Invalid` → 400, `NotFound` → 404, `Conflict` → 409
   (stale suggestions, reused request IDs). Use them deliberately; the UI
   shows the message.
+* **Access token.** Every `/api` request needs the token from
+  `<catalog>/token`, as `Authorization: Bearer <token>` or as the cookie
+  that `GET /?token=<token>` sets (`filestore-server/src/auth.rs`). Static
+  files need none. The token must never appear in served files, logs, or
+  API responses.
 * **Paths.** Root-relative byte strings in the database. At the API
   boundary use `pathenc` (lossless `%XX` text form). `""` is the root.
 * **Statuses.** Evidence statuses are computed once, in `query.rs`

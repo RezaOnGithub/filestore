@@ -1,6 +1,7 @@
 //! `filestore`: command-line entry point and HTTP server.
 
 mod api;
+mod auth;
 mod web;
 mod worker;
 
@@ -188,18 +189,21 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
         eprintln!("recovered {} interrupted scan(s) as abandoned", cat.recovered);
     }
     eprintln!("catalog {}  root {}", cat.dir().display(), cat.root().display());
+    let token = auth::load_or_create(cat.dir())?;
     let handle = worker::spawn(cat)?;
-
-    let app = axum::Router::new()
-        .nest("/api", api::router(handle.clone()))
-        .merge(web::router(web));
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async move {
         let listener = tokio::net::TcpListener::bind(listen)
             .await
             .with_context(|| format!("binding {listen}"))?;
-        eprintln!("Filestore is listening on http://{listen}/");
+        let addr = listener.local_addr()?;
+        eprintln!("Filestore is listening on {addr}. Open this URL to use it:");
+        eprintln!("  http://{addr}/?token={token}");
+        let app = axum::Router::new()
+            .nest("/api", api::router(handle.clone()))
+            .merge(web::router(web))
+            .layer(axum::middleware::from_fn_with_state(auth::Auth::new(token, addr.port()), auth::guard));
         let h = handle.clone();
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {

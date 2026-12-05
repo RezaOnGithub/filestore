@@ -19,7 +19,7 @@ Requirements: Linux 5.6+ (for `openat2`), Rust 1.88+, Node 20+.
 cd web && npm install && npm run build && cd ..
 cargo build --release        # embeds the UI built into web/dist
 target/release/filestore serve --catalog ~/filestore-catalog --root ~/Documents
-# open http://127.0.0.1:7878/
+# open the URL it prints: http://127.0.0.1:7878/?token=…
 ```
 
 * Build the UI first. The release binary embeds it, so the binary is
@@ -29,6 +29,14 @@ target/release/filestore serve --catalog ~/filestore-catalog --root ~/Documents
   serve only the API while it is missing.
 * `--root` is only needed the first time; it creates the catalog. The catalog
   directory must be **outside** the root, and vice versa.
+* **Access token.** The API answers only requests that carry a token, so
+  that neither web pages from other sites nor other users of the machine
+  can use it. `serve` creates the token on first start in `<catalog>/token`,
+  readable only by you, and prints the URL to open. Opening it stores the
+  token in a cookie for that host and continues to the UI. The token stays
+  the same across restarts, so the URL can be bookmarked; delete the file
+  to get a new token at the next start. Other tools send
+  `Authorization: Bearer <token>` with the token from that file.
 * The scanner only reads: it never modifies, moves, or deletes your files.
   The catalog is as sensitive as the files, though: it holds paths, sizes,
   content digests, and tags.

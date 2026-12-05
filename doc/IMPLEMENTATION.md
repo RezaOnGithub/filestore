@@ -552,7 +552,7 @@ ID suffices.
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
 | Wall-clock jumps | Ordering uses publication sequence and event order, never time. | Only displayed ages and overdue status are affected. |
-| No authentication | The server binds `127.0.0.1` by default. | The catalog is as sensitive as the files (§4.1); do not expose the port. |
+| Access to the API | The server binds `127.0.0.1` by default, and every `/api` request must carry the access token: as a cookie, set by opening the URL that `serve` prints, or as `Authorization: Bearer` with the token from `<catalog>/token` (mode 0600). `Host` is not checked. | Pages from other origins, DNS rebinding included, and other local users cannot use the API; whoever can read the token file or the startup output can. There is no TLS and there are no accounts: do not expose the port. The catalog is as sensitive as the files (§4.1). |
 
 ---
 
@@ -600,6 +600,18 @@ not replace the status, so last-known evidence stays visible.
 
 * JSON over HTTP under `/api`, with paths in the lossless text form and
   content named only by public Blob IDs.
+* **Access token.** `serve` creates 256 random bits from the OS, as hex, in
+  `<catalog>/token` (mode 0600, written through a temporary file) on first
+  start and reuses them afterwards; the other subcommands never touch it.
+  It prints `http://<listen>/?token=<token>`. `GET /?token=<token>` answers
+  with a redirect to `/` and the cookie `filestore_token_<port>`
+  (`HttpOnly; SameSite=Strict; Path=/`, no expiry). The port is in the
+  name because cookies are per host, not per port, so servers on one host
+  would otherwise overwrite each other's cookie. A cookie, not a header
+  set by JavaScript, so that plain `<img src="/api/…">` requests
+  authenticate too. Tokens are compared in constant time. Every `/api`
+  request without a valid token, by header or cookie, gets 401; static
+  files need none.
 * Errors map to HTTP: `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
   (including stale suggestions and reused request IDs), everything else →
   500.
@@ -672,6 +684,7 @@ not replace the status, so last-known evidence stays visible.
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
+| Access token | 256 bits, hex, in `<catalog>/token`; cookie `filestore_token_<port>` | `filestore-server/src/auth.rs` |
 
 ## 5. Measured performance
 
