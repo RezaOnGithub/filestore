@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use common::{Env, big, dir, env, file};
-use filestore::project;
 use filestore::scan::{self, Hooks, Operation};
+use filestore::{Error, project};
 use rusqlite::params;
 
 const BIG: usize = 3 * 1024 * 1024 + 123;
@@ -181,6 +181,20 @@ fn a_replaced_object_is_compared_with_the_paths_last_verified_content() {
     assert_eq!(s.content, "plausible", "compared with {a:?}: {s:?}");
     assert_eq!(s.blob, a);
     assert!(!s.verified, "a sample match never verifies");
+}
+
+#[test]
+fn adoption_needs_a_recorded_identity_to_replace() {
+    let e = env();
+    // Before any scan there is no epoch: nothing to adopt.
+    let r = scan::adopt_root_identity(&e.cat.conn, e.cat.root());
+    assert!(matches!(r, Err(Error::Conflict(_))), "{r:?}");
+    assert_eq!(e.count("SELECT count(*) FROM epochs"), 0);
+    // After a scan, an unchanged root: nothing to adopt either.
+    e.scan(Operation::Inventory, vec![dir("", None)]);
+    let r = scan::adopt_root_identity(&e.cat.conn, e.cat.root());
+    assert!(matches!(r, Err(Error::Conflict(_))), "{r:?}");
+    assert_eq!(e.count("SELECT count(*) FROM epochs"), 1);
 }
 
 #[test]

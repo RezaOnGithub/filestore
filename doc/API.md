@@ -87,7 +87,7 @@ The message is meant for people; do not parse it.
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity that has not changed. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt. |
 | 413 | The body is larger than 2 MiB. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON. |
 | 500 | A database or I/O failure inside the server. |
@@ -840,8 +840,9 @@ No body. When the root directory was replaced or moved to another
 filesystem (`info.pending_root_change`), scans fail until the new identity
 is adopted: this starts a new identity epoch, after which earlier
 occurrences are history (IMPLEMENTATION.md 1.3). Response:
-`{"epoch": "epoch_…"}`. 409 if the root's identity matches the active
-epoch; 500 if the root cannot be opened.
+`{"epoch": "epoch_…"}`. 409 when there is nothing to adopt: no scan has
+recorded the root's identity yet, or it matches the active epoch. 500 if
+the root cannot be opened.
 
 ### Settings
 

@@ -545,11 +545,19 @@ pub fn adopt_root_identity(conn: &Connection, root_path: &Path) -> Result<i64> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if current.as_ref().is_some_and(|(c, ino)| fsx::same_context(c, &ctx) && *ino == meta.ino as i64) {
-        catalog::delete_meta(conn, "pending_root_change")?;
-        return Err(Error::Conflict(
-            "the root's identity matches the active epoch; nothing to adopt".into(),
-        ));
+    match &current {
+        None => {
+            return Err(Error::Conflict(
+                "no scan has recorded the root's identity yet; nothing to adopt".into(),
+            ));
+        }
+        Some((c, ino)) if fsx::same_context(c, &ctx) && *ino == meta.ino as i64 => {
+            catalog::delete_meta(conn, "pending_root_change")?;
+            return Err(Error::Conflict(
+                "the root's identity matches the active epoch; nothing to adopt".into(),
+            ));
+        }
+        Some(_) => {}
     }
     let tx = crate::catalog::atomic(conn)?;
     let id = create_epoch(&tx, &ctx, meta.ino, "adopted after root identity change")?;
