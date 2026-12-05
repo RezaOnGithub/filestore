@@ -80,8 +80,8 @@ automatic history pruning to reduce database size.
 | Extractor run         | One extractor identity executing within one scan. Every extractor output records its run.                                                                                                                                                                       |
 | Converter             | A registered Python script that runs as an extractor and renders a manifest in a format other than JSON or JSON Lines as JSON records.                                                                                                                          |
 | Manifest              | A Blob whose content a converter or a built-in JSON extractor has rendered as JSON records.                                                                                                                                                                     |
-| Link statement        | A submitted assertion that a manifest describes a set of Blobs, each named by Blob ID or by a verified path.                                                                                                                                                    |
-| Bundle                | A link statement that also fixes each file's relative path: a declared identity for a group of files whose layout must not change.                                                                                                                              |
+| Link statement        | A submitted assertion about a set of Blobs, each named by Blob ID or by a verified path: that a manifest describes them, that they form a bundle, or both.                                                                                                      |
+| Bundle                | A link statement that fixes each file's relative path, with or without a manifest: a declared identity for a group of files whose layout must not change.                                                                                                       |
 | Advisor               | A heuristic that reads the catalog and proposes suggestions for day-to-day operation. It reads no file content. Formerly called analyzer.                                                                                                                       |
 | Suggestion            | A proposed user action, accompanied by evidence, uncertainty, and preconditions.                                                                                                                                                                                |
 
@@ -1636,7 +1636,8 @@ source:
 These are independent steps. A manifest can exist with no links. A manifest can
 be linked to the Blobs it describes without any bundle, and most sidecars are. A
 bundle is declared only where the layout itself is part of what must be
-preserved.
+preserved, and it needs no manifest: a directory that the user simply wants
+frozen is a bundle without one.
 
 Nothing in this section adds a file to the managed tree. Manifest files are read
 where they sit, and statements exist only in the catalog.
@@ -1704,7 +1705,8 @@ Section 4.1 already treats the catalog as being as sensitive as the files.
 
 ### 12.2 Link statements
 
-A link statement asserts that a manifest describes a set of Blobs. It is
+A link statement asserts that a manifest describes a set of Blobs, or, as a
+bundle under section 12.3, that a set of Blobs has a fixed layout. It is
 submitted as a command, as JSON Lines on standard input or through the command
 interface, and it is never read from the managed tree. An accepted statement is
 stored in the catalog, recorded as a semantic operation, and kept in history.
@@ -1719,30 +1721,37 @@ stored in the catalog, recorded as a semantic operation, and kept in history.
 
 The first line is the header:
 
-| Member            | Required | Meaning                                                                                      |
-| ----------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `filestore_links` | yes      | Format version; `1`.                                                                         |
-| `manifest`        | yes      | Public ID of the manifest the statement is about.                                            |
-| `submitter`       | yes      | Name, version, and configuration of the program that produced the statement.                 |
-| `base`            | no       | A root-relative directory. Line paths are relative to it; without it they are root-relative. |
-| `bundle`          | no       | `true` declares a bundle under section 12.3.                                                 |
-| `observed_since`  | no       | A publication sequence. Paths resolve only from observations published at or after it.       |
-| `replaces`        | no       | Public ID of an earlier statement that this one supersedes.                                  |
+| Member            | Required        | Meaning                                                                                      |
+| ----------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `filestore_links` | yes             | Format version; `1`.                                                                         |
+| `manifest`        | unless `bundle` | Public ID of the manifest the statement is about.                                            |
+| `submitter`       | yes             | Name, version, and configuration of the program that produced the statement.                 |
+| `base`            | no              | A root-relative directory. Line paths are relative to it; without it they are root-relative. |
+| `bundle`          | no              | `true` declares a bundle under section 12.3.                                                 |
+| `observed_since`  | no              | A publication sequence. Paths resolve only from observations published at or after it.       |
+| `replaces`        | no              | Public ID of an earlier statement that this one supersedes.                                  |
+
+The header names its manifest by public ID. Finding the manifests of a path or
+a Blob is a catalog query that the frontend or tool makes before it submits.
 
 Every later line links one Blob:
 
-| Member   | Meaning                                                                          |
-| -------- | -------------------------------------------------------------------------------- |
-| `blob`   | Blob ID of the described content.                                                |
-| `path`   | Path of the described file.                                                      |
-| `record` | Ordinal of the manifest record the link refers to.                               |
-| `entry`  | A path inside that record, in SQLite JSON path syntax.                           |
-| `role`   | A label for how the file relates to the record. Filestore does not interpret it. |
+| Member   | Meaning                                                       |
+| -------- | ------------------------------------------------------------- |
+| `blob`   | Blob ID of the described content.                             |
+| `path`   | Path of the described file.                                   |
+| `record` | Ordinal of the manifest record the link refers to.            |
+| `entry`  | A path inside that record, in SQLite JSON path syntax.        |
+| `role`   | A label for how the file relates to the record or the bundle. |
 
-A line names its file by `blob` or by `path`. Without `record` and `entry`, the
-link is to the manifest as a whole. `entry` without `record` is allowed only
+A line names its file by `blob` or by `path`. It may give `record` or `entry`
+only when its statement names a manifest. Without them, the link is to the
+manifest as a whole, if there is one. `entry` without `record` is allowed only
 when the manifest has one record. A named record must exist, and a named entry
-must resolve in it. Unknown members and duplicate lines are rejected.
+must resolve in it. `role` is allowed with or without a manifest. Filestore
+stores and displays it but does not interpret it; an advisor may read roles to
+propose actions under section 10. Unknown members and duplicate lines are
+rejected.
 
 #### Naming a file by Blob ID
 
@@ -1783,8 +1792,10 @@ Every reason has the same remedy: Verify the path, then submit the statement
 again. A frontend that wants a fresh look before linking submits an Inventory or
 Verify request for the named paths and passes that scan's publication sequence
 as `observed_since`. Inventory is enough to notice a file that may have been
-modified; Verify also establishes what it holds now. A resolved line records the
-read that verified its Blob and the observation that showed the file unchanged.
+modified; Verify also establishes what it holds now. A statement never starts a
+scan: the submitter scans first, then submits, and `observed_since` is how it
+demands fresh evidence. A resolved line records the read that verified its Blob
+and the observation that showed the file unchanged.
 
 #### Acceptance
 
@@ -1803,12 +1814,13 @@ accepted advisor proposal.
 
 #### Scope
 
-A link belongs to its statement and its manifest. One Blob can be linked by many
-statements about unrelated manifests, because identical bytes found in unrelated
-places are one Blob. Links from different statements are never merged, and none
-overrides another. A view of a file lists every current link of its Blob, each
-with its manifest and statement. Where a bundle occurs at the file's Location,
-that bundle's links are marked as the ones that apply there.
+A link belongs to its statement and to the statement's manifest, if it names
+one. One Blob can be linked by many statements about unrelated manifests,
+because identical bytes found in unrelated places are one Blob. Links from
+different statements are never merged, and none overrides another. A view of a
+file lists every current link of its Blob, each with its manifest and statement.
+Where a bundle occurs at the file's Location, that bundle's links are marked as
+the ones that apply there.
 
 #### Corrections
 
@@ -1827,11 +1839,12 @@ replacement.
 
 ### 12.3 Bundles
 
-A bundle is a manifest together with files whose relative layout is fixed: a
-mirror of a public directory, a tree bound by a Merkle root, a software package.
-A link statement whose header sets `bundle` declares one. Not every linked
-manifest is a bundle. Declare one only when the layout is part of what must be
-preserved.
+A bundle is a group of files whose relative layout is fixed: a mirror of a
+public directory, a tree bound by a Merkle root, a software package, a directory
+that the user simply wants frozen. A link statement whose header sets `bundle`
+declares one. Its header may name a manifest that describes the files, and some
+bundles never have one. Not every linked manifest is a bundle. Declare one only
+when the layout is part of what must be preserved.
 
 In a bundle statement, every line has a `path`, which is the file's path inside
 the bundle. Paths are relative, contain no parent references, and are unique
@@ -1840,22 +1853,26 @@ stated, and the path is recorded as layout without being resolved. A line
 without `blob` is resolved under section 12.2 at `base` joined with `path`, so
 `base` is required whenever such a line is present. Outside a bundle, a line
 that gives both `blob` and `path` is rejected. The manifest file may itself be
-one of the entries.
+one of the entries. Without a manifest, no line gives `record` or `entry`, and
+`role` is still allowed.
 
-A bundle is therefore a fixed mapping from relative path to Blob, together with
-its manifest. It is identified by its statement and defined by content, like a
-Blob. It has no Location of its own and can occur at one base directory, at
-several, or at none. `base` is kept as evidence of where the bundle was when it
-was declared. Bundles may nest or overlap. Replacing a bundle's statement
-declares a new bundle that supersedes it.
+A bundle is therefore a fixed mapping from relative path to Blob, optionally
+together with a manifest. It is identified by its statement and defined by
+content, like a Blob. It has no Location of its own and can occur at one base
+directory, at several, or at none. `base` is kept as evidence of where the
+bundle was when it was declared. Bundles may nest or overlap. Replacing a
+bundle's statement declares a new bundle that supersedes it. A bundle declared
+without a manifest can later be superseded, through `replaces`, by one that
+names a manifest.
 
-Checking a directory against a bundle reuses the comparison of section 3.3. A
-Check or Verify request over a base directory may name a bundle as its
-comparison reference. The expected file at each relative path is the entry's
-Blob, and each expected path is classified exactly once as a verified match,
-sample match, changed, missing, or unresolved. Files under the base that the
-bundle does not list are counted as added. The bundle occurrence at that base
-is:
+Checking a directory against a bundle never reads manifest records, so a bundle
+is checked the same way with or without a manifest. The check reuses the
+comparison of section 3.3. A Check or Verify request over a base directory may
+name a bundle as its comparison reference. The expected file at each relative
+path is the entry's Blob, and each expected path is classified exactly once as a
+verified match, sample match, changed, missing, or unresolved. Files under the
+base that the bundle does not list are counted as added. The bundle occurrence
+at that base is:
 
 | State              | Condition                                                 |
 | ------------------ | --------------------------------------------------------- |
@@ -2311,7 +2328,7 @@ semantic_changes
     before_value?, after_value?
 
 link_statements
-    id, public_id, manifest_id, semantic_operation_id, submitter_name,
+    id, public_id, manifest_id?, semantic_operation_id, submitter_name,
     submitter_version, submitter_configuration, is_bundle, base_components?,
     observed_since_publication?, evaluated_publication_sequence?,
     replaces_statement_id?, created_at, withdrawn_at?
@@ -2347,9 +2364,11 @@ semantic operation, and they are immutable afterward except for `withdrawn_at`.
 There are rows only for accepted statements; a rejected submission leaves no
 statement. `replaces_statement_id` is unique, so a statement is superseded at
 most once, and the statement it names must be current when the replacement is
-accepted. `(statement_id, ordinal)` is unique. A link names a record only of its
-statement's manifest. `relative_path` is present on every link of a bundle,
-unique within the statement, and absent otherwise.
+accepted. `manifest_id` is absent only when `is_bundle` is set.
+`(statement_id, ordinal)` is unique. A link names a record only of its
+statement's manifest, so the links of a statement without one have no
+`record_ordinal` or `entry_path`. `relative_path` is present on every link of a
+bundle, unique within the statement, and absent otherwise.
 
 A link resolved from a path carries the read that verified its Blob and the
 observation that showed the file unchanged, and its statement carries the
@@ -2408,7 +2427,7 @@ or which conclusions are valid.
 | Extractor output as a function of the bytes                | A result holds wherever the content is found, and a rerun can be checked against it.                   | Anything contextual needs a link statement; a nondeterministic extractor shows up as a conflict.                                           |
 | Plain manifest files rendered by registered converters     | Nothing is added to the managed tree, and every manifest traces to the exact script that rendered it.  | Filestore checks only that records are JSON; records rendered by different converters need not share a shape.                              |
 | Link statements submitted as commands                      | Links are reviewable, replaceable as a whole, and kept in history.                                     | A statement is all or nothing, and a path must be verified and unchanged before it can be linked.                                          |
-| Bundles as declared tree identity                          | A frozen layout can be checked with the existing comparison report.                                    | Changes are detected, not prevented; the identity is declared by a user, never inferred.                                                   |
+| Bundles as declared tree identity                          | A frozen layout, with or without a manifest, can be checked with the existing comparison report.       | Changes are detected, not prevented; the identity is declared by a user, never inferred.                                                   |
 | Complete retained history                                  | Supports explanation, correction, and later review.                                                    | History growth is accepted and is not a reason to discard evidence.                                                                        |
 
 The product should distinguish "verified during this read", "plausibly still
@@ -2629,6 +2648,10 @@ Required acceptance cases include:
   in history. A statement cannot be superseded twice.
 - A linked manifest without `bundle` records no layout. A bundle records a
   unique relative path for every link.
+- A bundle without a manifest is accepted, and one of its lines that gives
+  `record` or `entry` rejects the statement. A statement that is not a bundle
+  and names no manifest is rejected. A bundle without a manifest can be
+  superseded by one that names a manifest, and the two check alike.
 - A bundle moved intact to another directory is `intact` when checked at the new
   base. One changed or missing expected path makes it `damaged`. Files the
   bundle does not list are counted as added and do not change its state.
