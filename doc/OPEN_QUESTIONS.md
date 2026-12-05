@@ -991,13 +991,14 @@ derived metadata of X.
 [The implementation plan](DESIGN.md#15-implementation-sequence-and-acceptance-cases)
 also leaves shared protocol test vectors, validation of the provisional sampling
 parameters, supported filesystem validation, native metadata encodings,
-operational resource limits, concrete SQLite DDL and migrations (including Q4
-closure enforcement), the interpretation component's query interface and
-reason-code catalogue, extractor time limits, the text forms of public IDs and
-paths, Q6's command protocol and application-ledger representation, and the
-freshness score curve and presentation of mixed evidence for implementation.
-These remain implementation work; they should not be mistaken for new
-contradictions in the architecture.
+operational resource limits, concrete SQLite DDL (including Q4 closure
+enforcement), the interpretation component's query interface and reason-code
+catalogue, extractor time limits, the text forms of public IDs and paths, Q6's
+command protocol and application-ledger representation, and the freshness score
+curve and presentation of mixed evidence for implementation. These remain
+implementation work; they should not be mistaken for new contradictions in the
+architecture. Schema migrations are absent by intent until the model settles,
+and a schema change needs a fresh catalog.
 
 Retain the settled boundaries through implementation: complete history
 retention, explicit uncertainty, strict evidence attachment, independent content

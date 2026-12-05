@@ -2863,13 +2863,14 @@ guarantee sound conclusions in consumers.
 Remaining implementation work includes validating the provisional sampling
 parameters, freezing shared protocol test vectors, supported filesystem
 validation (including how filesystem identity is read), native metadata
-encodings, traversal resource limits, SQLite DDL and migrations (including
-closure enforcement), and the UI and score curve for verification freshness and
-mixed evidence. For extractors and manifests it includes extractor discovery and
-time limits, operational size limits for records and manifests, and the text
-forms of public IDs and of path components that are not valid UTF-8. Running an
-extractor outside a scan is not yet designed. Command-layer implementation also
-specifies witness issuance and encoding, payload comparison, and the application
-ledger under section 10.1's transaction and retry contract. These must implement
-the evidence rules above; they are not permission to treat unknown content as
-recognized or uncovered directories as empty.
+encodings, traversal resource limits, SQLite DDL (including closure
+enforcement), and the UI and score curve for verification freshness and mixed
+evidence. Schema migrations wait until the model settles; until then a schema
+change needs a fresh catalog. For extractors and manifests it includes extractor
+discovery and time limits, operational size limits for records and manifests,
+and the text forms of public IDs and of path components that are not valid
+UTF-8. Running an extractor outside a scan is not yet designed. Command-layer
+implementation also specifies witness issuance and encoding, payload comparison,
+and the application ledger under section 10.1's transaction and retry contract.
+These must implement the evidence rules above; they are not permission to treat
+unknown content as recognized or uncovered directories as empty.

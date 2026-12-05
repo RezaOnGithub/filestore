@@ -20,6 +20,20 @@ Several pieces of groundwork are shared between the plans:
 | An expected-tree comparison report | bundles, restore adoption (§3.3) |
 | A rebuildable tag closure | tag search, tag counts |
 
+## Scope
+
+The prototype has these limits by intent. They are not gaps to close:
+
+* **No schema migrations.** There is no migration and no backward
+  compatibility until the model settles. A schema change needs a fresh
+  catalog.
+* **A scan has exclusive use of the catalog.** Queries and semantic
+  operations wait while it runs. This is the intended way of working:
+  scan, then act.
+* **Linux only.**
+* **One root per catalog.** Another root is another instance, with its own
+  catalog.
+
 ---
 
 ## 1. Tag browsing and search
