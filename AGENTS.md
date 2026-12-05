@@ -103,10 +103,12 @@ scenarios.
   (including those in `query.rs`, `advise.rs`, `semantic.rs`, `scan.rs`)
   updates doc/API.md too.
 * **Access token.** Every `/api` request needs the token from
-  `<catalog>/token`, as `Authorization: Bearer <token>` or as the cookie
-  that `GET /?token=<token>` sets (`filestore-server/src/auth.rs`). Static
-  files need none. The token must never appear in served files, logs, or
-  API responses.
+  `<catalog>/token` as `Authorization: Bearer <token>`
+  (`filestore-server/src/auth.rs`). The UI takes it from the `#token=`
+  fragment of the URL `serve` prints and keeps it in localStorage
+  (`web/src/api.ts`). Static files need none. Never accept a cookie or any
+  other credential a browser attaches by itself, and never put the token
+  in served files, logs, or API responses.
 * **Paths.** Root-relative byte strings in the database. At the API
   boundary use `pathenc` (lossless `%XX` text form). `""` is the root.
 * **Statuses.** Evidence statuses are computed once, in `query.rs`

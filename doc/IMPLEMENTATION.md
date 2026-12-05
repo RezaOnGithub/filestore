@@ -552,7 +552,7 @@ ID suffices.
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
 | Wall-clock jumps | Ordering uses publication sequence and event order, never time. | Only displayed ages and overdue status are affected. |
-| Access to the API | The server binds `127.0.0.1` by default, and every `/api` request must carry the access token: as a cookie, set by opening the URL that `serve` prints, or as `Authorization: Bearer` with the token from `<catalog>/token` (mode 0600). `Host` is not checked. | Pages from other origins, DNS rebinding included, and other local users cannot use the API; whoever can read the token file or the startup output can. There is no TLS and there are no accounts: do not expose the port. The catalog is as sensitive as the files (§4.1). |
+| Access to the API | The server binds `127.0.0.1` by default, and every `/api` request must carry the access token as `Authorization: Bearer`. Tools read it from `<catalog>/token` (mode 0600); the web UI takes it from the URL that `serve` prints and keeps it in the browser's localStorage for its origin. No cookie is used, and `Host` is not checked. | Requests from other origins, DNS rebinding and pages on other local ports included, and other local users cannot use the API unless they can read the token file, the startup output, or the browser's storage for the UI's origin. There is no TLS and there are no accounts: do not expose the port. The catalog is as sensitive as the files (§4.1). |
 
 ---
 
@@ -604,15 +604,17 @@ not replace the status, so last-known evidence stays visible.
 * **Access token.** `serve` creates 256 random bits from the OS, as hex, in
   `<catalog>/token` (mode 0600, written through a temporary file) on first
   start and reuses them afterwards; the other subcommands never touch it.
-  It prints `http://<listen>/?token=<token>`. `GET /?token=<token>` answers
-  with a redirect to `/` and the cookie `filestore_token_<port>`
-  (`HttpOnly; SameSite=Strict; Path=/`, no expiry). The port is in the
-  name because cookies are per host, not per port, so servers on one host
-  would otherwise overwrite each other's cookie. A cookie, not a header
-  set by JavaScript, so that plain `<img src="/api/…">` requests
-  authenticate too. Tokens are compared in constant time. Every `/api`
-  request without a valid token, by header or cookie, gets 401; static
-  files need none.
+  An existing file that is a symlink, is not a regular file, or grants any
+  access to group or others makes `serve` refuse to start; it is not
+  repaired, because the token may already have been read. `serve` prints
+  `http://<listen>/#token=<token>`: the fragment never reaches the server,
+  so the token stays out of request lines and `Referer`. The only
+  credential is `Authorization: Bearer <token>`, compared in constant
+  time; every `/api` request without it gets 401, and static files need
+  none. There is deliberately no cookie: browsers send a cookie to every
+  port of its host and attach it to requests that pages of other sites
+  make, so it would reach other local servers and let pages on other
+  ports act on the API.
 * **Errors.** Every non-2xx response under `/api` has the body
   `{"error": "<message>"}` and `content-type: application/json`. Handler
   errors map `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
@@ -651,10 +653,14 @@ not replace the status, so last-known evidence stays visible.
   * Status chips filter the table; column headers sort it.
   * Tag and Lineage actions are disabled with an explanation unless every
     selected file is verified.
-* **Access token.** When the API answers 401, the UI replaces every view
-  with one message: open the URL that `filestore serve` printed. It keeps
-  polling `/api/status` and recovers by itself once the cookie is set, in
-  another tab for example.
+* **Access token.** On load the UI takes `token` from the URL fragment,
+  keeps it in `localStorage` (per origin, port included), and removes it
+  from the address bar with `history.replaceState`, keeping the
+  navigation state; every request sends it as a bearer header, so a plain
+  `<img src="/api/…">` cannot authenticate. When the API answers 401, the
+  UI replaces every view with one message: open the URL that
+  `filestore serve` printed. It keeps polling `/api/status`; opening that
+  URL, also in a tab that shows the message, recovers.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
   the catalog" instead of failing.
@@ -700,7 +706,7 @@ not replace the status, so last-known evidence stays visible.
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
 | Request body | 2 MiB at most (Axum's default) | `axum::extract::DefaultBodyLimit` |
-| Access token | 256 bits, hex, in `<catalog>/token`; cookie `filestore_token_<port>` | `filestore-server/src/auth.rs` |
+| Access token | 256 bits, hex, in `<catalog>/token`; the UI's copy in `localStorage` key `filestore.token` | `filestore-server/src/auth.rs`, `web/src/api.ts` |
 
 ## 5. Measured performance
 

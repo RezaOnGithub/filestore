@@ -27,31 +27,37 @@ from the same machine.
 
 ### Authentication
 
-Every request under `/api` must carry the access token, `/api/status`
-included. Without a valid token the answer is 401 with the
-[error shape](#errors) and `WWW-Authenticate: Bearer`. The web UI's static
-files (`/`, `/assets/…`) need no token.
+Every request under `/api` must carry the access token as
+`Authorization: Bearer <token>`, `/api/status` included. Without it the
+answer is 401 with the [error shape](#errors) and
+`WWW-Authenticate: Bearer`. The web UI's static files (`/`, `/assets/…`)
+need no token.
 
 * **The token** is 64 lowercase hex characters (256 random bits). `serve`
   creates it on first start in `<catalog>/token`, readable only by its
   owner (mode 0600), with no trailing newline, and reuses it on every later
   start. Deleting the file makes the next start create a new token, which
-  invalidates the old one. The other subcommands neither need nor create
-  it.
+  invalidates the old one. If the file is a symbolic link, is not a
+  regular file, has any group or other permission bit set, or does not
+  hold a valid token, `serve` refuses to start and says to delete it. The
+  other subcommands neither need nor create it.
 * **Tools** read `<catalog>/token` and send `Authorization: Bearer <token>`
   (the scheme is case-insensitive).
-* **Browsers** open the URL that `serve` prints at startup,
-  `http://<listen>/?token=<token>`. `GET /?token=<token>` answers
-  `303 See Other` to `/` and sets the cookie
-  `filestore_token_<port>=<token>; HttpOnly; SameSite=Strict; Path=/`
-  (a session cookie). An invalid token there gets 401 and no cookie. The
-  port is part of the cookie name because cookies are per host, not per
-  port. The cookie also authenticates plain `<img src="/api/…">` requests.
-* Either credential suffices; a request may carry both. Tokens are
-  compared in constant time. The server does not check `Host`.
+* **The web UI.** `serve` prints `http://<listen>/#token=<token>`; the
+  fragment is not sent to the server. The UI takes the token from it,
+  keeps it in the browser's `localStorage` for that origin (scheme, host,
+  and port), removes it from the address bar, and sends it as a bearer
+  header with every request. Later loads of the plain address use the
+  stored token; a token in the fragment replaces it.
+* **Nothing else authenticates.** No cookie is set or accepted: a `Cookie`
+  header holding the token is still 401. Tokens are compared in constant
+  time. The server does not check `Host`.
 
-The token never appears in served HTML or JavaScript, in logs, or in an API
-response. It does appear in the startup output of `serve`.
+So requests from other origins, DNS rebinding and pages on other local
+ports included, and other local users cannot use the API unless they can
+read the token file, the startup output of `serve`, or the browser's
+storage for the UI's origin. The token never appears in served HTML or
+JavaScript, in logs, or in an API response.
 
 ### Requests and responses
 
@@ -879,19 +885,9 @@ $ curl -s -H "$H" "$BASE/api/status" | jq "{data_version, busy, queued, last_sca
 }
 ```
 
-What a browser does with the printed URL, and the cookie it gets:
-
-```
-$ curl -s -i "$BASE/?token=$TOKEN"
-HTTP/1.1 303 See Other
-location: /
-set-cookie: filestore_token_7878=<token>; HttpOnly; SameSite=Strict; Path=/
-content-length: 0
-date: Sat, 05 Dec 2026 19:50:19 GMT
-
-$ curl -s -b "filestore_token_7878=$TOKEN" "$BASE/api/settings"
-{"verify_horizon_days":730}
-```
+A browser opens the URL that `serve` printed,
+`http://127.0.0.1:7878/#token=<token>`; of that, the server sees only a
+request for `/`, and the UI sends the token from then on.
 
 ### Inventory, then verify a directory
 
