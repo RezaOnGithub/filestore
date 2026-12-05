@@ -16,6 +16,8 @@ Read before changing behavior:
 * [doc/IMPLEMENTATION.md](doc/IMPLEMENTATION.md): where and why the code
   departs from the design, and the edge cases it handles. Keep it current.
 * [doc/PLANS.md](doc/PLANS.md): planned features and the extractor recipe.
+* [doc/API.md](doc/API.md): the HTTP API reference. Update it in the same
+  change as any route, request, or serialized response type.
 
 ## Commands
 
@@ -95,6 +97,11 @@ scenarios.
   `{"error": "<message>"}` (`ApiError` in `api.rs`): take request input
   with `ApiJson`, `ApiQuery`, and `ApiPath`, not Axum's own extractors,
   whose rejections are plain text.
+* **API.** Every route and the shape of every request and response are
+  documented in doc/API.md, with curl examples run against a real server.
+  A change to a route, a request body, or a type the API serializes
+  (including those in `query.rs`, `advise.rs`, `semantic.rs`, `scan.rs`)
+  updates doc/API.md too.
 * **Access token.** Every `/api` request needs the token from
   `<catalog>/token`, as `Authorization: Bearer <token>` or as the cookie
   that `GET /?token=<token>` sets (`filestore-server/src/auth.rs`). Static

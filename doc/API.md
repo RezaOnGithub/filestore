@@ -1,0 +1,1075 @@
+# Filestore HTTP API
+
+`filestore serve` offers the JSON API that its web UI uses, under `/api`.
+This document describes every route, so that other tools can use it too.
+The shapes come from the Rust types that the server serializes
+(`crates/filestore-server/src/api.rs` and `worker.rs`; `query.rs`,
+`scan.rs`, `advise.rs`, and `semantic.rs` in `crates/filestore/src/`) and
+were checked against a running server. "§" refers to a section of
+[DESIGN.md](DESIGN.md); [IMPLEMENTATION.md](IMPLEMENTATION.md) explains the
+model behind the fields.
+
+The prototype makes no compatibility promise: fields and routes may change
+with it. Anyone who changes a route or a serialized type updates this
+document in the same change.
+
+Contents: [Conventions](#conventions) · [Common objects](#common-objects) ·
+[Enumerations](#enumerations) · [Routes](#routes) ·
+[Worked examples](#worked-examples)
+
+## Conventions
+
+### Base URL
+
+`http://127.0.0.1:7878` unless `serve --listen` says otherwise. Every route
+below is relative to it. There is no TLS; the server is meant to be reached
+from the same machine.
+
+### Authentication
+
+Every request under `/api` must carry the access token, `/api/status`
+included. Without a valid token the answer is 401 with the
+[error shape](#errors) and `WWW-Authenticate: Bearer`. The web UI's static
+files (`/`, `/assets/…`) need no token.
+
+* **The token** is 64 lowercase hex characters (256 random bits). `serve`
+  creates it on first start in `<catalog>/token`, readable only by its
+  owner (mode 0600), with no trailing newline, and reuses it on every later
+  start. Deleting the file makes the next start create a new token, which
+  invalidates the old one. The other subcommands neither need nor create
+  it.
+* **Tools** read `<catalog>/token` and send `Authorization: Bearer <token>`
+  (the scheme is case-insensitive).
+* **Browsers** open the URL that `serve` prints at startup,
+  `http://<listen>/?token=<token>`. `GET /?token=<token>` answers
+  `303 See Other` to `/` and sets the cookie
+  `filestore_token_<port>=<token>; HttpOnly; SameSite=Strict; Path=/`
+  (a session cookie). An invalid token there gets 401 and no cookie. The
+  port is part of the cookie name because cookies are per host, not per
+  port. The cookie also authenticates plain `<img src="/api/…">` requests.
+* Either credential suffices; a request may carry both. Tokens are
+  compared in constant time. The server does not check `Host`.
+
+The token never appears in served HTML or JavaScript, in logs, or in an API
+response. It does appear in the startup output of `serve`.
+
+### Requests and responses
+
+* Request bodies are JSON and need `Content-Type: application/json`
+  (a `charset` parameter is allowed). At most 2 MiB.
+* Every successful response is `200 OK` with a JSON body. Mutations that
+  return nothing answer `{}`.
+* Do not rely on the order of object keys. Fields documented as nullable
+  are present with `null`, never omitted, unless the description says
+  "omitted when …".
+* Unknown fields in request bodies are ignored.
+
+### Errors
+
+Every response under `/api` that is not 2xx has
+`Content-Type: application/json` and the body
+
+```json
+{"error": "<message>"}
+```
+
+The message is meant for people; do not parse it.
+
+| Status | When |
+| --- | --- |
+| 400 | The request cannot be parsed or has the wrong shape: malformed JSON, a missing field, a wrong type, an unknown enum value, a query parameter that is missing or not of its type, a path parameter that is not of its type. Also a request the catalog rejects as invalid: a path that is not normalized, an empty name, a tag from another hierarchy, … |
+| 401 | No valid [token](#authentication). |
+| 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
+| 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity that has not changed. |
+| 413 | The body is larger than 2 MiB. |
+| 415 | A route that takes a body got no `Content-Type` or one that is not JSON. |
+| 500 | A database or I/O failure inside the server. |
+
+### Paths
+
+A path is root-relative: `""` is the root, components are separated by `/`,
+and there is no leading or trailing `/`, no empty, `.`, or `..` component,
+and no NUL. Any other path is rejected with 400.
+
+File names are byte strings, so the API uses a lossless text form for them
+(`pathenc.rs`): valid UTF-8 stays as it is, except that `%` is written
+`%25`; each byte that is not part of valid UTF-8 is written `%XX` with
+uppercase hex. A file named `50%.txt` is `50%25.txt`; a name holding the
+byte `0xFF` followed by `a` is `%FFa`. Every path in a response uses this
+form, and every path in a request must.
+
+In a query string the text form is URL-encoded once more: `50%25.txt` is
+sent as `path=50%2525.txt`. `curl -G --data-urlencode "path=…"` does that.
+
+### Identifiers
+
+* **Public IDs** are 128 random bits in lowercase base32 after a type
+  prefix: `blob_`, `scan_`, `lin_` (Lineage), `rev_` (revision), `tag_`,
+  `hier_` (tag hierarchy), `op_` (semantic operation), `epoch_`,
+  `archive_`. They reveal nothing about content.
+* **Scans** are addressed in routes by their numeric `id`, the scan
+  sequence, which also orders them; `public_id` (`scan_…`) is informative.
+* **Suggestion IDs** are `sug_` and 20 hex characters, derived from the
+  advisor and its proposed action. A suggestion keeps its ID while it
+  proposes the same action.
+* **Epochs** appear in entries as a number (`epoch`), the same number as
+  `info.epoch.number`.
+* **Publication sequence** (`publication_seq`, `last_seen_seq`,
+  `listing.scan_seq`): the order in which scans were published.
+
+### Times and sizes
+
+Times are integers, milliseconds since the Unix epoch (UTC). Sizes are
+integers in bytes. Day counts are integers.
+
+### List limits
+
+Lists are cut at a fixed length; none is paginated.
+
+| Route | Limit | Order |
+| --- | --- | --- |
+| `GET /api/dir` | 20,000 entries (`truncated` says so); 20,000 history entries | by name (bytewise) |
+| `GET /api/tree` | 20,000 | by name |
+| `GET /api/search` | 500 | by path |
+| `GET /api/blobs` | 2,000 | newest first |
+| `GET /api/scans` | 500 | newest first |
+| `GET /api/scans/{id}` | 1,000 diagnostics (`diagnostics_total` counts all) | as recorded |
+| `GET /api/location` | 200 occurrences, 300 events, 20 same-inode paths | newest first |
+| `GET /api/blobs/{id}` | 500 occurrences | current first, then by path |
+| `GET /api/history` | 500 | newest first |
+| Suggestions | 200 evidence items each (`evidence_total` counts all) | |
+
+### Request IDs and retries
+
+Four mutations accept an optional `request_id` (any non-empty string; a
+UUID is a good choice): `POST /api/scans`,
+`POST /api/suggestions/{id}/accept`, `POST /api/lineages`, and
+`POST /api/lineages/{id}/revisions`. The first successful request records
+its result together with the operation, atomically. Then:
+
+* A retry with the same `request_id` and the same payload returns the
+  recorded result and does nothing else. This makes a retry after a lost
+  response safe: send the same ID again.
+* The same `request_id` with a different payload, or on another of these
+  routes, is 409.
+* A request that failed records nothing; its retry runs anew.
+* An empty `request_id` counts as none. Records are kept forever.
+
+The payload compared is what the request asks for: the body without
+`request_id`, plus the ID in the path for `/accept` and `/revisions`; for
+`POST /api/lineages`, `modifications` is not compared. Other mutations take
+no `request_id`; they are idempotent or protected by unique names
+(IMPLEMENTATION.md 1.12).
+
+### Polling and `data_version`
+
+`GET /api/status` returns `data_version`, which increases whenever
+catalog data changes: a scan queued, published, or closed, a semantic
+operation, a setting. Poll it (the UI does every 1.5 s, every 0.4 s during a scan) and
+refetch views when it changes. It starts at 1 when the server starts, so
+compare it for inequality, not order.
+
+### Requests while a scan runs
+
+One worker thread runs every request that touches the catalog, scans
+included, one at a time in arrival order. A scan therefore has the catalog
+to itself, and any other request waits, without a server-side timeout,
+until everything ahead of it is done: the running scan and any scans
+queued before the request arrived. Clients should allow long timeouts or
+avoid such requests while `status.busy` is set.
+
+Two routes never wait: `GET /api/status` and
+`POST /api/scans/{id}/cancel`.
+
+### Content digests
+
+The catalog identifies content by BLAKE3 digests and sample tokens, but no
+response ever contains them (AGENTS.md invariant 6). Content is named only
+by public Blob IDs. Sampling-policy names such as
+`filestore-sample/1;block=65536;count=16` are not digests.
+
+## Common objects
+
+Types are written as in TypeScript: `string | null` may be null, `T[]` is
+an array.
+
+### Target
+
+A scan target, in requests and responses.
+
+| Field | Type | |
+| --- | --- | --- |
+| `path` | string | A [path](#paths). |
+| `kind` | `"dir"` \| `"file"` | Required. `"dir"` for the root. |
+| `depth` | integer ≥ 0 \| null | `"dir"` only; optional. Descendant-directory levels to enter: `0` lists the directory and handles its own files; absent or `null` is unlimited. Omitted in responses when unlimited. A `"file"` target with a depth is rejected. |
+
+The server normalizes targets: it re-encodes paths, drops duplicates and
+targets covered by another target, and sorts them. Scan views show the
+normalized list.
+
+### Entry
+
+One occurrence of a location, as in directory views, search results, and
+location detail.
+
+| Field | Type | |
+| --- | --- | --- |
+| `path` | string | |
+| `name` | string | Last component; `""` for the root. |
+| `kind` | `"file"` \| `"dir"` \| `"symlink"` \| `"other"` \| null | null when the entry was listed but its metadata could not be read. |
+| `status` | string | One of the [entry statuses](#entry-statuses). |
+| `present` | boolean | Current: not ended, and in the active epoch. |
+| `epoch` | integer | Identity epoch number. |
+| `ino` | integer \| null | Inode number. |
+| `size` | integer \| null | Last observed size. |
+| `mtime_ms` | integer \| null | Last observed modification time. |
+| `first_seen_at`, `last_seen_at` | integer | Times of the first and last observation. |
+| `last_seen_seq` | integer | Publication sequence of the last observation. |
+| `ended_at` | integer \| null | When the occurrence ended. |
+| `end_reason` | string \| null | One of the [end reasons](#end-reasons). |
+| `boundary` | boolean | A directory on another filesystem; not entered. |
+| `meta_issue` | string \| null | Why the metadata of a listed entry could not be read. |
+| `blob` | string \| null | The Blob the content evidence is about: verified or plausible (`verified`, `modified`, `plausible`), or ruled out (`changed`); null while unidentified. |
+| `blob_size` | integer \| null | Size of `blob`. |
+| `content_at` | integer \| null | Time of the read behind the content evidence. |
+| `modified` | `"size"` \| `"mtime"` \| `"ctime"` \| null | Files with verified or plausible content only: the first of these that differs from the read behind the evidence. |
+| `verified_blob` | string \| null | Blob of the last full verification of this occurrence. |
+| `verified_at` | integer \| null | Time of that verification. |
+| `overdue` | boolean | Verified longer ago than the verification horizon. |
+| `check` | object \| null | Latest comparison: `{result, at, blob}`, `result` one of the [check results](#check-results), `blob` the Blob compared against or null. |
+| `prev_blob` | string \| null | Last Blob verified at this path before this occurrence began. |
+| `issue` | object \| null | Latest unresolved failure: `{code, detail, at}`; `code` one of the [issue codes](#issue-codes), `detail` a message or null, `at` a time or null. |
+| `listing` | object \| null | Directories only: `{listed_at, scan_seq, entries, stale, issue}`. The last complete listing: its time, publication sequence, and entry count (null if never listed); `stale` when the directory changed since; `issue` `{code, detail: null, at}` for a later listing that failed, where `code` is a message, not a code. |
+| `format` | string \| null | Format of `blob` from the `sniff` extractor: `text`, `pdf 1.7`, `png 640×480`, … |
+| `tags` | Assignment[] | Tags of `blob`. They describe this file only when `status` is `verified`. |
+| `lineages` | integer | Live Lineages with a revision of `blob`. |
+| `subtree` | Counts \| null | Directories in `GET /api/dir`: counts over their current descendants. Null elsewhere. |
+
+### Counts
+
+Counts over the current descendants of a directory (not the directory
+itself): `files`, `bytes` (their sizes), `verified`, `modified`,
+`plausible`, `changed`, `unidentified` (files by status), `issues` (files
+with an issue), `overdue`, `dirs`, `dirs_unlisted`, `dirs_stale`,
+`dirs_issue` (directories with a listing issue), `boundaries`, and `other`
+(symlinks, other types, and entries without metadata). All integers.
+
+### Assignment
+
+A tag selected for a target: `{hierarchy, hierarchy_name, tag, tag_path}`,
+the IDs and names of the hierarchy and tag; `tag_path` is the tag's path
+within its hierarchy, names joined with `/`.
+
+### RevisionRef
+
+`{revision, label, lineage, lineage_title}`: a live revision of a Blob in
+a live Lineage; `label` may be null.
+
+### Progress
+
+The running scan, in `status.busy`.
+
+| Field | Type | |
+| --- | --- | --- |
+| `scan_id` | integer | |
+| `operation` | operation \| null | null for a moment while the scan starts. |
+| `started_at` | integer | |
+| `dirs_listed`, `entries_seen`, `files_read`, `bytes_read`, `problems` | integer | So far. `problems` counts gaps. |
+| `current` | string | What it is working on, for display. |
+
+### Scan summary
+
+`summary` of a scan, and of `status.last_scan`. Null while the scan has not
+closed, and for a queued scan cancelled before it started or a scan
+recorded as abandoned. A scan that failed fatally has only
+`{"fatal": "<code>"}` with a [fatal code](#fatal-codes); its `error` says
+why. Otherwise, a scan that failed on an integrity error included, it is:
+
+| Field | Type | |
+| --- | --- | --- |
+| `counts` | object | Integers: `dirs_listed`, `listing_failures`, `listing_retries`, `entries`, `files_verified` (full reads that recognized content), `blobs_new`, `blobs_recognized`, `sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline`, `unreadable`, `unstable`, `not_regular`, `integrity_errors`, `location_unconfirmed`, `read_retries`, `bytes_read`, `boundaries`, `symlinks`, `other_types`. |
+| `gaps` | integer | Number of gaps. |
+| `gaps_by_code` | object | [Gap code](#gap-codes) → count. |
+| `targets` | object[] | Per requested target: its `path`, `kind`, `depth` (omitted when unlimited), `status` (a [target status](#target-statuses)), and `reason` (omitted unless the target failed or was not started). |
+| `cancelled` | boolean | The user cancelled the scan. |
+
+### Scan
+
+A scan request and its execution (`GET /api/scans`).
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | integer | Scan sequence; use it in routes. |
+| `public_id` | string | `scan_…` |
+| `operation` | operation | |
+| `targets` | Target[] | Normalized. |
+| `state` | `"queued"` \| `"running"` \| `"closed"` | |
+| `outcome` | string \| null | A [scan outcome](#scan-states-and-outcomes) once closed. |
+| `requested_at` | integer | |
+| `started_at`, `finished_at` | integer \| null | |
+| `publication_seq` | integer \| null | Set when the scan was published (`succeeded` or `finished_with_gaps`). |
+| `summary` | object \| null | The [scan summary](#scan-summary). |
+| `policy` | object \| null | Set when it started: `retry_limit` (integer), `sampling` (policy name or null for Inventory), `extractors` (`"<name>/<version> <config>"` strings, or null for Inventory), `boundaries` (a sentence). |
+| `error` | string \| null | Why it failed, was cancelled before it started, or was abandoned. |
+| `scanner_version` | string \| null | |
+| `advisor` | string \| null | The advisor whose accepted suggestion requested the scan. |
+| `suggestion` | string \| null | That suggestion's title (not its ID). |
+
+### Suggestion
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | string | `sug_…` |
+| `advisor` | string | One of the [advisors](#advisors). |
+| `advisor_version` | integer | |
+| `priority` | integer | Lower comes first; the list is sorted by it. |
+| `title`, `reason`, `uncertainty`, `resolves` | string | Sentences for people. |
+| `action` | object | One of the [actions](#suggestion-actions). |
+| `evidence` | object[] | `{path, detail}`, at most 200. |
+| `evidence_total` | integer | All evidence items. |
+| `input_seq` | integer | Publication sequence the suggestion was computed from. |
+
+## Enumerations
+
+### Operations
+
+`inventory` (list directories and record metadata; reads no content),
+`verify` (read every file fully and identify its content), `check`
+(compare files with their last verified content: full reads up to 1 MiB,
+samples above). DESIGN.md §5–§6.
+
+### Target kinds
+
+`dir`, `file`.
+
+### Entry statuses
+
+| Status | Applies to | Meaning |
+| --- | --- | --- |
+| `verified` | file | Fully read at a confirmed location; metadata unchanged since. |
+| `modified` | file | Content was established, but size, mtime, or ctime changed since. Not proof of a content change. |
+| `plausible` | file | The latest content evidence is a sample match. |
+| `changed` | file | The expected Blob was ruled out by a sample or size comparison. |
+| `unidentified` | file | Never fully read as this occurrence. |
+| `listed` | dir | Completely listed, unchanged since. |
+| `stale` | dir | Changed since its last complete listing, or a later listing failed. |
+| `unlisted` | dir | Never completely listed. |
+| `boundary` | dir | On another filesystem; not entered. |
+| `symlink`, `other` | | Not followed or read. |
+| `unknown` | | Listed, but metadata could not be read. |
+| `gone` | any | Ended (see `end_reason`); history. |
+| `previous_epoch` | any | From an earlier identity epoch; history. |
+| `formerly_verified` | file | Blob detail only: the location once held this Blob and now holds other content. |
+
+### End reasons
+
+`replaced` (another object with the same kind appeared at the path),
+`type_changed`, `continuity_unresolved` (the old or new object's identity
+could not be measured), `absent_in_listing` (missing from a complete,
+stable listing of its directory), `ancestor_ended`.
+
+### Issue codes
+
+In `Entry.issue.code`: `open_failed`, `unreadable` (a read failed midway),
+`unstable` (the file kept changing while read), `integrity_error`,
+`location_contradicted`, `location_unresolved`, `location_not_checked`
+(what was read could not be confirmed at the path).
+
+### Check results
+
+`sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline` (nothing
+to compare against).
+
+### Scan states and outcomes
+
+States: `queued`, `running`, `closed`. Outcomes of closed scans:
+
+| Outcome | Published | |
+| --- | --- | --- |
+| `succeeded` | yes | No gaps. |
+| `finished_with_gaps` | yes | Some requested work is missing; see `gaps_by_code`. A cancelled running scan ends this way. |
+| `failed` | no | Fatal error or integrity error; see `error`. |
+| `cancelled` | no | Cancelled before it started. |
+| `abandoned` | no | The server exited while it ran; recorded at the next start. |
+
+#### Target statuses
+
+`done`, `finished_with_gaps`, `failed` (the target itself could not be
+resolved; see `reason`), `not_started` (the scan was cancelled first).
+
+#### Gap codes
+
+`target_unresolved`, `listing_failed`, `listing_unstable`,
+`location_unconfirmed`, `descendants_skipped`, `unreadable`, `unstable`,
+`not_regular`, `integrity_error`, `cancelled`.
+
+#### Fatal codes
+
+`root_unavailable`, `root_replaced` (at the start of the scan or during
+it), `filesystem_context_changed`, `scanner_error`. A scan that finds the
+root replaced or on another filesystem when it starts also sets
+`info.pending_root_change`; see `POST /api/root/adopt`.
+
+#### Diagnostics
+
+Severity `info`, `warning`, or `error`. Codes: every gap code and fatal
+code, plus `listing_retry`, `read_retry`, `entry_metadata_failed`,
+`baseline_conflict`, `extractor_output_conflict`.
+
+### Advisors
+
+`first-scan`, `read-failures`, `changed-content`, `modified-files`,
+`listing-gaps`, `unidentified-files`, `plausible-only`, `overdue`,
+`possible-moves` (all propose scans), `lineage-successor`, `name-sequence`
+(propose semantic changes). IMPLEMENTATION.md 1.11 describes each.
+
+### Suggestion actions
+
+`action.type` is one of:
+
+* `scan`: `{type, operation, targets}`. Accept it with
+  `POST /api/suggestions/{id}/accept`.
+* `create_lineage`: `{type, title, revisions}`, where `revisions` are
+  `{blob, label, path}` (`label` may be null) in chain order. Accept it by
+  creating the Lineage with `POST /api/lineages` and `suggestion` set.
+* `add_revision`: `{type, lineage, lineage_title, parent, parent_label,
+  revision}`: add `revision` (`{blob, label, path}`) to Lineage `lineage`
+  with parent revision `parent`. Accept it with
+  `POST /api/lineages/{lineage}/revisions` and `suggestion` set.
+
+### Assignment target kinds
+
+`blob`, `lineage`, `revision`.
+
+### Blob filters
+
+`all` (or empty), `duplicates` (present at two or more paths), `missing`
+(present nowhere), `tagged`, `lineage` (in a live revision).
+
+### Semantic operation kinds
+
+`create_hierarchy`, `create_tag`, `rename_tag`, `assign_tag`,
+`create_lineage`, `add_revision`, `update_revision`, `remove_revision`,
+`rename_lineage`, `remove_lineage`, `adopt_root_identity`.
+
+### Cancellation results
+
+`running`, `queued`, `not_found`.
+
+## Routes
+
+| Method and path | Purpose |
+| --- | --- |
+| [`GET /api/status`](#get-apistatus) | Progress, queue, catalog summary, `data_version` |
+| [`GET /api/tree`](#get-apitree) | Subdirectories with counts |
+| [`GET /api/dir`](#get-apidir) | A directory and its entries |
+| [`GET /api/location`](#get-apilocation) | A path's occurrences and evidence |
+| [`GET /api/search`](#get-apisearch) | Current paths containing a text |
+| [`GET /api/blobs`](#get-apiblobs) | Blobs with their current paths |
+| [`GET /api/blobs/{id}`](#get-apiblobsid) | One Blob |
+| [`GET /api/scans`](#get-apiscans) | Scans |
+| [`POST /api/scans`](#post-apiscans) | Request a scan |
+| [`GET /api/scans/{id}`](#get-apiscansid) | One scan with diagnostics |
+| [`POST /api/scans/{id}/cancel`](#post-apiscansidcancel) | Cancel a scan |
+| [`GET /api/suggestions`](#get-apisuggestions) | Advisors' suggestions |
+| [`POST /api/suggestions/{id}/accept`](#post-apisuggestionsidaccept) | Accept a scan suggestion |
+| [`GET /api/tags`](#get-apitags) | Hierarchies and tags |
+| [`POST /api/tag-hierarchies`](#post-apitag-hierarchies) | Create a hierarchy |
+| [`POST /api/tags`](#post-apitags) | Create a tag |
+| [`GET /api/tags/{id}`](#get-apitagsid) | What a tag is assigned to |
+| [`PATCH /api/tags/{id}`](#patch-apitagsid) | Rename a tag |
+| [`POST /api/assignments`](#post-apiassignments) | Select a tag for a target |
+| [`GET /api/lineages`](#get-apilineages) | Lineages |
+| [`POST /api/lineages`](#post-apilineages) | Create a Lineage |
+| [`GET /api/lineages/{id}`](#get-apilineagesid) | One Lineage |
+| [`PATCH /api/lineages/{id}`](#patch-apilineagesid) | Rename a Lineage |
+| [`DELETE /api/lineages/{id}`](#delete-apilineagesid) | Remove a Lineage |
+| [`POST /api/lineages/{id}/revisions`](#post-apilineagesidrevisions) | Add a revision |
+| [`PATCH /api/revisions/{id}`](#patch-apirevisionsid) | Edit a revision |
+| [`DELETE /api/revisions/{id}`](#delete-apirevisionsid) | Remove a revision |
+| [`GET /api/history`](#get-apihistory) | Semantic operation log |
+| [`POST /api/root/adopt`](#post-apirootadopt) | Adopt a changed root identity |
+| [`GET /api/settings`](#get-apisettings) | Settings |
+| [`PUT /api/settings`](#put-apisettings) | Change settings |
+
+Every `GET` route also answers `HEAD`.
+
+### Status
+
+#### `GET /api/status`
+
+Never waits for the worker.
+
+| Field | Type | |
+| --- | --- | --- |
+| `busy` | Progress \| null | The running scan. |
+| `queued` | integer[] | IDs of scans waiting to run, in order. |
+| `data_version` | integer | See [polling](#polling-and-data_version). |
+| `info` | object \| null | Catalog summary, below; null only if it could not be read. |
+| `last_scan` | object \| null | The last scan this server process ran: `{scan_id, outcome, publication_seq, error, summary}`, with the scan's [outcome](#scan-states-and-outcomes) and [summary](#scan-summary). |
+| `recovered` | integer | Scans recorded as abandoned at this start. |
+
+`info`:
+
+| Field | Type | |
+| --- | --- | --- |
+| `catalog`, `root` | string | Absolute directories (local display form, not `pathenc`). |
+| `archive_id` | string | `archive_…` |
+| `epoch` | object \| null | The active identity epoch, null before the first scan: `{id, number, fs_context, root_ino, reason, created_at}`. `fs_context` describes the filesystem; `reason` is `initial` or `adopted after root identity change`. |
+| `epochs` | integer | |
+| `publication_seq` | integer | Last publication; 0 before the first. |
+| `pending_root_change` | object \| null | Set while scans are blocked because the root's identity changed: `{reason, message, fs_context, root_ino, previous_fs_context, previous_root_ino, detected_at, scan_id}`; `reason` is `root_replaced` or `filesystem_context_changed`. |
+| `verify_horizon_days` | integer | |
+| `scans`, `blobs`, `semantic_ops` | integer | Totals. |
+
+### Browsing
+
+#### `GET /api/tree`
+
+Query: `path` (optional, default `""`). The current subdirectories of
+`path`, by name. An empty array if `path` is not a current directory.
+
+Response: array of `{name, path, status, has_subdirs, counts, listing}`,
+with `status` an [entry status](#entry-statuses), `counts` the
+[Counts](#counts) of that subdirectory, and `listing` as in
+[Entry](#entry).
+
+#### `GET /api/dir`
+
+Query: `path` (optional, default `""`), `history` (optional, `true` or
+`false`, default `false`).
+
+| Field | Type | |
+| --- | --- | --- |
+| `path` | string | Normalized. |
+| `crumbs` | object[] | `{name, path}` from the root (`name` `""`) down to `path`. |
+| `dir` | Entry \| null | The directory's current occurrence, with `subtree`. |
+| `previous` | Entry \| null | When there is no current occurrence: the latest one at this path. |
+| `entries` | Entry[] | Current children, by name; directories carry `subtree`. |
+| `history` | Entry[] | With `history=true`: children with no current occurrence, the latest occurrence of each. Otherwise empty. |
+| `truncated` | boolean | `entries` was cut at 20,000. |
+
+A path never seen gives `dir` and `previous` null and empty lists, not
+404.
+
+#### `GET /api/location`
+
+Query: `path` (optional, default `""`, the root). 404 if the catalog has
+recorded nothing at that path.
+
+| Field | Type | |
+| --- | --- | --- |
+| `path` | string | |
+| `current` | Entry \| null | The present occurrence. |
+| `occurrences` | Entry[] | Every occurrence at this path, all epochs, newest first. |
+| `events` | object[] | Evidence about this path, newest first: `{at, order, scan, operation, published, outcome, kind, summary, ok}`. `kind` is `observation`, `listing`, or `read`; `scan` the scan ID; `order` the event order within it; `published` whether that scan was published; `outcome` its outcome (null while it runs); `summary` a sentence; `ok` whether the evidence is good (null for a comparison without a baseline). |
+| `same_inode` | object[] | Other paths with the same inode and kind in the active epoch, "not proof" of identity: `{path, status, present, ended_at}`, `status` being the content state (`verified`, `plausible`, `changed`, `unidentified`) or `gone`. |
+| `revisions` | RevisionRef[] | Revisions of the current Blob, when `current.status` is `verified`. |
+
+#### `GET /api/search`
+
+Query: `q` (required; 400 if absent). Current entries of the active epoch
+whose path contains `q`, compared case-insensitively for ASCII letters, by
+path, the root excluded. A blank `q` gives `[]`.
+
+Response: Entry[] (without `subtree`).
+
+### Blobs
+
+#### `GET /api/blobs`
+
+Query: `filter` (optional, a [blob filter](#blob-filters); others are
+400), `q` (optional: a substring of the Blob ID or of a current path that
+holds it, case-insensitive for ASCII).
+
+Response: array of
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | string | `blob_…` |
+| `size` | integer | |
+| `created_at` | integer | When it was admitted. |
+| `format` | string \| null | As in Entry. |
+| `present` | integer | Number of current paths. |
+| `paths` | string[] | Current paths where the Blob is verified or plausible, sorted. |
+| `tags` | Assignment[] | |
+| `lineages` | integer | |
+
+#### `GET /api/blobs/{id}`
+
+404 for an unknown ID.
+
+| Field | Type | |
+| --- | --- | --- |
+| `id`, `size`, `created_at` | | As in the list. |
+| `admitted_scan` | integer | Scan that first recognized it. |
+| `admitted_path` | string | Where. |
+| `metadata` | object[] | Extractor output: `{extractor, version, config, payload, scan, created_at}`; `config` is JSON text, `payload` an object, e.g. `{"format": "pdf", "version": "1.7"}`. |
+| `baselines` | string[] | Sampling policies with a stored sample baseline; only files over 1 MiB have one. |
+| `occurrences` | object[] | Every occurrence whose content evidence or last verification is this Blob, any epoch: `{path, status, present, verified_at, content_at, ended_at, end_reason}`. `status` is `formerly_verified` where the location now holds other content. |
+| `recognitions` | integer | Full reads that recognized it. |
+| `tags` | Assignment[] | |
+| `revisions` | RevisionRef[] | |
+
+### Scans
+
+#### `GET /api/scans`
+
+Response: [Scan](#scan)[], newest first.
+
+#### `POST /api/scans`
+
+Body:
+
+| Field | Type | |
+| --- | --- | --- |
+| `operation` | operation | Required. |
+| `targets` | Target[] | Required, at least one. |
+| `request_id` | string | Optional; see [retries](#request-ids-and-retries). |
+
+Response: `{id, public_id}` of the queued scan. The scan runs when the
+worker reaches it; follow it with `GET /api/status` or
+`GET /api/scans/{id}`. While another scan runs, the request itself waits
+(see [above](#requests-while-a-scan-runs)). 400 for an invalid target.
+A target that does not exist is not an error here: the scan reports it as
+a `target_unresolved` gap.
+
+#### `GET /api/scans/{id}`
+
+`id` is the numeric scan ID; 404 if unknown.
+
+| Field | Type | |
+| --- | --- | --- |
+| `scan` | Scan | |
+| `diagnostics` | object[] | `{at, severity, code, message, path}` (`path` may be null), at most 1,000. |
+| `diagnostics_total` | integer | |
+| `proposal` | object \| null | For a scan requested by accepting a suggestion: that [Suggestion](#suggestion) as it was accepted. |
+
+#### `POST /api/scans/{id}/cancel`
+
+No body. Never waits for the worker. Response `{"cancelled": "<result>"}`
+with a [cancellation result](#cancellation-results); `not_found` (still
+200) when the scan is neither running nor queued. A running scan stops
+before its next file or directory, publishes what it finished as
+`finished_with_gaps`, and records a `cancelled` gap; the file being read
+is finished first. A queued scan is closed as `cancelled` when its turn
+comes.
+
+### Suggestions
+
+#### `GET /api/suggestions`
+
+Response: [Suggestion](#suggestion)[], computed afresh from the catalog,
+by priority.
+
+#### `POST /api/suggestions/{id}/accept`
+
+Body: optional. Without a `Content-Type`, the body is ignored; with one,
+it must be JSON `{"request_id": "<id>"}` (`request_id` optional).
+
+Accepts a suggestion whose action is `scan`: queues the scan and records
+the suggestion as its provenance, atomically. Response: `{id, public_id}`
+of the scan. 409 if the suggestion is no longer offered (the catalog
+changed since); 400 for a suggestion of another type.
+
+### Tags
+
+Each hierarchy is an exclusive tree: a target holds at most one tag of a
+hierarchy. Names are trimmed, must not be empty, must not contain `/`, and
+are unique among siblings (case-sensitive).
+
+#### `GET /api/tags`
+
+Response: hierarchies by name, `{id, name, tags}`; `tags` by path, each
+`{id, name, parent, path, usage}` with `parent` the parent tag ID or null
+and `usage` the number of targets assigned this tag itself.
+
+#### `POST /api/tag-hierarchies`
+
+Body: `{"name": string}`. Response: `{"id": "hier_…"}`. 409 if the name
+exists.
+
+#### `POST /api/tags`
+
+Body: `{"hierarchy": string, "parent": string | null, "name": string}`.
+`parent` (optional) is a tag of the same hierarchy (400 otherwise); null or
+absent makes a top-level tag. Response: `{"id": "tag_…"}`. 404 for an
+unknown hierarchy or parent, 409 for a taken name.
+
+#### `GET /api/tags/{id}`
+
+Everything assigned the tag or one of its descendants. 404 if unknown.
+
+| Field | Type | |
+| --- | --- | --- |
+| `tag` | object | `{id, name, parent, path, usage}`; here `usage` counts the targets listed below. |
+| `blobs` | object[] | `{id, size, tag_path, paths}`: the Blob, the tag it holds, and its current paths. |
+| `lineages` | object[] | `{id, label, tag_path, lineage}`: `label` is the title, `lineage` null. |
+| `revisions` | object[] | `{id, label, tag_path, lineage}`: `label` is the revision label or ID, `lineage` the Lineage ID. |
+
+#### `PATCH /api/tags/{id}`
+
+Body: `{"name": string}`. Response: `{}`. 404 for an unknown tag, 409 for
+a taken name.
+
+#### `POST /api/assignments`
+
+Body:
+
+| Field | Type | |
+| --- | --- | --- |
+| `target_kind` | `"blob"` \| `"lineage"` \| `"revision"` | Required. |
+| `target` | string | Required. ID of the Blob, Lineage, or revision. |
+| `hierarchy` | string | Required. |
+| `tag` | string \| null | A tag of that hierarchy, replacing the target's current one; null or absent removes it. |
+
+Response: `{}`. 400 for an unknown target kind or a tag of another
+hierarchy, 404 for an unknown target, hierarchy, or tag. Tagging a Blob
+tags its content wherever it is: every copy shares the tag.
+
+### Lineages
+
+A Lineage is a titled set of revisions; each revision is a Blob with an
+optional label and parent revisions in the same Lineage (a DAG).
+Lineages and revisions are removed by tombstoning; they stay readable.
+
+#### `GET /api/lineages`
+
+Response: the live Lineages by title (case-insensitive):
+`{id, title, created_at, revisions, tags}`, `revisions` counting the live
+ones.
+
+#### `POST /api/lineages`
+
+Body:
+
+| Field | Type | |
+| --- | --- | --- |
+| `title` | string | Required, not blank. |
+| `revisions` | object[] | Optional. Each `{blob, label, parents}`: `blob` required; `label` optional string or null; `parents` optional, the indexes (integers) of earlier revisions in this list. |
+| `suggestion` | string | Optional: a currently offered `create_lineage` suggestion this accepts (409 if no longer offered, 400 if of another type). The Lineage is made from `title` and `revisions` as sent, which may differ from the suggestion. |
+| `modifications` | any JSON | Optional, with `suggestion`: recorded with the provenance as how the user changed the proposal. |
+| `request_id` | string | Optional. |
+
+Response: `{"id": "lin_…"}`. 404 for an unknown Blob.
+
+#### `GET /api/lineages/{id}`
+
+Also for removed Lineages. 404 if unknown.
+
+| Field | Type | |
+| --- | --- | --- |
+| `id`, `title`, `created_at` | | |
+| `removed` | boolean | |
+| `tags` | Assignment[] | |
+| `revisions` | object[] | Parents first (ties by creation): `{id, label, blob, blob_size, format, created_at, removed, parents, tags, paths}`, `parents` revision IDs, `format` the `sniff` format name or null, `paths` the Blob's current paths. Removed revisions are included. |
+
+#### `PATCH /api/lineages/{id}`
+
+Body: `{"title": string}`, not blank. Response: `{}`. 404 if unknown.
+
+#### `DELETE /api/lineages/{id}`
+
+Removes the Lineage (again: no change). Response: `{}`.
+
+#### `POST /api/lineages/{id}/revisions`
+
+Body:
+
+| Field | Type | |
+| --- | --- | --- |
+| `blob` | string | Required. |
+| `label` | string \| null | Optional. |
+| `parents` | string[] | Optional: live revisions of this Lineage. |
+| `suggestion` | string | Optional: a currently offered suggestion this accepts (normally `add_revision`), recorded as provenance; 409 if no longer offered. |
+| `request_id` | string | Optional. |
+
+Response: `{"id": "rev_…"}`. 400 if the Lineage was removed or a parent is
+removed or from another Lineage.
+
+#### `PATCH /api/revisions/{id}`
+
+Body, both optional:
+
+* `label`: a string sets the label (trimmed); an empty string clears it.
+  An absent `label` or `null` leaves it unchanged. (Any other JSON type
+  clears it.)
+* `parents`: string[] replaces the parents: live revisions of the same
+  Lineage, not the revision itself, not one of its descendants (400).
+
+Response: `{}`. 400 for a removed revision.
+
+#### `DELETE /api/revisions/{id}`
+
+Removes the revision. Response: `{}`. 404 if unknown or already removed.
+
+### History
+
+#### `GET /api/history`
+
+The semantic operation log, newest first:
+`{id, kind, actor, summary, changes, created_at, advisor}`. `kind` is a
+[semantic operation kind](#semantic-operation-kinds); `actor` is always
+`local-user`; `summary` a sentence; `changes` an array of
+`{entity, before, after}` (the values depend on `kind`); `advisor` the
+advisor whose suggestion the operation accepted, or null.
+
+### Root adoption
+
+#### `POST /api/root/adopt`
+
+No body. When the root directory was replaced or moved to another
+filesystem (`info.pending_root_change`), scans fail until the new identity
+is adopted: this starts a new identity epoch, after which earlier
+occurrences are history (IMPLEMENTATION.md 1.3). Response:
+`{"epoch": "epoch_…"}`. 409 if the root's identity matches the active
+epoch; 500 if the root cannot be opened.
+
+### Settings
+
+#### `GET /api/settings`
+
+Response: `{"verify_horizon_days": integer}`: verifications older than this
+make a file `overdue`.
+
+#### `PUT /api/settings`
+
+Body: `{"verify_horizon_days": integer}`, from 1 to 36,500. Response: the
+same object.
+
+## Worked examples
+
+Run against a server for a small tree with `docs/report.txt`,
+`docs/notes.md`, and two files in `photos/`. Commands are for `bash` with
+`curl` and `jq`; the outputs are pasted from that run, except that the
+token is replaced by `<token>`. IDs and times differ on every run.
+
+```sh
+CATALOG=~/filestore-catalog
+BASE=http://127.0.0.1:7878
+TOKEN=$(cat "$CATALOG/token")
+H="Authorization: Bearer $TOKEN"
+```
+
+### Authenticate
+
+Without the token:
+
+```
+$ curl -s -i "$BASE/api/status"
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+www-authenticate: Bearer
+content-length: 165
+date: Sat, 05 Dec 2026 19:50:19 GMT
+
+{"error":"missing or invalid access token: open the URL that `filestore serve` printed, or send `Authorization: Bearer <token>` with the token from <catalog>/token"}
+```
+
+With it:
+
+```
+$ curl -s -H "$H" "$BASE/api/status" | jq "{data_version, busy, queued, last_scan}"
+{
+  "data_version": 1,
+  "busy": null,
+  "queued": [],
+  "last_scan": null
+}
+```
+
+What a browser does with the printed URL, and the cookie it gets:
+
+```
+$ curl -s -i "$BASE/?token=$TOKEN"
+HTTP/1.1 303 See Other
+location: /
+set-cookie: filestore_token_7878=<token>; HttpOnly; SameSite=Strict; Path=/
+content-length: 0
+date: Sat, 05 Dec 2026 19:50:19 GMT
+
+$ curl -s -b "filestore_token_7878=$TOKEN" "$BASE/api/settings"
+{"verify_horizon_days":730}
+```
+
+### Inventory, then verify a directory
+
+Inventory the whole root, and wait until scan 1 has closed:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}' "$BASE/api/scans"
+{"id":1,"public_id":"scan_ro7ya6h3qj3hbpbjvq3lyguray"}
+$ until [ "$(curl -s -H "$H" "$BASE/api/scans/1" | jq -r .scan.state)" = closed ]; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/1" | jq ".scan | {state, outcome, publication_seq, gaps: .summary.gaps, entries: .summary.counts.entries}"
+{
+  "state": "closed",
+  "outcome": "succeeded",
+  "publication_seq": 1,
+  "gaps": 0,
+  "entries": 6
+}
+```
+
+Verify `docs`, and this time wait until the server is idle:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}]}' "$BASE/api/scans"
+{"id":2,"public_id":"scan_vhzgvhoj6gg23e4bnjsbzlachu"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/status" | jq "{data_version, busy, queued, last_scan}"
+{
+  "data_version": 5,
+  "busy": null,
+  "queued": [],
+  "last_scan": {
+    "error": null,
+    "outcome": "succeeded",
+    "publication_seq": 2,
+    "scan_id": 2,
+    "summary": {
+      "cancelled": false,
+      "counts": {
+        "blobs_new": 2,
+        "blobs_recognized": 0,
+        "boundaries": 0,
+        "bytes_read": 25,
+        "dirs_listed": 1,
+        "entries": 2,
+        "files_verified": 2,
+        "integrity_errors": 0,
+        "listing_failures": 0,
+        "listing_retries": 0,
+        "location_unconfirmed": 0,
+        "no_baseline": 0,
+        "not_regular": 0,
+        "other_types": 0,
+        "read_retries": 0,
+        "sample_match": 0,
+        "sample_mismatch": 0,
+        "size_mismatch": 0,
+        "symlinks": 0,
+        "unreadable": 0,
+        "unstable": 0
+      },
+      "gaps": 0,
+      "gaps_by_code": {},
+      "targets": [
+        {
+          "kind": "dir",
+          "path": "docs",
+          "status": "done"
+        }
+      ]
+    }
+  }
+}
+$ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, status, blob, format}"
+{"name":"notes.md","status":"verified","blob":"blob_6huo7f2xhib3ivnox5vbthbw6i","format":"text"}
+{"name":"report.txt","status":"verified","blob":"blob_uwlgvqf5ntgbpqr7qkzbn3e6tq","format":"text"}
+```
+
+### Resolve a path to its Blob ID
+
+```
+$ curl -s -G -H "$H" --data-urlencode "path=docs/report.txt" "$BASE/api/location" | jq ".current | {path, status, blob, size, verified_at}"
+{
+  "path": "docs/report.txt",
+  "status": "verified",
+  "blob": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+  "size": 17,
+  "verified_at": 1796500220020
+}
+```
+
+Only `status` `verified` makes `blob` the file's content. For `modified`,
+`plausible`, or `changed`, `blob` is the content the evidence is about,
+not proof of what the file holds now.
+
+### Resolve a Blob ID to its current paths
+
+```
+$ BLOB=blob_uwlgvqf5ntgbpqr7qkzbn3e6tq
+$ curl -s -G -H "$H" --data-urlencode "q=$BLOB" "$BASE/api/blobs" | jq ".[] | {id, size, present, paths}"
+{
+  "id": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+  "size": 17,
+  "present": 1,
+  "paths": [
+    "docs/report.txt"
+  ]
+}
+$ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq -c ".occurrences[] | {path, status, present}"
+{"path":"docs/report.txt","status":"verified","present":true}
+```
+
+`photos/report-copy.txt` holds the same bytes, but it has only been
+inventoried, so nothing yet says that it holds this Blob.
+
+### Create a hierarchy and a tag, and assign it
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"name": "topic"}' "$BASE/api/tag-hierarchies"
+{"id":"hier_bi6asbdxjlarv3oiswzjsyyuc4"}
+$ HIER=hier_bi6asbdxjlarv3oiswzjsyyuc4
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"hierarchy\": \"$HIER\", \"parent\": null, \"name\": \"finance\"}" "$BASE/api/tags"
+{"id":"tag_jsuzihy6qpwvvkxohu3ofzfxvu"}
+$ TAG=tag_jsuzihy6qpwvvkxohu3ofzfxvu
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"target_kind\": \"blob\", \"target\": \"$BLOB\", \"hierarchy\": \"$HIER\", \"tag\": \"$TAG\"}" "$BASE/api/assignments"
+{}
+$ curl -s -H "$H" "$BASE/api/tags/$TAG" | jq .
+{
+  "blobs": [
+    {
+      "id": "blob_uwlgvqf5ntgbpqr7qkzbn3e6tq",
+      "paths": [
+        "docs/report.txt"
+      ],
+      "size": 17,
+      "tag_path": "finance"
+    }
+  ],
+  "lineages": [],
+  "revisions": [],
+  "tag": {
+    "id": "tag_jsuzihy6qpwvvkxohu3ofzfxvu",
+    "name": "finance",
+    "parent": null,
+    "path": "finance",
+    "usage": 1
+  }
+}
+```
+
+### Retry a command with `request_id`
+
+The second request is a retry: it returns the first one's result, and no
+second scan is queued. Reusing the ID for another payload is refused:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
+{"id":3,"public_id":"scan_kjd2kk4b466l47k4imw6jfd45i"}
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
+{"id":3,"public_id":"scan_kjd2kk4b466l47k4imw6jfd45i"}
+$ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}], "request_id": "2f1c7a52-9d1e-4c55-8b0e-6d3f4f0c1a77"}' "$BASE/api/scans"
+HTTP/1.1 409 Conflict
+content-type: application/json
+content-length: 68
+date: Sat, 05 Dec 2026 19:50:20 GMT
+
+{"error":"this request ID was already used for a different request"}
+```
+
+### An error
+
+A target without its `kind`:
+
+```
+$ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "docs"}]}' "$BASE/api/scans"
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 122
+date: Sat, 05 Dec 2026 19:50:20 GMT
+
+{"error":"Failed to deserialize the JSON body into the target type: targets[0]: missing field `kind` at line 1 column 52"}
+```

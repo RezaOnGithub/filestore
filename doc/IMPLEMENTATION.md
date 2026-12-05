@@ -599,7 +599,8 @@ not replace the status, so last-known evidence stays visible.
 ### 3.3 API conventions
 
 * JSON over HTTP under `/api`, with paths in the lossless text form and
-  content named only by public Blob IDs.
+  content named only by public Blob IDs. [API.md](API.md) documents every
+  route.
 * **Access token.** `serve` creates 256 random bits from the OS, as hex, in
   `<catalog>/token` (mode 0600, written through a temporary file) on first
   start and reuses them afterwards; the other subcommands never touch it.
