@@ -862,8 +862,9 @@ shared lock per operation, not a separate architecture.
 
 **Status:** Resolved; decision incorporated into DESIGN.md. Storing converter
 scripts in the catalog, and naming a converter's version in a Verify request,
-are proposed. How a converter receives its configuration, and whether its
-deadline covers installing its dependencies, are open.
+are proposed. How a converter receives its configuration, whether its deadline
+covers installing its dependencies, and how converter names relate to the names
+of built-in extractors are open.
 
 **References:**
 [External programs](DESIGN.md#42-derived-metadata-and-extractors),
@@ -914,9 +915,22 @@ the chosen way to meet it. A Verify request names a converter by name and
 version (`scan_extractions.converter_id`), so the version that runs never
 depends on what was registered last.
 
-**Open:** How a converter receives the configuration that is part of its
-identity, for example as an argument or in its environment. Whether a
-converter's deadline also covers `uv` installing its dependencies on first use.
+**Open:**
+
+- How a converter receives the configuration that is part of its identity, for
+  example as an argument or in its environment.
+- Whether a converter's deadline also covers `uv` installing its dependencies on
+  first use.
+- Converter names share the namespace of extractor identities with the built-in
+  extractors (`json`, `jsonl`, `sniff`, `thumbnail`), and nothing reserves the
+  built-in names. A converter registered as `json` would make a Verify request
+  that names `json` ambiguous, would collide with the built-in's manifest under
+  the rule of one manifest per Blob and extractor identity, and would let a
+  manifest's view lead to a script that did not render it. Candidate
+  resolutions, none chosen: (a) reject registration under a built-in name; (b)
+  give converter identities their own namespace, or a kind in the identity
+  tuple; (c) reference the converter from the manifest row, which fixes
+  traceability only.
 
 **Implementation consequence:** A converter runner duplicates the read handle
 onto descriptor 3, runs the stored script with `uv run` under a deadline, and
