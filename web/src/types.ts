@@ -49,6 +49,7 @@ export interface CatalogInfo {
     previous_fs_context: string;
     previous_root_ino: number;
     detected_at: number;
+    scan_id: number;
   };
   verify_horizon_days: number;
   scans: number;
@@ -61,6 +62,7 @@ export interface RunOutcome {
   outcome: string;
   publication_seq: number | null;
   error: string | null;
+  summary: ScanSummary;
 }
 
 export interface ServerStatus {
@@ -103,6 +105,14 @@ export interface Issue {
   at: number | null;
 }
 
+export interface Listing {
+  listed_at: number | null;
+  scan_seq: number | null;
+  entries: number | null;
+  stale: boolean;
+  issue: Issue | null;
+}
+
 export interface Entry {
   path: string;
   name: string;
@@ -130,13 +140,7 @@ export interface Entry {
   check: { result: string; at: number; blob: string | null } | null;
   prev_blob: string | null;
   issue: Issue | null;
-  listing: {
-    listed_at: number | null;
-    scan_seq: number | null;
-    entries: number | null;
-    stale: boolean;
-    issue: Issue | null;
-  } | null;
+  listing: Listing | null;
   format: string | null;
   tags: Assignment[];
   lineages: number;
@@ -159,6 +163,7 @@ export interface TreeNode {
   status: Status;
   has_subdirs: boolean;
   counts: Counts;
+  listing: Listing | null;
 }
 
 export interface EventView {
@@ -222,6 +227,16 @@ export interface BlobDetail {
   revisions: RevisionRef[];
 }
 
+/** A closed scan's summary; a fatal failure has only `fatal`. */
+export interface ScanSummary {
+  counts?: Record<string, number>;
+  gaps?: number;
+  gaps_by_code?: Record<string, number>;
+  targets?: { path: string; kind: string; depth?: number; status: string; reason?: string }[];
+  cancelled?: boolean;
+  fatal?: string;
+}
+
 export interface ScanView {
   id: number;
   public_id: string;
@@ -233,14 +248,7 @@ export interface ScanView {
   started_at: number | null;
   finished_at: number | null;
   publication_seq: number | null;
-  summary: null | {
-    counts?: Record<string, number>;
-    gaps?: number;
-    gaps_by_code?: Record<string, number>;
-    targets?: { path: string; kind: string; depth?: number; status: string; reason?: string }[];
-    cancelled?: boolean;
-    fatal?: string;
-  };
+  summary: ScanSummary | null;
   policy: Record<string, unknown> | null;
   error: string | null;
   scanner_version: string | null;

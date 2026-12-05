@@ -12,7 +12,7 @@ export function Browse() {
   return (
     <div className="browse">
       <aside className="tree-pane">
-        <TreeItem node={{ name: "/", path: "", status: "listed", has_subdirs: true, counts: null }} depth={0} />
+        <TreeItem node={{ name: "/", path: "", status: "listed", has_subdirs: true, counts: null, listing: null }} depth={0} />
       </aside>
       <DirPane key={nav.path} />
       <aside className="detail-pane">
