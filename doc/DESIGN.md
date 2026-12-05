@@ -1494,7 +1494,7 @@ Examples:
 | A file's bytes occur in several unrelated Lineages.                                 | "Choose the relevant Lineage before applying contextual metadata." |
 | Verified sidecar manifests sit beside same-named verified files.                    | "Review linking each sidecar to the file beside it."               |
 | An expected path of a bundle holds different content.                               | "Check this bundle; it is no longer intact."                       |
-| A link statement gives a verified image the role `thumbnail`.                       | "Review showing it as the thumbnail of the other linked files."    |
+| A link statement gives a verified image the role `thumbnail`.                       | "Review showing it as the thumbnail of a linked file."             |
 
 An action specifies Inventory, Verify, or Check over selected files, a directory
 scope, or the entire root. An advisor may group related unresolved items into
@@ -2061,9 +2061,12 @@ gives:
 | `notes.txt` added beside the files                     | `intact`, with one added file  |
 | `crab.mp4` could not be opened during the check        | `unresolved`                   |
 
-**Thumbnail.** Filestore does not interpret the role `thumbnail`, but an advisor
-may read it and propose showing `__ia_thumb.jpg` as the thumbnail of the video.
-Accepting sets a thumbnail override on the video's Blob (section 11), which
+**Thumbnail.** A Verify of `crab.mp4` and `__ia_thumb.jpg` that names the
+thumbnail extractor gives each of them a thumbnail, stored in the catalog under
+its Blob ID. Filestore does not interpret the role `thumbnail`, but an advisor
+may read it and propose showing `__ia_thumb.jpg` as the thumbnail of a linked
+file, for example the video. Accepting sets a thumbnail override on the video's
+Blob (section 11). Because the image's thumbnail is in the catalog, the override
 keeps working if `__ia_thumb.jpg` later leaves the tree.
 
 **Several bundles.** A second item that happens to contain the same video bytes
