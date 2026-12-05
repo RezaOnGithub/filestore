@@ -23,8 +23,8 @@ The prototype has these limits by intent. They are not gaps to close:
 
 ## Order of work
 
-0. **Housekeeping:** an embedded web UI, an access token for the API, and
-   an API reference.
+0. **Housekeeping** (done): an embedded web UI, an access token for the
+   API, one error shape, and an API reference.
 1. **Thumbnails** (DESIGN.md §4.2 and §11; Q17, Q18).
 2. **Bundles** (§12.2, §12.3; Q13, Q14), with the link statements they are
    declared by. A bundle's manifest is optional, so bundles come before
@@ -50,26 +50,11 @@ Several pieces of groundwork are shared between the steps:
 
 ## 0. Housekeeping
 
-* **Embedded web UI.** `filestore serve` today serves `web/dist` from the
-  source tree, or the directory given by `--web`, and only the API when
-  neither exists. The release binary embeds the built UI instead, so it
-  needs no source tree. `--web` remains as an override for development.
-* **Access token.** The server binds `127.0.0.1` and has no
-  authentication (IMPLEMENTATION.md 2.4). The token protects the API
-  against requests from other origins, including DNS rebinding, and
-  against other local users.
-  * The server creates a random token and keeps it in a file in the
-    catalog directory that only the owner can read, so other local tools
-    can use the API.
-  * At startup it prints a URL that contains the token. The UI takes the
-    token from the URL it was opened with.
-  * Every `/api` request must present the token. Static assets need none.
-  * The token is never embedded in served HTML or JavaScript.
-* **API reference.** A new `doc/API.md` lists every route with its request
-  and response shapes, and the error shape. Every error, including a
-  request body that fails to parse, uses that one JSON shape. Today errors
-  are `{"error": "<message>"}`, except that a body that fails to parse gets
-  Axum's plain-text rejection.
+Done. A release binary embeds the web UI and needs no source tree
+(IMPLEMENTATION.md 3.4). Every `/api` request needs an access token, which
+`serve` keeps in `<catalog>/token` and delivers to browsers through the URL
+it prints (IMPLEMENTATION.md 2.4 and 3.3). Every API error has the shape
+`{"error": "<message>"}` (3.3). [API.md](API.md) documents every route.
 
 ---
 
