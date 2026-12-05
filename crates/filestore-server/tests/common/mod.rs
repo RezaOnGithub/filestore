@@ -205,10 +205,12 @@ impl Req<'_> {
             None => self.server.agent.run(b.body(()).unwrap()),
         }
         .unwrap_or_else(|e| panic!("{} {}: {e}", self.method, self.path));
+        let bytes = res.body_mut().read_to_vec().unwrap();
         Resp {
             status: res.status(),
             headers: res.headers().clone(),
-            body: res.body_mut().read_to_string().unwrap(),
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+            bytes,
         }
     }
 }
@@ -217,7 +219,9 @@ impl Req<'_> {
 pub struct Resp {
     pub status: StatusCode,
     pub headers: HeaderMap,
+    /// The body as text, with any invalid UTF-8 replaced.
     pub body: String,
+    pub bytes: Vec<u8>,
 }
 
 impl Resp {

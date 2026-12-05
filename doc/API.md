@@ -85,8 +85,9 @@ What this protects, and its limits:
 
 * Request bodies are JSON and need `Content-Type: application/json`
   (a `charset` parameter is allowed). At most 2 MiB.
-* Every successful response is `200 OK` with a JSON body. Mutations that
-  return nothing answer `{}`.
+* Every successful response is `200 OK` with a JSON body, except an
+  [artifact](#get-apiblobsidartifactsname), which is the file itself.
+  Mutations that return nothing answer `{}`.
 * Do not rely on the order of object keys. Fields documented as nullable
   are present with `null`, never omitted, unless the description says
   "omitted when …".
@@ -215,7 +216,11 @@ Two routes never wait: `GET /api/status` and
 The catalog identifies content by BLAKE3 digests and sample tokens, but no
 response ever contains them (AGENTS.md invariant 6). Content is named only
 by public Blob IDs. Sampling-policy names such as
-`filestore-sample/1;block=65536;count=16` are not digests.
+`filestore-sample/1;block=65536;count=16` are not digests, nor are the 16
+hex digits in an artifact's name, which hash the extractor's version and
+settings. The catalog also keeps a BLAKE3 hash of each artifact, to notice
+when a re-run would produce a different one; it is a fingerprint of the
+content, like the thumbnail itself, and no response contains it.
 
 ## Common objects
 
@@ -270,6 +275,7 @@ location detail.
 | `issue` | object \| null | Latest unresolved failure: `{code, detail, at}`; `code` one of the [issue codes](#issue-codes), `detail` a message or null, `at` a time or null. |
 | `listing` | object \| null | Directories only: `{listed_at, scan_seq, entries, stale, issue}`. The last complete listing: its time, publication sequence, and entry count (null if never listed); `stale` when the directory changed since; `issue` `{code, detail: null, at}` for a later listing that failed, where `code` is a message, not a code. |
 | `format` | string \| null | Format of `blob` from the `sniff` extractor: `text`, `pdf 1.7`, `png 640×480`, … |
+| `thumbnail` | string \| null | Name of the current [thumbnail](#extractors) of `blob`, to fetch as `/api/blobs/{blob}/artifacts/{thumbnail}`: that of the most recent `thumbnail` result, null if there is none or it has no image. Like `format`, it describes this file only when `status` is `verified`. |
 | `tags` | Assignment[] | Tags of `blob`. They describe this file only when `status` is `verified`. |
 | `lineages` | integer | Live Lineages with a live revision of `blob`. |
 | `subtree` | Counts \| null | Directories in `GET /api/dir`: counts over their current descendants. Null elsewhere. |
@@ -530,6 +536,7 @@ the full reads of a `verify` request that names them in `extractors`:
 | [`GET /api/search`](#get-apisearch) | Current paths containing a text |
 | [`GET /api/blobs`](#get-apiblobs) | Blobs with their current paths |
 | [`GET /api/blobs/{id}`](#get-apiblobsid) | One Blob |
+| [`GET /api/blobs/{id}/artifacts/{name}`](#get-apiblobsidartifactsname) | A Blob's thumbnail |
 | [`GET /api/scans`](#get-apiscans) | Scans |
 | [`POST /api/scans`](#post-apiscans) | Request a scan |
 | [`GET /api/scans/{id}`](#get-apiscansid) | One scan with diagnostics |
@@ -677,12 +684,32 @@ Response: array of
 | `id`, `size`, `created_at` | | As in the list. |
 | `admitted_scan` | integer | Scan that first recognized it. |
 | `admitted_path` | string | Where. |
+| `thumbnail` | string \| null | Name of the current thumbnail artifact, as in [Entry](#entry). |
 | `metadata` | object[] | Extractor output: `{extractor, version, config, payload, scan, created_at}`; `config` is JSON text, `payload` an object, e.g. `{"format": "pdf", "version": "1.7"}`. A [thumbnail](#extractors) payload has `source` and, when there is an image, `artifact` (its path in the catalog directory), `media_type`, `size`, `width`, and `height`. The hash of the artifact that the catalog keeps with it is left out. |
 | `baselines` | string[] | Sampling policies with a stored sample baseline; only files over 1 MiB have one. |
 | `occurrences` | object[] | Every occurrence whose content evidence or last verification is this Blob, any epoch: `{path, status, present, verified_at, content_at, ended_at, end_reason}`. `status` is `formerly_verified` where the location now holds other content. |
 | `recognitions` | integer | Full reads that recognized it. |
 | `tags` | Assignment[] | |
 | `revisions` | RevisionRef[] | |
+
+#### `GET /api/blobs/{id}/artifacts/{name}`
+
+An artifact of Blob `id`, such as a thumbnail: a file in the catalog
+directory, under `artifacts/<id>/`, which an extractor result of the Blob
+refers to. `name` is the name that `thumbnail` gives in an
+[Entry](#entry) or in [Blob detail](#get-apiblobsid). The lookup waits for
+the worker like any route that reads the catalog; the file is read from
+the catalog directory, never from the scanned tree.
+
+Response: the file, with its media type (`image/png` for a thumbnail) as
+`Content-Type`, `Cache-Control: private, max-age=31536000, immutable`, and
+`X-Content-Type-Options: nosniff`. The name stands for one extractor
+identity (version and settings), whose result for a Blob never changes,
+so the bytes under one URL never do; a newer thumbnail has another name.
+404, in the [error shape](#errors), for an unknown Blob or a name that no
+result of the Blob refers to. Like every `/api` route it needs the
+[token](#authentication), so an `<img>` element cannot load it directly: a
+browser fetches it with the header and shows the result.
 
 ### Scans
 

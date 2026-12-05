@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::ids::now_ms;
 use crate::semantic::{self, AssignmentView};
-use crate::{Catalog, Error, Result, pathenc};
+use crate::{Catalog, Error, Result, pathenc, thumbnail};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -75,6 +75,9 @@ pub struct EntryView {
     pub issue: Option<IssueView>,
     pub listing: Option<ListingView>,
     pub format: Option<String>,
+    /// Name of the current thumbnail artifact of `blob`, for
+    /// `/api/blobs/{blob}/artifacts/{name}` (see `thumbnails`).
+    pub thumbnail: Option<String>,
     /// Tags of `blob`. They describe this file only when `status` is verified.
     pub tags: Vec<AssignmentView>,
     pub lineages: i64,
@@ -268,6 +271,7 @@ fn build(r: &Row, active: Option<i64>, horizon: i64, now: i64) -> rusqlite::Resu
             issue,
             listing,
             format: None,
+            thumbnail: None,
             tags: Vec::new(),
             lineages: 0,
             subtree: None,
@@ -314,10 +318,14 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
             let (b, n) = row?;
             lineages.insert(b, n);
         }
+        let thumbnails = thumbnails(conn, &ids_json)?;
         let mut tags = semantic::assignments_for(conn, "blob", &blob_ids)?;
         for b in out.iter_mut() {
             if let Some(id) = b.content_blob_id {
                 b.view.format = formats.get(&id).cloned();
+                if b.view.blob.is_some() {
+                    b.view.thumbnail = thumbnails.get(&id).cloned();
+                }
                 b.view.lineages = lineages.get(&id).copied().unwrap_or(0);
                 if let Some(t) = tags.get(&id) {
                     b.view.tags = t.clone();
@@ -325,6 +333,27 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
             }
         }
         tags.clear();
+    }
+    Ok(out)
+}
+
+/// The name of each Blob's current thumbnail artifact: that of its most
+/// recent `thumbnail` result (DESIGN.md §4.2, "Corrections"), when that
+/// result has an image. `ids_json` is a JSON array of Blob row IDs.
+fn thumbnails(conn: &Connection, ids_json: &str) -> Result<HashMap<i64, String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT blob_id, json_extract(payload, '$.artifact') FROM derived_metadata
+         WHERE extractor = ?2 AND blob_id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+    )?;
+    let mut out = HashMap::new();
+    for row in stmt.query_map(params![ids_json, thumbnail::NAME], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+    })? {
+        let (blob, artifact) = row?;
+        match artifact.as_deref().and_then(|a| a.rsplit('/').next()) {
+            Some(name) => out.insert(blob, name.to_string()),
+            None => out.remove(&blob),
+        };
     }
     Ok(out)
 }
@@ -1015,6 +1044,8 @@ pub struct BlobDetail {
     pub created_at: i64,
     pub admitted_scan: i64,
     pub admitted_path: String,
+    /// Name of the current thumbnail artifact (see `thumbnails`).
+    pub thumbnail: Option<String>,
     pub metadata: Vec<DerivedView>,
     pub baselines: Vec<String>,
     pub occurrences: Vec<BlobOccurrence>,
@@ -1095,6 +1126,7 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
         created_at,
         admitted_scan: scan,
         admitted_path: pathenc::encode(&path),
+        thumbnail: thumbnails(conn, &format!("[{id}]"))?.remove(&id),
         metadata,
         baselines,
         occurrences,

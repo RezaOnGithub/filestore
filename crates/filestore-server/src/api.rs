@@ -10,13 +10,13 @@ use axum::Router;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Json, OptionalFromRequest, OriginalUri, Path, Query, Request, State};
 use axum::http::request::Parts;
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use filestore::scan::{self, Operation, ScanRequest, Target};
 use filestore::semantic::{self, NewRevision};
 use filestore::extract::ExtractorRequest;
-use filestore::{Error, advise, catalog, ledger, query};
+use filestore::{Error, advise, artifacts, catalog, ledger, query};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -149,6 +149,7 @@ fn routes(h: Handle) -> Router {
         .route("/search", get(search))
         .route("/blobs", get(blobs))
         .route("/blobs/{id}", get(blob))
+        .route("/blobs/{id}/artifacts/{name}", get(artifact))
         .route("/scans", get(scans).post(create_scan))
         .route("/scans/{id}", get(scan_detail))
         .route("/scans/{id}/cancel", post(cancel_scan))
@@ -227,6 +228,19 @@ async fn blobs(State(h): State<Handle>, ApiQuery(q): ApiQuery<BlobsQuery>) -> Ap
 
 async fn blob(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h.call(move |w| query::blob_detail(&w.cat, &id)).await?)
+}
+
+/// An artifact's bytes, read from the catalog directory once the worker has
+/// found the result that refers to it. The name identifies the extractor
+/// identity, so the bytes under one URL never change.
+async fn artifact(State(h): State<Handle>, ApiPath((id, name)): ApiPath<(String, String)>) -> Result<Response, ApiError> {
+    let a = h.call(move |w| artifacts::read(&w.cat.conn, w.cat.dir(), &id, &name)).await?;
+    let headers = [
+        (header::CONTENT_TYPE, a.media_type),
+        (header::CACHE_CONTROL, "private, max-age=31536000, immutable".into()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+    ];
+    Ok((headers, a.bytes).into_response())
 }
 
 async fn scans(State(h): State<Handle>) -> ApiResult {

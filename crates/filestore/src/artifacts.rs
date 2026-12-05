@@ -90,7 +90,10 @@ pub fn read(conn: &Connection, catalog: &Path, blob: &str, name: &str) -> Result
         )
         .optional()?;
     let (rel, media_type) = row.ok_or_else(|| Error::NotFound(format!("{blob} has no artifact {name:?}")))?;
-    let path = resolve(catalog, &rel).ok_or_else(|| Error::Invalid(format!("not an artifact path: {rel}")))?;
+    let path = resolve(catalog, &rel).ok_or_else(|| {
+        let e = io::Error::new(io::ErrorKind::InvalidData, "not an artifact path");
+        Error::io(format!("reading artifact {rel}"), e)
+    })?;
     let bytes = fs::read(&path).map_err(|e| Error::io(format!("reading artifact {rel}"), e))?;
     Ok(Artifact { media_type, bytes })
 }

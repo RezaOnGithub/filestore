@@ -1,0 +1,117 @@
+//! Thumbnails through the API and the CLI: requesting them, finding them in
+//! views, and fetching them. These need ImageMagick and are skipped, saying
+//! so, without it.
+
+mod common;
+
+use std::process::Command;
+
+use common::{Server, cli, scratch};
+use serde_json::{Value, json};
+use ureq::http::StatusCode;
+
+fn have_magick() -> bool {
+    let ok = Command::new("magick").arg("-version").output().is_ok();
+    if !ok {
+        eprintln!("skipped: magick is not installed");
+    }
+    ok
+}
+
+/// A 640×400 PNG at `path`.
+fn picture(path: &std::path::Path) {
+    let out = Command::new("magick").args(["-size", "640x400", "gradient:red-blue"]).arg(path).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn verify(srv: &Server, extractors: Value) {
+    let body = json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": extractors});
+    let r = srv.authed("POST", "/api/scans").json(&body).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    srv.wait_idle();
+}
+
+/// Whether `s` has a run of 64 hexadecimal digits, the form of a content
+/// digest. (Artifact names hold 16; Blob IDs are base32.)
+fn has_digest_like(s: &str) -> bool {
+    s.as_bytes().split(|b| !b.is_ascii_hexdigit()).any(|run| run.len() >= 64)
+}
+
+#[test]
+fn a_thumbnail_is_requested_shown_and_fetched() {
+    if !have_magick() {
+        return;
+    }
+    let s = scratch();
+    picture(&s.root.join("pic.png"));
+    let srv = Server::start(&s);
+
+    verify(&srv, json!([]));
+    let current = |path: &str| srv.get_json(&format!("/api/location?path={path}"))["current"].clone();
+    assert_eq!(current("pic.png")["thumbnail"], Value::Null, "a Verify without the extractor makes none");
+
+    verify(&srv, json!([{"name": "thumbnail"}]));
+    let pic = current("pic.png");
+    let blob = pic["blob"].as_str().unwrap().to_owned();
+    let name = pic["thumbnail"].as_str().unwrap_or_else(|| panic!("no thumbnail: {pic}")).to_owned();
+    assert!(name.starts_with("thumbnail-") && name.ends_with(".png"), "{name}");
+    assert_eq!(current("c.txt")["thumbnail"], Value::Null, "text has no thumbnail");
+    let entries = srv.get_json("/api/dir?path=");
+    let listed = entries["entries"].as_array().unwrap().iter().find(|e| e["name"] == "pic.png").unwrap();
+    assert_eq!(listed["thumbnail"], name.as_str());
+    let detail = srv.get_json(&format!("/api/blobs/{blob}"));
+    assert_eq!(detail["thumbnail"], name.as_str());
+
+    let url = format!("/api/blobs/{blob}/artifacts/{name}");
+    let r = srv.authed("GET", &url).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("image/png"));
+    assert_eq!(r.header("cache-control"), Some("private, max-age=31536000, immutable"));
+    assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    assert!(r.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let size = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+    assert_eq!((size(&r.bytes, 16), size(&r.bytes, 20)), (256, 160));
+    let head = srv.authed("HEAD", &url).send();
+    assert_eq!((head.status, head.bytes.len()), (StatusCode::OK, 0));
+
+    srv.request("GET", &url).send().assert_error(StatusCode::UNAUTHORIZED);
+    for missing in [
+        format!("/api/blobs/{blob}/artifacts/thumbnail-0000000000000000.png"),
+        format!("/api/blobs/blob_aaaaaaaaaaaaaaaaaaaaaaaaaa/artifacts/{name}"),
+        format!("/api/blobs/{blob}/artifacts/..%2F..%2Ftoken"),
+        format!("/api/blobs/{blob}/artifacts/..%2F..%2Fcatalog.sqlite"),
+    ] {
+        srv.authed("GET", &missing).send().assert_error(StatusCode::NOT_FOUND);
+    }
+
+    // No response holds anything shaped like a content digest.
+    let scan = srv.get_json("/api/scans")[0]["id"].as_i64().unwrap();
+    for path in ["/api/location?path=pic.png", &format!("/api/blobs/{blob}"), &format!("/api/scans/{scan}"), "/api/dir?path="] {
+        let body = srv.authed("GET", path).send().body;
+        assert!(!has_digest_like(&body), "{path}: {body}");
+    }
+}
+
+#[test]
+fn the_cli_runs_a_verify_with_an_extractor() {
+    if !have_magick() {
+        return;
+    }
+    let s = scratch();
+    picture(&s.root.join("pic.png"));
+    let catalog = s.catalog.to_str().unwrap();
+    cli(&["init", "--catalog", catalog, "--root", s.root.to_str().unwrap()]);
+    let out = cli(&["scan", "--catalog", catalog, "verify", "--extractor", r#"thumbnail={"size":64}"#]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"extractor_runs\": 1") && stdout.contains("\"extractor_failures\": 0"), "{stdout}");
+
+    let refused = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_filestore")).args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let err = refused(&["scan", "--catalog", catalog, "check", "--extractor", "thumbnail"]);
+    assert!(err.contains("only a verify request"), "{err}");
+    let err = refused(&["scan", "--catalog", catalog, "verify", "--extractor", "thumbnail=big"]);
+    assert!(err.contains("not JSON"), "{err}");
+}

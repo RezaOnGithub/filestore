@@ -244,6 +244,7 @@ fn no_response_contains_the_token() {
         "/api/search?q=a".into(),
         "/api/blobs".into(),
         format!("/api/blobs/{blob}"),
+        format!("/api/blobs/{blob}/artifacts/thumbnail-0000000000000000.png"),
         "/api/scans".into(),
         format!("/api/scans/{scan}"),
         "/api/suggestions".into(),

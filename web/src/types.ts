@@ -142,6 +142,8 @@ export interface Entry {
   issue: Issue | null;
   listing: Listing | null;
   format: string | null;
+  /** Current thumbnail artifact of `blob`, at /api/blobs/{blob}/artifacts/{thumbnail}. */
+  thumbnail: string | null;
   tags: Assignment[];
   lineages: number;
   subtree: Counts | null;
@@ -211,6 +213,8 @@ export interface BlobDetail {
   created_at: number;
   admitted_scan: number;
   admitted_path: string;
+  /** Current thumbnail artifact, at /api/blobs/{id}/artifacts/{thumbnail}. */
+  thumbnail: string | null;
   metadata: { extractor: string; version: string; config: string; payload: Record<string, unknown>; scan: number; created_at: number }[];
   baselines: string[];
   occurrences: {
