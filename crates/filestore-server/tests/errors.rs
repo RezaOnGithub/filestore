@@ -93,6 +93,24 @@ fn every_body_route_answers_bad_bodies_with_the_error_shape() {
 }
 
 #[test]
+fn a_body_over_2_mib_is_refused() {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let s = scratch();
+    let srv = Server::start(&s);
+    // A valid settings body padded to `len` bytes with an ignored field.
+    let body = |len: usize| {
+        let (head, tail) = (r#"{"verify_horizon_days": 700, "pad": ""#, r#""}"#);
+        format!("{head}{}{tail}", "x".repeat(len - head.len() - tail.len()))
+    };
+    let put = |len| srv.authed("PUT", "/api/settings").header("content-type", "application/json").body(&body(len)).send();
+    assert_eq!(put(LIMIT).status, StatusCode::OK);
+    // One byte more. The server reads the whole body before it refuses it,
+    // so the response never races the client's write.
+    let msg = put(LIMIT + 1).assert_error(StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(msg.contains("length limit exceeded"), "{msg}");
+}
+
+#[test]
 fn unknown_routes_and_wrong_methods_are_json_errors() {
     let s = scratch();
     let srv = Server::start(&s);
