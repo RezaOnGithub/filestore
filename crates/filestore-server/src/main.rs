@@ -201,7 +201,7 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
         eprintln!("Filestore is listening on {addr}. Open this URL to use it:");
         eprintln!("  http://{addr}/?token={token}");
         let app = axum::Router::new()
-            .nest("/api", api::router(handle.clone()))
+            .merge(api::router(handle.clone()))
             .merge(web::router(web))
             .layer(axum::middleware::from_fn_with_state(auth::Auth::new(token, addr.port()), auth::guard));
         let h = handle.clone();

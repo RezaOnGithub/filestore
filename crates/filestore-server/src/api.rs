@@ -1,36 +1,127 @@
 //! HTTP API. Every handler that touches the catalog runs as a job on the
 //! single worker; `/api/status` and cancellation read shared state only.
+//!
+//! Every response that is not 2xx has the body `{"error": "<message>"}`:
+//! handler errors, input the extractors reject, unknown routes, wrong
+//! methods, and (from `auth.rs`) a missing token. doc/API.md lists the
+//! status codes.
 
-use axum::extract::{Json, Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::Router;
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Json, OptionalFromRequest, OriginalUri, Path, Query, Request, State};
+use axum::http::request::Parts;
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get, post};
 use filestore::scan::{self, Operation, ScanRequest, Target};
 use filestore::semantic::{self, NewRevision};
 use filestore::{Error, advise, catalog, ledger, query};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::worker::Handle;
 
-pub struct ApiError(Error);
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+}
 
-impl From<Error> for ApiError {
-    fn from(e: Error) -> Self {
-        ApiError(e)
+impl ApiError {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        ApiError {
+            status,
+            message: message.into(),
+        }
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let status = match &self.0 {
+impl From<Error> for ApiError {
+    fn from(e: Error) -> Self {
+        let status = match &e {
             Error::Invalid(_) => StatusCode::BAD_REQUEST,
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, Json(json!({"error": self.0.to_string()}))).into_response()
+        ApiError::new(status, e.to_string())
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(r: JsonRejection) -> Self {
+        // Axum answers well-formed JSON of the wrong shape with 422; here
+        // all input that cannot be parsed is 400. A missing or wrong
+        // content type stays 415, a body over the size limit 413.
+        let status = match r.status() {
+            StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
+            s => s,
+        };
+        ApiError::new(status, r.body_text())
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(r: QueryRejection) -> Self {
+        ApiError::new(r.status(), r.body_text())
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(r: PathRejection) -> Self {
+        ApiError::new(r.status(), r.body_text())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({"error": self.message}))).into_response()
+    }
+}
+
+/// `Json`, rejecting with an `ApiError`.
+struct ApiJson<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for ApiJson<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        let Json(v) = <Json<T> as FromRequest<S>>::from_request(req, state).await?;
+        Ok(ApiJson(v))
+    }
+}
+
+/// An optional body: absent when the request has no content type.
+impl<T: DeserializeOwned, S: Send + Sync> OptionalFromRequest<S> for ApiJson<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, ApiError> {
+        let v = <Json<T> as OptionalFromRequest<S>>::from_request(req, state).await?;
+        Ok(v.map(|Json(v)| ApiJson(v)))
+    }
+}
+
+/// `Query`, rejecting with an `ApiError`.
+struct ApiQuery<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let Query(v) = Query::<T>::from_request_parts(parts, state).await?;
+        Ok(ApiQuery(v))
+    }
+}
+
+/// `Path`, rejecting with an `ApiError`.
+struct ApiPath<T>(T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let Path(v) = Path::<T>::from_request_parts(parts, state).await?;
+        Ok(ApiPath(v))
     }
 }
 
@@ -40,7 +131,15 @@ fn ok<T: serde::Serialize>(v: T) -> ApiResult {
     Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
 }
 
+/// The API, under `/api`.
 pub fn router(h: Handle) -> Router {
+    // `nest` leaves `/api/` itself to the outer fallback, the web UI.
+    Router::new()
+        .nest("/api", routes(h))
+        .route("/api/", any(not_found))
+}
+
+fn routes(h: Handle) -> Router {
     Router::new()
         .route("/status", get(status))
         .route("/tree", get(tree))
@@ -65,7 +164,20 @@ pub fn router(h: Handle) -> Router {
         .route("/history", get(history))
         .route("/root/adopt", post(adopt_root))
         .route("/settings", get(settings).put(put_settings))
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(not_found)
         .with_state(h)
+}
+
+async fn not_found(OriginalUri(uri): OriginalUri) -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, format!("no such API route: {}", uri.path()))
+}
+
+async fn method_not_allowed(method: Method, OriginalUri(uri): OriginalUri) -> ApiError {
+    ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        format!("{method} is not allowed on {}", uri.path()),
+    )
 }
 
 async fn status(State(h): State<Handle>) -> ApiResult {
@@ -80,15 +192,15 @@ struct PathQuery {
     history: bool,
 }
 
-async fn tree(State(h): State<Handle>, Query(q): Query<PathQuery>) -> ApiResult {
+async fn tree(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
     ok(h.call(move |w| query::tree(&w.cat, &q.path)).await?)
 }
 
-async fn dir(State(h): State<Handle>, Query(q): Query<PathQuery>) -> ApiResult {
+async fn dir(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
     ok(h.call(move |w| query::dir_view(&w.cat, &q.path, q.history)).await?)
 }
 
-async fn location(State(h): State<Handle>, Query(q): Query<PathQuery>) -> ApiResult {
+async fn location(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
     ok(h.call(move |w| query::location_detail(&w.cat, &q.path)).await?)
 }
 
@@ -97,7 +209,7 @@ struct SearchQuery {
     q: String,
 }
 
-async fn search(State(h): State<Handle>, Query(q): Query<SearchQuery>) -> ApiResult {
+async fn search(State(h): State<Handle>, ApiQuery(q): ApiQuery<SearchQuery>) -> ApiResult {
     ok(h.call(move |w| query::search(&w.cat, &q.q, 500)).await?)
 }
 
@@ -108,11 +220,11 @@ struct BlobsQuery {
     q: Option<String>,
 }
 
-async fn blobs(State(h): State<Handle>, Query(q): Query<BlobsQuery>) -> ApiResult {
+async fn blobs(State(h): State<Handle>, ApiQuery(q): ApiQuery<BlobsQuery>) -> ApiResult {
     ok(h.call(move |w| query::blobs(&w.cat, &q.filter, q.q.as_deref(), 2000)).await?)
 }
 
-async fn blob(State(h): State<Handle>, Path(id): Path<String>) -> ApiResult {
+async fn blob(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h.call(move |w| query::blob_detail(&w.cat, &id)).await?)
 }
 
@@ -120,7 +232,7 @@ async fn scans(State(h): State<Handle>) -> ApiResult {
     ok(h.call(move |w| query::scans(&w.cat.conn, 500)).await?)
 }
 
-async fn scan_detail(State(h): State<Handle>, Path(id): Path<i64>) -> ApiResult {
+async fn scan_detail(State(h): State<Handle>, ApiPath(id): ApiPath<i64>) -> ApiResult {
     ok(h.call(move |w| query::scan_detail(&w.cat.conn, id)).await?)
 }
 
@@ -131,7 +243,7 @@ struct ScanBody {
     request_id: Option<String>,
 }
 
-async fn create_scan(State(h): State<Handle>, Json(b): Json<ScanBody>) -> ApiResult {
+async fn create_scan(State(h): State<Handle>, ApiJson(b): ApiJson<ScanBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             let payload = json!({"operation": b.operation, "targets": b.targets});
@@ -151,7 +263,7 @@ async fn create_scan(State(h): State<Handle>, Json(b): Json<ScanBody>) -> ApiRes
         .await?)
 }
 
-async fn cancel_scan(State(h): State<Handle>, Path(id): Path<i64>) -> ApiResult {
+async fn cancel_scan(State(h): State<Handle>, ApiPath(id): ApiPath<i64>) -> ApiResult {
     ok(json!({"cancelled": h.cancel(id)}))
 }
 
@@ -164,7 +276,7 @@ struct AcceptBody {
     request_id: Option<String>,
 }
 
-async fn accept_suggestion(State(h): State<Handle>, Path(id): Path<String>, body: Option<Json<AcceptBody>>) -> ApiResult {
+async fn accept_suggestion(State(h): State<Handle>, ApiPath(id): ApiPath<String>, body: Option<ApiJson<AcceptBody>>) -> ApiResult {
     let b = body.map(|b| b.0).unwrap_or_default();
     ok(h
         .call(move |w| {
@@ -185,7 +297,7 @@ async fn tags(State(h): State<Handle>) -> ApiResult {
     ok(h.call(move |w| semantic::list_tags(&w.cat.conn)).await?)
 }
 
-async fn tag_targets(State(h): State<Handle>, Path(id): Path<String>) -> ApiResult {
+async fn tag_targets(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h.call(move |w| semantic::tag_targets(&w.cat.conn, &id)).await?)
 }
 
@@ -194,7 +306,7 @@ struct NameBody {
     name: String,
 }
 
-async fn create_hierarchy(State(h): State<Handle>, Json(b): Json<NameBody>) -> ApiResult {
+async fn create_hierarchy(State(h): State<Handle>, ApiJson(b): ApiJson<NameBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             let id = semantic::create_hierarchy(&w.cat.conn, &b.name)?;
@@ -211,7 +323,7 @@ struct TagBody {
     name: String,
 }
 
-async fn create_tag(State(h): State<Handle>, Json(b): Json<TagBody>) -> ApiResult {
+async fn create_tag(State(h): State<Handle>, ApiJson(b): ApiJson<TagBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             let id = semantic::create_tag(&w.cat.conn, &b.hierarchy, b.parent.as_deref(), &b.name)?;
@@ -221,7 +333,7 @@ async fn create_tag(State(h): State<Handle>, Json(b): Json<TagBody>) -> ApiResul
         .await?)
 }
 
-async fn rename_tag(State(h): State<Handle>, Path(id): Path<String>, Json(b): Json<NameBody>) -> ApiResult {
+async fn rename_tag(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<NameBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             semantic::rename_tag(&w.cat.conn, &id, &b.name)?;
@@ -239,7 +351,7 @@ struct AssignBody {
     tag: Option<String>,
 }
 
-async fn assign(State(h): State<Handle>, Json(b): Json<AssignBody>) -> ApiResult {
+async fn assign(State(h): State<Handle>, ApiJson(b): ApiJson<AssignBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             semantic::assign(&w.cat.conn, &b.target_kind, &b.target, &b.hierarchy, b.tag.as_deref())?;
@@ -253,7 +365,7 @@ async fn lineages(State(h): State<Handle>) -> ApiResult {
     ok(h.call(move |w| semantic::list_lineages(&w.cat.conn)).await?)
 }
 
-async fn lineage(State(h): State<Handle>, Path(id): Path<String>) -> ApiResult {
+async fn lineage(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h.call(move |w| semantic::lineage_detail(&w.cat.conn, &id)).await?)
 }
 
@@ -267,7 +379,7 @@ struct LineageBody {
     request_id: Option<String>,
 }
 
-async fn create_lineage(State(h): State<Handle>, Json(b): Json<LineageBody>) -> ApiResult {
+async fn create_lineage(State(h): State<Handle>, ApiJson(b): ApiJson<LineageBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             let payload = json!({"title": b.title, "revisions": b.revisions, "suggestion": b.suggestion});
@@ -300,7 +412,7 @@ struct TitleBody {
     title: String,
 }
 
-async fn rename_lineage(State(h): State<Handle>, Path(id): Path<String>, Json(b): Json<TitleBody>) -> ApiResult {
+async fn rename_lineage(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<TitleBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             semantic::rename_lineage(&w.cat.conn, &id, &b.title)?;
@@ -310,7 +422,7 @@ async fn rename_lineage(State(h): State<Handle>, Path(id): Path<String>, Json(b)
         .await?)
 }
 
-async fn remove_lineage(State(h): State<Handle>, Path(id): Path<String>) -> ApiResult {
+async fn remove_lineage(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h
         .call(move |w| {
             semantic::tombstone_lineage(&w.cat.conn, &id)?;
@@ -330,7 +442,7 @@ struct RevisionBody {
     request_id: Option<String>,
 }
 
-async fn add_revision(State(h): State<Handle>, Path(lineage): Path<String>, Json(b): Json<RevisionBody>) -> ApiResult {
+async fn add_revision(State(h): State<Handle>, ApiPath(lineage): ApiPath<String>, ApiJson(b): ApiJson<RevisionBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             let payload = json!({"lineage": lineage, "blob": b.blob, "label": b.label, "parents": b.parents, "suggestion": b.suggestion});
@@ -368,7 +480,7 @@ struct RevisionPatch {
     parents: Option<Vec<String>>,
 }
 
-async fn update_revision(State(h): State<Handle>, Path(id): Path<String>, Json(b): Json<RevisionPatch>) -> ApiResult {
+async fn update_revision(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<RevisionPatch>) -> ApiResult {
     ok(h
         .call(move |w| {
             let label = b.label.map(|v| v.as_str().map(String::from));
@@ -379,7 +491,7 @@ async fn update_revision(State(h): State<Handle>, Path(id): Path<String>, Json(b
         .await?)
 }
 
-async fn remove_revision(State(h): State<Handle>, Path(id): Path<String>) -> ApiResult {
+async fn remove_revision(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
     ok(h
         .call(move |w| {
             semantic::tombstone_revision(&w.cat.conn, &id)?;
@@ -423,7 +535,7 @@ struct SettingsBody {
     verify_horizon_days: i64,
 }
 
-async fn put_settings(State(h): State<Handle>, Json(b): Json<SettingsBody>) -> ApiResult {
+async fn put_settings(State(h): State<Handle>, ApiJson(b): ApiJson<SettingsBody>) -> ApiResult {
     ok(h
         .call(move |w| {
             query::set_horizon(&w.cat, b.verify_horizon_days)?;

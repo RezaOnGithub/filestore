@@ -91,7 +91,10 @@ scenarios.
   batch and the command ledger.
 * **Errors.** `Error::Invalid` → 400, `NotFound` → 404, `Conflict` → 409
   (stale suggestions, reused request IDs). Use them deliberately; the UI
-  shows the message.
+  shows the message. Every non-2xx `/api` response is
+  `{"error": "<message>"}` (`ApiError` in `api.rs`): take request input
+  with `ApiJson`, `ApiQuery`, and `ApiPath`, not Axum's own extractors,
+  whose rejections are plain text.
 * **Access token.** Every `/api` request needs the token from
   `<catalog>/token`, as `Authorization: Bearer <token>` or as the cookie
   that `GET /?token=<token>` sets (`filestore-server/src/auth.rs`). Static

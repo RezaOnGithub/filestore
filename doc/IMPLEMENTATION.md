@@ -612,9 +612,15 @@ not replace the status, so last-known evidence stays visible.
   authenticate too. Tokens are compared in constant time. Every `/api`
   request without a valid token, by header or cookie, gets 401; static
   files need none.
-* Errors map to HTTP: `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
+* **Errors.** Every non-2xx response under `/api` has the body
+  `{"error": "<message>"}` and `content-type: application/json`. Handler
+  errors map `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
   (including stale suggestions and reused request IDs), everything else →
-  500.
+  500. Input that Axum's extractors reject keeps Axum's message: a body,
+  query string, or path parameter that cannot be parsed or has the wrong
+  type → 400 (Axum's own 422 included), a missing or non-JSON content type
+  → 415, a body over 2 MiB → 413. An unknown route → 404, a method the
+  route does not take → 405 with `Allow`, a missing token → 401.
 * `GET /api/status` returns progress, the queue, catalog info, and a
   `data_version` that increments on every change. Clients poll it and
   refetch views when the version changes.
@@ -668,7 +674,7 @@ not replace the status, so last-known evidence stays visible.
 * **Server.** `crates/filestore-server/tests` start the real binary on an
   ephemeral port against a scratch catalog and talk to it over HTTP
   (`ureq`); `tests/common/mod.rs` there starts and stops the servers.
-  `auth.rs` covers the access token.
+  `auth.rs` covers the access token, `errors.rs` the error shape.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption. Those scripts are
@@ -692,6 +698,7 @@ not replace the status, so last-known evidence stays visible.
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
+| Request body | 2 MiB at most (Axum's default) | `axum::extract::DefaultBodyLimit` |
 | Access token | 256 bits, hex, in `<catalog>/token`; cookie `filestore_token_<port>` | `filestore-server/src/auth.rs` |
 
 ## 5. Measured performance

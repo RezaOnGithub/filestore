@@ -14,13 +14,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use axum::Json;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
-use serde_json::json;
+
+use crate::api::ApiError;
 
 const FILE: &str = "token";
 /// Random bytes in a token; it is their lowercase hex form.
@@ -133,13 +133,10 @@ pub async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> R
 }
 
 fn unauthorized() -> Response {
-    (
+    let e = ApiError::new(
         StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer")],
-        Json(json!({
-            "error": "missing or invalid access token: open the URL that `filestore serve` printed, \
-                      or send `Authorization: Bearer <token>` with the token from <catalog>/token"
-        })),
-    )
-        .into_response()
+        "missing or invalid access token: open the URL that `filestore serve` printed, \
+         or send `Authorization: Bearer <token>` with the token from <catalog>/token",
+    );
+    ([(header::WWW_AUTHENTICATE, "Bearer")], e).into_response()
 }
