@@ -707,7 +707,11 @@ Response: the file, with its media type (`image/png` for a thumbnail) as
 identity (version and settings), whose result for a Blob never changes,
 so the bytes under one URL never do; a newer thumbnail has another name.
 404, in the [error shape](#errors), for an unknown Blob or a name that no
-result of the Blob refers to. Like every `/api` route it needs the
+result of the Blob refers to, and also when the result exists but its file
+is missing from the catalog directory (deleted, or lost in a crash). Views
+keep naming such an artifact; the next `verify` that names the extractor
+and reads the content makes the file again, with the same bytes. Like
+every `/api` route it needs the
 [token](#authentication), so an `<img>` element cannot load it directly: a
 browser fetches it with the header and shows the result.
 

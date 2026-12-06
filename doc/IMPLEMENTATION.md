@@ -443,17 +443,25 @@ post-restore Checks useful (1.3).
   is 16 hex digits of a BLAKE3 hash of the version and configuration: one
   file per Blob and identity. PLANS.md put the version itself in the name;
   a thumbnail's version is long and holds arbitrary characters, so it is
-  hashed. The file is written atomically (a synced temporary file, then a
-  rename) in the read's savepoint, before the row that refers to it; the
-  row commits with the batch. If the row never commits (a crash, a
-  rolled-back batch), the file is an orphan, which opening the catalog
-  removes (`Catalog::swept`; `serve` reports it). The payload records
-  `artifact` (the path relative to the catalog), `media_type`, `size`, and
-  `blake3` of the file, so a differing re-run is a conflict, which writes
-  no file. API responses leave the hash out: it is a fingerprint of the
-  content, like the thumbnail itself. Artifacts are not rows, so no
-  trigger guards them; they are written once per identity and never
-  replaced, except an orphan of the same name.
+  hashed. The file is written atomically and durably (a synced temporary
+  file, a rename, and a sync of its directory, and of the directories
+  above it that were just created) in the read's savepoint, before the
+  row that refers to it; the row commits with the batch. If the row never
+  commits (a crash, a rolled-back batch), the file is an orphan, which
+  opening the catalog removes (`Catalog::swept`; `serve` reports it). The
+  payload records `artifact` (the path relative to the catalog),
+  `media_type`, `size`, and `blake3` of the file, so a differing re-run is
+  a conflict, which writes no file. API responses leave the hash out: it
+  is a fingerprint of the content, like the thumbnail itself. Artifacts
+  are not rows, so no trigger guards them; they are written once per
+  identity and replaced only as an orphan of the same name.
+  * **A lost file** (deleted by hand, or a catalog restored without
+    `artifacts/`) leaves its row in place. The artifact route then
+    answers 404 while views still name the artifact. A result whose file
+    is missing counts as absent when a Verify decides whether to run the
+    extractor, so the next thumbnail Verify of that content runs it again;
+    a re-run with the recorded hash writes the file back, and a differing
+    one is a conflict and writes nothing.
 * **Display.** `thumbnail` in entries and Blob detail names the artifact
   of one thumbnail result of the Blob, which
   `GET /api/blobs/{id}/artifacts/{name}` serves. §4.2 ("Corrections") has

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use common::{Env, big, dir, env, file};
 use filestore::extract::ExtractorRequest;
 use filestore::scan::{self, Operation, RunOutcome, ScanRequest};
-use filestore::{Catalog, Error, query};
+use filestore::{Catalog, Error, artifacts, query};
 use serde_json::{Value, json};
 
 fn request(name: &str, config: Value) -> ExtractorRequest {
@@ -379,6 +379,46 @@ fn a_stopped_tool_leaves_no_files_behind() {
     assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
     let tree: Vec<_> = fs::read_dir(&e.root).unwrap().map(|f| f.unwrap().file_name()).collect();
     assert_eq!(tree, vec!["a.png"], "nothing was written into the scanned tree");
+}
+
+#[test]
+fn a_lost_artifact_file_is_made_again() {
+    let mut e = env();
+    let out = e._tmp.path().join("tools/out.png");
+    fake_tools(&mut e, &format!("cat {}", out.display()));
+    fs::write(&out, png(16, 16)).unwrap();
+    e.write("a.png", &image(1));
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    let blob = e.state("a.png").unwrap().blob.unwrap();
+    let rel = thumbnails(&e)[0]["artifact"].as_str().unwrap().to_string();
+    let name = rel.rsplit('/').next().unwrap().to_string();
+    let path = e.cat.dir().join(&rel);
+    let stored = fs::read(&path).unwrap();
+
+    fs::remove_file(&path).unwrap();
+    // The result stays, and views still name the artifact, but it cannot
+    // be read.
+    let lost = artifacts::read(&e.cat.conn, e.cat.dir(), &blob, &name);
+    assert!(matches!(&lost, Err(Error::NotFound(m)) if m.contains("missing")), "{:?}", lost.err());
+    assert_eq!(query::blob_detail(&e.cat, &blob).unwrap().thumbnail.as_deref(), Some(name.as_str()));
+
+    // A thumbnail Verify runs the tool again and puts the same bytes back.
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_runs"], 1);
+    assert_eq!(fs::read(&path).unwrap(), stored);
+    assert_eq!(artifacts::read(&e.cat.conn, e.cat.dir(), &blob, &name).unwrap().bytes, stored);
+    assert_eq!(thumbnails(&e).len(), 1);
+    assert!(diagnostics(&e, "extractor_output_conflict").is_empty());
+
+    // Bytes that differ from the recorded hash are a conflict, and are not
+    // written in the lost file's place.
+    fs::remove_file(&path).unwrap();
+    fs::write(&out, png(20, 20)).unwrap();
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(diagnostics(&e, "extractor_output_conflict").len(), 1);
+    assert!(!path.exists());
+    assert_eq!(thumbnails(&e).len(), 1);
+    e.assert_rebuild_matches();
 }
 
 #[test]

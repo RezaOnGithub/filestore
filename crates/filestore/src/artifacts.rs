@@ -51,13 +51,18 @@ fn resolve(catalog: &Path, rel: &str) -> Option<PathBuf> {
     }
 }
 
-/// Write an artifact atomically: to a temporary file in the same directory,
-/// synced, then renamed into place. A rename replaces an orphan of the same
-/// name left by an earlier failure.
+/// Write an artifact atomically and durably: to a temporary file in the
+/// same directory, synced, renamed into place, and the directory synced,
+/// with its parents if they were just created. The caller commits the row
+/// that refers to the file afterwards, and SQLite syncs that commit, so
+/// after a power loss the row cannot have survived without its file. A
+/// rename replaces an orphan of the same name left by an earlier failure.
 pub fn write(catalog: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
     let path = resolve(catalog, rel)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("not an artifact path: {rel}")))?;
     let dir = path.parent().expect("an artifact path has a directory");
+    let top = catalog.join(DIR);
+    let (new_top, new_dir) = (!top.exists(), !dir.exists());
     fs::create_dir_all(dir)?;
     let name = path.file_name().expect("an artifact path has a file name").to_string_lossy();
     let tmp = dir.join(format!(".{name}.tmp"));
@@ -65,7 +70,25 @@ pub fn write(catalog: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
-    fs::rename(&tmp, &path)
+    fs::rename(&tmp, &path)?;
+    sync_dir(dir)?;
+    if new_dir {
+        sync_dir(&top)?;
+    }
+    if new_top {
+        sync_dir(catalog)?;
+    }
+    Ok(())
+}
+
+/// Make a directory's entries durable.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// Whether the file an artifact path names is there.
+pub fn exists(catalog: &Path, rel: &str) -> bool {
+    resolve(catalog, rel).is_some_and(|p| p.is_file())
 }
 
 /// An artifact's bytes and media type.
@@ -94,7 +117,14 @@ pub fn read(conn: &Connection, catalog: &Path, blob: &str, name: &str) -> Result
         let e = io::Error::new(io::ErrorKind::InvalidData, "not an artifact path");
         Error::io(format!("reading artifact {rel}"), e)
     })?;
-    let bytes = fs::read(&path).map_err(|e| Error::io(format!("reading artifact {rel}"), e))?;
+    let bytes = fs::read(&path).map_err(|e| match e.kind() {
+        // The result stays; a Verify that names the extractor and reads the
+        // content writes the file again.
+        io::ErrorKind::NotFound => Error::NotFound(format!(
+            "the file of {blob}'s artifact {name:?} is missing from the catalog; a Verify that names its extractor makes it again"
+        )),
+        _ => Error::io(format!("reading artifact {rel}"), e),
+    })?;
     Ok(Artifact { media_type, bytes })
 }
 

@@ -1617,7 +1617,9 @@ impl Run<'_> {
         let streamed: Vec<(&str, &Value)> = streamed.iter().map(|(n, v)| (*n, v)).collect();
         let mut due = Vec::new();
         for (i, x) in self.extractors.seek.iter().enumerate() {
-            if x.applies(size, &streamed) && !(self.settings.skip_existing && has_result(self.conn, digest, x.as_ref())?) {
+            if x.applies(size, &streamed)
+                && !(self.settings.skip_existing && has_result(self.conn, &self.catalog_dir, digest, x.as_ref())?)
+            {
                 due.push(i);
             }
         }
@@ -1740,7 +1742,17 @@ impl Run<'_> {
                 .query_row(params![blob_id, name, version, config], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
             match stored {
-                Some((p, _)) if p == payload => {}
+                Some((p, _)) if p == payload => {
+                    // The same result again. If its file was lost, the bytes
+                    // are those whose hash the row records: put them back.
+                    if let Some((rel, bytes)) = artifact
+                        && !artifacts::exists(&self.catalog_dir, &rel)
+                        && let Err(e) = artifacts::write(&self.catalog_dir, &rel, bytes)
+                    {
+                        self.counts.extractor_failures += 1;
+                        self.diag(Some(loc), "warning", "extractor_failed", &format!("{name}: cannot restore {rel}: {e}"))?;
+                    }
+                }
                 Some((_, other_scan)) => {
                     let msg = format!(
                         "extractor {name}/{version} produced a different result than in scan #{other_scan}; keeping the earlier result"
@@ -1931,14 +1943,23 @@ impl Run<'_> {
     }
 }
 
-/// Whether a seeking extractor's identity has a result for this content.
-fn has_result(conn: &Connection, digest: &[u8; 32], x: &dyn SeekingExtractor) -> Result<bool> {
-    Ok(conn
+/// Whether a seeking extractor's identity has a usable result for this
+/// content: one whose artifact, if it has one, is in the catalog directory.
+/// A result whose file was lost counts as absent, so the extractor runs
+/// again and admission puts the file back.
+fn has_result(conn: &Connection, catalog: &Path, digest: &[u8; 32], x: &dyn SeekingExtractor) -> Result<bool> {
+    let found: Option<Option<String>> = conn
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM derived_metadata d JOIN blobs b ON b.id = d.blob_id
-             WHERE b.digest = ?1 AND d.extractor = ?2 AND d.version = ?3 AND d.config = ?4)",
+            "SELECT json_extract(d.payload, '$.artifact') FROM derived_metadata d JOIN blobs b ON b.id = d.blob_id
+             WHERE b.digest = ?1 AND d.extractor = ?2 AND d.version = ?3 AND d.config = ?4",
         )?
-        .query_row(params![digest.as_slice(), x.name(), x.version(), x.config()], |r| r.get(0))?)
+        .query_row(params![digest.as_slice(), x.name(), x.version(), x.config()], |r| r.get(0))
+        .optional()?;
+    Ok(match found {
+        None => false,
+        Some(None) => true,
+        Some(Some(rel)) => artifacts::exists(catalog, &rel),
+    })
 }
 
 fn display_dir(rel: &[u8]) -> String {

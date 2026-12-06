@@ -75,6 +75,18 @@ fn a_thumbnail_is_requested_shown_and_fetched() {
     assert_eq!((head.status, head.bytes.len()), (StatusCode::OK, 0));
 
     srv.request("GET", &url).send().assert_error(StatusCode::UNAUTHORIZED);
+
+    // A lost file is a 404 until a thumbnail Verify makes it again; views
+    // still name it meanwhile.
+    let path = s.catalog.join("artifacts").join(&blob).join(&name);
+    std::fs::remove_file(&path).unwrap();
+    let msg = srv.authed("GET", &url).send().assert_error(StatusCode::NOT_FOUND);
+    assert!(msg.contains("missing"), "{msg}");
+    assert_eq!(current("pic.png")["thumbnail"], name.as_str());
+    verify(&srv, json!([{"name": "thumbnail"}]));
+    let again = srv.authed("GET", &url).send();
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.bytes, r.bytes, "the same bytes");
     for missing in [
         format!("/api/blobs/{blob}/artifacts/thumbnail-0000000000000000.png"),
         format!("/api/blobs/blob_aaaaaaaaaaaaaaaaaaaaaaaaaa/artifacts/{name}"),
