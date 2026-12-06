@@ -2,7 +2,7 @@ import { api } from "./api";
 import { useApi, useApp } from "./state";
 import type { ScanView, Target } from "./types";
 import { displayPath, fmtBytes, fmtTime } from "./util";
-import { Ago, ErrorBox, Loading, Outcome, PathLink } from "./widgets";
+import { Ago, CheckState, ErrorBox, Loading, Outcome, PathLink, StatementLink } from "./widgets";
 
 function targetText(t: Target): string {
   const p = displayPath(t.path);
@@ -58,7 +58,14 @@ export function Scans() {
                 <tr key={s.id} className={nav.scan === s.id ? "sel" : ""} onClick={() => go({ scan: s.id })}>
                   <td>{s.id}</td>
                   <td>{operationText(s)}</td>
-                  <td className="name">{scopeText(s)}</td>
+                  <td className="name">
+                    {scopeText(s)}
+                    {s.bundle && (
+                      <span className="bundle-mark">
+                        bundle <StatementLink id={s.bundle} />
+                      </span>
+                    )}
+                  </td>
                   <td>{running ? <span className="outcome oc-running">running</span> : <Outcome outcome={s.outcome} state={s.state} />}</td>
                   <td>
                     <Ago ms={s.requested_at} />
@@ -149,6 +156,25 @@ function ScanPanel({ id }: { id: number }) {
             <th>Via</th>
             <td>{s.advisor ? `accepted suggestion: ${s.suggestion} (${s.advisor})` : "direct request"}</td>
           </tr>
+          {s.bundle && (
+            <tr>
+              <th>Bundle</th>
+              <td>
+                <StatementLink id={s.bundle} /> at {displayPath(s.targets[0]?.path ?? "")}:{" "}
+                {d.data.bundle_check ? (
+                  <>
+                    <CheckState check={d.data.bundle_check} />
+                    <div className="muted small">
+                      {d.data.bundle_check.counts.expected} paths: {d.data.bundle_check.counts.changed} changed, {d.data.bundle_check.counts.missing} missing,{" "}
+                      {d.data.bundle_check.counts.unresolved} unresolved; {d.data.bundle_check.counts.added} added
+                    </div>
+                  </>
+                ) : (
+                  <span className="muted">{s.state === "closed" ? "no state: the scan was not published" : "checked when the scan is published"}</span>
+                )}
+              </td>
+            </tr>
+          )}
           {s.extractors.length > 0 && (
             <tr>
               <th>Extractors</th>

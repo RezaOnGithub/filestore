@@ -910,8 +910,7 @@ ID suffices.
   at the link's path under a directory where the bundle was declared (its
   `base`) or has been checked, and gives that check; the state says how
   well it occurs there. A file whose status is *changed* shows no links:
-  its Blob is the one ruled out. The UI does not show links yet (PLANS.md
-  section 2, items 4 and 6).
+  its Blob is the one ruled out. The UI shows them (3.4).
 
 **Impact.** A user can freeze a verified directory as a bundle, check it
 wherever it is, and see a change, a deletion, or a file that cannot be
@@ -1159,6 +1158,18 @@ not replace the status, so last-known evidence stays visible.
   *Check at…* a directory picked from a tree (how a moved bundle is
   checked), and Withdraw, whose confirmation says that the statement
   stays in history. Bundle scans never name extractors.
+* **Bundles elsewhere.** Browse marks a directory where a current bundle
+  was declared or checked, in its summary and in its row of the parent's
+  table, with the latest state there ("not checked" without a check). The
+  file detail pane lists the links of the file's Blob, those of a bundle
+  that occurs at the file's location first, with that bundle's base and
+  state, or "not checked" where it applies on the declaration alone; dimmed,
+  like tags, unless the file is verified. The Blob panel lists the Blob's
+  current links by statement. Scans show the bundle a scan names and the
+  state it found. History renders the summaries of link statement
+  operations from their recorded change (the bundle, its files and base,
+  and the submitter), and shortens statement and Blob IDs in every
+  summary to links.
 * **Thumbnail override.** The Blob panel's Thumbnail card offers "Use
   another Blob's thumbnail…" and "Clear". The dialog takes the Blob of a
   verified file found by the path search that adding a revision uses

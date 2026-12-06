@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import { api } from "./api";
 import { DeclareBundleDialog } from "./bundleDialogs";
+import { basesOf } from "./Bundles";
+import type { BundleBase } from "./Bundles";
 import { Detail } from "./Detail";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { LazyArtifactImage } from "./thumbs";
-import type { Counts, Entry, Operation, Status, Target, TreeNode } from "./types";
+import type { Counts, Entry, Operation, Statement, Status, Target, TreeNode } from "./types";
 import { STATUS_LABEL, exact, explain, fmtBytes, loadFlag, naturalCompare, plural, saveFlag } from "./util";
-import { Ago, Badge, BlobLink, ErrorBox, Loading, ThumbnailToggle } from "./widgets";
+import { Ago, Badge, BlobLink, BundleStateBadge, CheckState, ErrorBox, Loading, StatementLink, ThumbnailToggle } from "./widgets";
 
 export function Browse() {
   const { nav } = useApp();
@@ -79,10 +81,24 @@ const NAME_MIN = 110;
 /** Whether Browse shows the thumbnail column (localStorage). */
 const THUMB_COLUMN = "filestore.thumbnailColumn";
 
+/** The current bundles that occur at each directory: declared or checked there. */
+function useBundlesByBase(): Map<string, { statement: Statement; at: BundleBase }[]> {
+  const statements = useApi(() => api.statements(false), []);
+  return useMemo(() => {
+    const m = new Map<string, { statement: Statement; at: BundleBase }[]>();
+    for (const s of statements.data ?? []) {
+      if (!s.bundle) continue;
+      for (const at of basesOf(s)) m.set(at.base, [...(m.get(at.base) ?? []), { statement: s, at }]);
+    }
+    return m;
+  }, [statements.data]);
+}
+
 function DirPane() {
   const { nav, go, runScan } = useApp();
   const [showHistory, setShowHistory] = useState(false);
   const view = useApi(() => api.dir(nav.path, showHistory), [nav.path, showHistory]);
+  const bundles = useBundlesByBase();
   const [filter, setFilter] = useState("");
   const [only, setOnly] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false });
@@ -192,6 +208,13 @@ function DirPane() {
       {dir ? (
         <div className="dir-summary">
           <p>{explain(dir)}</p>
+          {d.dir &&
+            bundles.get(nav.path)?.map(({ statement: s, at }) => (
+              <p key={s.id}>
+                Bundle <StatementLink id={s.id} /> of {plural(s.links, "file")} <span className="muted">({s.submitter.name})</span>, {at.declared ? "declared" : "checked"} here:{" "}
+                <CheckState check={at.check} />
+              </p>
+            ))}
           {st && (
             <p className="muted">
               Below: {plural(st.files, "file")} ({fmtBytes(st.bytes)}) — {st.verified} verified, {st.plausible} plausible, {st.modified} modified, {st.changed} changed,{" "}
@@ -351,6 +374,23 @@ function DirPane() {
                   )}
                   {e.lineages > 0 && <span className="lin-mark" title="This content is a revision in a Lineage">◆</span>}
                   {e.blob && <BlobLink id={e.blob} />} <span className="muted">{e.format ?? ""}</span>
+                  {e.kind === "dir" &&
+                    e.present &&
+                    bundles.get(e.path)?.map(({ statement: s, at }) => (
+                      <a
+                        key={s.id}
+                        href="#"
+                        className="bundle-mark"
+                        title={`Bundle ${s.id} of ${plural(s.links, "file")}, ${at.declared ? "declared" : "checked"} here`}
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          ev.stopPropagation();
+                          go({ tab: "bundles", bundle: s.id });
+                        }}
+                      >
+                        bundle <BundleStateBadge check={at.check} />
+                      </a>
+                    ))}
                 </td>
                 <td>{e.verified_at ? <Ago ms={e.verified_at} /> : ""}</td>
                 <td>{e.check ? <span className={`check ck-${e.check.result}`}>{e.check.result.replace("_", " ")}</span> : ""}</td>

@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { api } from "./api";
 import { DeclareBundleDialog } from "./bundleDialogs";
+import { DirLink } from "./Bundles";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
 import type { Entry } from "./types";
 import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime } from "./util";
-import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips, ThumbnailToggle } from "./widgets";
+import { Ago, Badge, BlobLink, CheckState, ErrorBox, Loading, PathLink, StatementLink, TagChips, ThumbnailToggle } from "./widgets";
 
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
@@ -193,6 +194,42 @@ export function Detail({ path }: { path: string }) {
               Add to Lineage…
             </button>
           </div>
+        </div>
+      )}
+      {!isDir && d.links.length > 0 && (
+        <div className="card">
+          <div className="card-head">
+            <b>Links</b> <span className="muted">(statements that link this content; first those of a bundle that occurs here)</span>
+          </div>
+          <ul className={exact(e) ? "plain links" : "plain links dim"}>
+            {[...d.links]
+              .sort((a, b) => Number(b.applies) - Number(a.applies))
+              .map((l) => (
+                <li key={`${l.statement}:${l.ordinal}`}>
+                  {l.bundle ? "bundle" : "statement"} <StatementLink id={l.statement} />
+                  {l.path && (
+                    <>
+                      {" "}
+                      as <span className="mono">{l.path}</span>
+                    </>
+                  )}
+                  {l.role && <span className="muted"> ({l.role})</span>}{" "}
+                  <span className="muted small" title={`configuration: ${l.submitter.configuration}`}>
+                    by {l.submitter.name} {l.submitter.version}
+                  </span>
+                  <div className="small">
+                    {l.applies && l.bundle_base != null ? (
+                      <>
+                        Applies here: the bundle at <DirLink path={l.bundle_base} />, <CheckState check={l.check} />
+                      </>
+                    ) : l.bundle ? (
+                      <span className="muted">The bundle does not occur here{l.base != null ? ` (declared at ${displayPath(l.base)})` : ""}.</span>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+          </ul>
+          {!exact(e) && <p className="note">Links attach to content: they describe this file only when it is verified.</p>}
         </div>
       )}
       {!isDir && !e.blob && e.present && (

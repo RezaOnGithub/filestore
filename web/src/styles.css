@@ -1299,3 +1299,22 @@ table.entries td.wrap {
   margin: 0 0 0 8px;
   gap: 4px;
 }
+
+.bundle-mark {
+  margin-left: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+ul.links li {
+  padding: 3px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+ul.links li:last-child {
+  border-bottom: none;
+}
+
+ul.links.dim {
+  opacity: 0.6;
+}

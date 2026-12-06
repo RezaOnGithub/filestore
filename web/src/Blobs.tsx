@@ -3,9 +3,10 @@ import { api } from "./api";
 import { LineageDialog, TagDialog, ThumbnailOverrideDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
-import { END_REASON, baseName, fmtBytes, fmtTime } from "./util";
+import { END_REASON, baseName, displayPath, fmtBytes, fmtTime } from "./util";
 import type { Status } from "./types";
-import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips } from "./widgets";
+import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, StatementLink, TagChips } from "./widgets";
+import type { Link } from "./types";
 
 const FILTERS: [string, string][] = [
   ["all", "all content"],
@@ -98,6 +99,8 @@ export function BlobPanel({ id }: { id: string }) {
   const d = b.data;
   const present = d.occurrences.filter((o) => o.present && (o.status === "verified" || o.status === "plausible" || o.status === "modified"));
   const anyPath = present[0]?.path ?? d.occurrences[0]?.path ?? d.admitted_path;
+  const byStatement = new Map<string, Link[]>();
+  for (const l of d.links) byStatement.set(l.statement, [...(byStatement.get(l.statement) ?? []), l]);
   const removeTag = async (hierarchy: string) => {
     try {
       await api.assign("blob", d.id, hierarchy, null);
@@ -183,6 +186,25 @@ export function BlobPanel({ id }: { id: string }) {
                 {r.lineage_title}
               </a>{" "}
               {r.label && <span className="muted">@ {r.label}</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <b>Links</b> <span className="muted">(current statements that link this content, wherever its files are)</span>
+        </div>
+        {byStatement.size === 0 && <span className="muted">none</span>}
+        <ul className="plain links">
+          {[...byStatement].map(([id, ls]) => (
+            <li key={id}>
+              {ls[0].bundle ? "bundle" : "statement"} <StatementLink id={id} />{" "}
+              <span className="muted small" title={`configuration: ${ls[0].submitter.configuration}`}>
+                {ls[0].base != null ? `declared at ${displayPath(ls[0].base)}, ` : ""}by {ls[0].submitter.name} {ls[0].submitter.version}
+              </span>
+              <div className="small">
+                {ls.map((l) => `${l.path ?? `line ${l.ordinal + 2}`}${l.role ? ` (${l.role})` : ""}`).join(", ")}
+              </div>
             </li>
           ))}
         </ul>

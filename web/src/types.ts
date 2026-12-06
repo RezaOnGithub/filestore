@@ -207,6 +207,8 @@ export interface LocationDetail {
   events: EventView[];
   same_inode: { path: string; status: string; present: boolean; ended_at: number | null }[];
   revisions: RevisionRef[];
+  /** Links of the current Blob; empty unless the file is verified, modified, or plausible. */
+  links: LocatedLink[];
 }
 
 export interface BlobRow {
@@ -244,6 +246,8 @@ export interface BlobDetail {
   recognitions: number;
   tags: Assignment[];
   revisions: RevisionRef[];
+  /** Every current link of the Blob, by statement and line. */
+  links: Link[];
 }
 
 /** A closed scan's summary; a fatal failure has only `fatal`. */
@@ -275,6 +279,8 @@ export interface ScanView {
   scanner_version: string | null;
   advisor: string | null;
   suggestion: string | null;
+  /** The bundle (`stmt_…`) the request checks at its one target. */
+  bundle: string | null;
 }
 
 export interface ScanDetail {
@@ -282,6 +288,8 @@ export interface ScanDetail {
   diagnostics: { at: number; severity: string; code: string; message: string; path: string | null }[];
   diagnostics_total: number;
   proposal: Suggestion | null;
+  /** For a published scan that named a bundle: its check, without the report. */
+  bundle_check: BundleCheck | null;
 }
 
 export interface ProposedRevision {
@@ -461,6 +469,28 @@ export interface BundleReport {
 export interface BundleCheckDetail extends BundleCheck {
   statement: string;
   report: BundleReport;
+}
+
+/** A current link of a Blob. */
+export interface Link {
+  statement: string;
+  bundle: boolean;
+  manifest: string | null;
+  submitter: Submitter;
+  base: string | null;
+  ordinal: number;
+  path: string | null;
+  role: string | null;
+  record: number | null;
+  entry: string | null;
+}
+
+/** A link as a file's view shows it: whether its bundle occurs at the file's location. */
+export interface LocatedLink extends Link {
+  applies: boolean;
+  bundle_base: string | null;
+  /** The bundle's latest check at `bundle_base`; null when it applies on the declaration alone. */
+  check: BundleCheck | null;
 }
 
 /** A line of a rejected statement. */
