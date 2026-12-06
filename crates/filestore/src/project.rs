@@ -343,10 +343,14 @@ impl Projector<'_> {
                     listing_enum_id: r.get(8)?,
                     listing_mtime_ns: r.get(9)?,
                     listing_ctime_ns: r.get(10)?,
-                    ruled_out: r
-                        .get::<_, Option<String>>(11)?
-                        .and_then(|j| serde_json::from_str(&j).ok())
-                        .unwrap_or_default(),
+                    // Fails closed: a set that cannot be read is an error,
+                    // never "nothing ruled out".
+                    ruled_out: match r.get::<_, Option<String>>(11)? {
+                        None => Vec::new(),
+                        Some(j) => serde_json::from_str(&j).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e))
+                        })?,
+                    },
                 })
             })
             .optional()?)

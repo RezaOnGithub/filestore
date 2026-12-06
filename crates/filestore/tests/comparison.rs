@@ -336,6 +336,12 @@ fn a_contradiction_stands_until_a_verify_whatever_else_is_compared() {
 /// scanner itself no longer produces, such as a sample of a Blob it knows
 /// to be ruled out. The projection's rules must hold for any evidence.
 fn publish_sample(e: &Env, path: &str, compared: &str, content: &str) {
+    try_publish_sample(e, path, compared, content).unwrap()
+}
+
+/// `publish_sample`, returning what applying the scan to the projection
+/// returned.
+fn try_publish_sample(e: &Env, path: &str, compared: &str, content: &str) -> filestore::Result<()> {
     let c = &e.cat.conn;
     let (loc, epoch, ino, size, mtime, ctime): (i64, i64, i64, i64, i64, i64) = c
         .query_row(
@@ -380,7 +386,30 @@ fn publish_sample(e: &Env, path: &str, compared: &str, content: &str) {
         [scan, seq],
     )
     .unwrap();
-    filestore::project::apply_scan(c, scan, seq).unwrap();
+    filestore::project::apply_scan(c, scan, seq)
+}
+
+#[test]
+fn what_is_ruled_out_fails_closed() {
+    let e = env();
+    e.write("f.bin", &big(1, BIG));
+    e.write("x.bin", &big(2, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let x = blob(&e, "x.bin");
+    let c = &e.cat.conn;
+    c.execute(
+        "UPDATE occurrences SET ruled_out = 'not JSON'
+         WHERE location_id = (SELECT id FROM locations WHERE path = CAST('f.bin' AS BLOB))",
+        [],
+    )
+    .unwrap();
+    // A set that cannot be read is an error, never "nothing ruled out":
+    // the scanner fails instead of comparing,
+    let r = e.scan(Operation::Check, vec![file_vs("f.bin", &x)]);
+    assert_eq!(r.outcome, "failed", "{:#}", r.summary);
+    assert!(r.error.as_deref().unwrap().contains("malformed JSON"), "{:?}", r.error);
+    // and so does the projection.
+    assert!(try_publish_sample(&e, "f.bin", &x, "sample_match").is_err());
 }
 
 #[test]
