@@ -897,17 +897,31 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
                 (Some(ino), Some(size)) => format!(" of inode {ino} ({})", human_size(size)),
                 _ => String::new(),
             };
-            let vs = compared.as_deref().map(|c| format!(" against {c}")).unwrap_or_default();
+            // A comparison Blob the request named (DESIGN.md §6.1).
+            let requested = r.get::<_, Option<String>>(17)?.as_deref() == Some("requested");
+            let vs = match &compared {
+                Some(c) if requested => format!(" against the requested {c}"),
+                Some(c) => format!(" against {c}"),
+                None => String::new(),
+            };
             let mut summary = match content.as_str() {
-                "full_recognition" => format!(
-                    "Full read{opened}: {} → {}",
-                    human_size(bytes),
-                    recognized.clone().unwrap_or_default()
-                ),
+                "full_recognition" => {
+                    let mut s = format!(
+                        "Full read{opened}: {} → {}",
+                        human_size(bytes),
+                        recognized.clone().unwrap_or_default()
+                    );
+                    match &compared {
+                        Some(c) if requested && compared == recognized => s.push_str(&format!(", the requested {c}")),
+                        Some(c) if requested => s.push_str(&format!(", not the requested {c}")),
+                        _ => {}
+                    }
+                    s
+                }
                 "sample_match" => format!("Sampled{opened}{vs}: match ({} read)", human_size(bytes)),
                 "sample_mismatch" => format!("Sampled{opened}{vs}: MISMATCH ({} read)", human_size(bytes)),
                 "size_mismatch" => format!("Size check{opened}{vs}: size differs, no content read"),
-                "no_baseline" => format!("Check{opened}: content unresolved — {}", reason.clone().unwrap_or_default()),
+                "no_baseline" => format!("Check{opened}{vs}: content unresolved — {}", reason.clone().unwrap_or_default()),
                 "unreadable" => format!("{method} read failed: {}", reason.clone().unwrap_or_default()),
                 "unstable" => format!("{method} read{opened} unstable: {}", reason.clone().unwrap_or_default()),
                 "not_regular" => "Not a regular file; nothing read".to_string(),

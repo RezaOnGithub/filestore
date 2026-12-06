@@ -224,10 +224,15 @@ filesystem UUID and are unaffected.
 * **One request-level option.** A Verify request may name extractors to
   run besides the default ones (`scans.extractors`; see 1.10). The sampling
   policy and retry limit are fixed. The session records what was used,
-  extractors included, in `scans.policy`. There is no per-target
-  `comparison_blob_id` override, so a file cannot be checked against a Blob
-  the user names. That override is needed for "check this candidate after
-  a suspected move" and for bundles (see [PLANS.md](PLANS.md)).
+  extractors included, in `scans.policy`.
+* **A comparison Blob per file target** (§13.1's `comparison_blob_id`).
+  A file target of a Check or Verify may name a Blob,
+  `Target::compare_blob`, kept in `scans.targets`; see 1.9 for what the
+  scanner does with it. Normalization keeps such a target even under a
+  directory target that covers it, because the scanner looks the Blob up
+  by path wherever it reaches the file; a plain target for the same file
+  merges into it, and two different Blobs for one file are refused. An
+  Inventory cannot name one.
 * **Target normalization** (`scan::normalize_targets`) removes duplicates
   and targets covered by a directory target of sufficient depth. A file
   target at the *same* path as a directory target is kept.
@@ -339,7 +344,25 @@ The extension is the cross-epoch lookup: the proposal allows comparing with
 "the last verified Blob at that root-relative location". That is what makes
 post-restore Checks useful (1.3).
 
-**Omitted:** comparing against a user-named Blob (see 1.5).
+**A requested Blob** (`Run::comparison`). When the request names a Blob
+for the file's path (1.5), or a bundle names one for it (1.17), that Blob
+replaces the table above, and the read records it with
+`compare_source = 'requested'`. A Verify reads the whole file as always;
+the Blob is recorded, and what the file holds is what the read
+recognizes. Two rules keep a requested comparison from asserting more
+than it tested:
+
+* A Blob that a confirmed comparison has already ruled out at the same
+  occurrence (same inode, content *changed* to that Blob) is not compared
+  again: the read is `no_baseline`, "ruled out the requested content;
+  Verify", as for the usual target after a contradiction (2.3).
+* In the projection, a comparison with another Blob than the occurrence's
+  verified or plausible one never displaces that evidence: a sample match
+  leaves an unmodified verification in place, whichever Blob it matched,
+  and a sample or size mismatch only records the check (the file's
+  `check`) and rules out the other Blob. Before requested comparisons the
+  compared Blob was always the occurrence's own, so neither rule changes
+  how existing evidence projects.
 
 ### 1.10 Extractors (§4.2) — Simplified
 

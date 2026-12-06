@@ -15,7 +15,11 @@
 //!   complete listing has a stale listing.
 //! * Only a full read with a confirmed location verifies content. Sample and
 //!   size comparisons make content plausible or rule the compared Blob out;
-//!   a sample match never upgrades or erases a contradiction.
+//!   a sample match never upgrades or erases a contradiction. A comparison
+//!   with another Blob than the occurrence's verified or plausible one (a
+//!   requested comparison) never displaces that evidence: a match leaves an
+//!   unmodified verification in place, and a mismatch rules out only the
+//!   other Blob.
 //! * Reads or listings whose location is unconfirmed attach nothing; they
 //!   are recorded as an unresolved issue on the current occurrence.
 //! * Failures leave earlier evidence in place as last-known, with the
@@ -556,13 +560,19 @@ impl Projector<'_> {
             }
             "sample_match" | "sample_mismatch" | "size_mismatch" => {
                 let occ = self.current(r.location_id)?.expect("just attached");
+                // Agreement with an unmodified verified occurrence, whichever
+                // Blob a request compared it with: the verification stands.
                 let unchanged_verified = r.content == "sample_match"
                     && occ.content == "verified"
-                    && occ.content_blob_id == r.compared_blob_id
                     && (occ.ev_size, occ.ev_mtime_ns, occ.ev_ctime_ns) == ev;
-                if unchanged_verified {
-                    // Agreement with an unmodified verified occurrence: record
-                    // the comparison; the verification itself is unchanged.
+                // A mismatch with another Blob than the one the content
+                // evidence is about, which only a requested comparison
+                // (§6.1) produces, rules out that Blob alone.
+                let other_ruled_out = r.content != "sample_match"
+                    && (occ.content == "verified" || occ.content == "plausible")
+                    && occ.content_blob_id != r.compared_blob_id;
+                if unchanged_verified || other_ruled_out {
+                    // Record the comparison; the content evidence is unchanged.
                     self.set_check(occ_id, r)?;
                 } else {
                     let content = if r.content == "sample_match" { "plausible" } else { "changed" };

@@ -177,6 +177,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
                     path: String::new(),
                     kind: TargetKind::Dir,
                     depth: None,
+                    compare_blob: None,
                 }],
             ),
             Vec::new(),
@@ -331,6 +332,7 @@ impl Ctx<'_> {
                     path: pathenc::encode(&self.current[&dir].path),
                     kind: TargetKind::Dir,
                     depth: Some(0),
+                    compare_blob: None,
                 });
             } else {
                 for f in members {
@@ -338,6 +340,7 @@ impl Ctx<'_> {
                         path: pathenc::encode(&self.current[&f].path),
                         kind: TargetKind::File,
                         depth: None,
+                        compare_blob: None,
                     });
                 }
             }
@@ -513,6 +516,7 @@ fn listing_gaps(ctx: &Ctx, epoch: i64, exclude: &HashSet<i64>) -> Result<Vec<Sug
                 path: pathenc::encode(&ctx.current[id].path),
                 kind: TargetKind::Dir,
                 depth,
+                compare_blob: None,
             })
             .collect();
         let targets = scan::normalize_targets(&targets).unwrap_or(targets);
@@ -801,6 +805,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
                         path: pathenc::encode(&ctx.current[id].path),
                         kind: TargetKind::File,
                         depth: None,
+                        compare_blob: None,
                     })
                     .collect(),
             ),
@@ -823,6 +828,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
                         path: pathenc::encode(&ctx.current[&d.0].path),
                         kind: TargetKind::Dir,
                         depth: None,
+                        compare_blob: None,
                     })
                     .collect(),
             ),

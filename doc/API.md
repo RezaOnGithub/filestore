@@ -236,10 +236,33 @@ A scan target, in requests and responses.
 | `path` | string | A [path](#paths). |
 | `kind` | `"dir"` \| `"file"` | Required. `"dir"` for the root. |
 | `depth` | integer ≥ 0 \| null | `"dir"` only; optional. Descendant-directory levels to enter: `0` lists the directory and handles its own files; absent or `null` is unlimited. Omitted in responses when unlimited. A `"file"` target with a depth is rejected. |
+| `compare_blob` | string \| null | `"file"` targets of a `check` or `verify` only; optional. A Blob ID to compare the file with instead of the usual one; see below. Omitted in responses when absent. |
 
 The server normalizes targets: it re-encodes paths, drops duplicates and
-targets covered by another target, and sorts them. Scan views show the
+targets covered by another target, and sorts them. A file target with
+`compare_blob` is kept even when a directory target covers it, and a
+plain target for the same file merges into it. Scan views show the
 normalized list.
+
+**Comparing with a named Blob** (DESIGN.md §6.1). Usually a `check`
+compares a file with the content last verified at its path. `compare_blob`
+names the Blob to test instead, for example the Blob that disappeared from
+another path after a suspected move. It selects what to test and asserts
+nothing about the file:
+
+* A `check` compares the sizes, and samples a file over 1 MiB against the
+  Blob's baseline: a match makes the file `plausible` with that Blob, a
+  mismatch rules the Blob out (`changed`). It reads a file of up to 1 MiB
+  in full, and a `verify` reads every file in full: the read recognizes
+  what the file holds, whichever Blob was named.
+* A comparison never displaces a file's evidence about another Blob: a
+  match leaves an unmodified `verified` file verified, and a mismatch is
+  only recorded as the file's `check` while its `blob` and `status` stay.
+* A Blob already ruled out at the same occurrence is not sampled again:
+  the result is `no_baseline`, and only a `verify` re-establishes it.
+* The read records the Blob and that it was requested; the events of
+  [`GET /api/location`](#get-apilocation) say so ("against the requested
+  `blob_…`", or for a full read whether it is "the requested" Blob).
 
 ### Entry
 
@@ -805,8 +828,10 @@ for `extractors` that are not empty in a `check` or `inventory` request
 (Check refuses extractor requests, DESIGN.md §4.2; only `sniff`, which
 needs no request, runs on its full reads), that name an unknown or a
 default extractor or one extractor twice, or whose settings the extractor
-refuses. A target that does not exist is not an error here: the scan
-reports it as a `target_unresolved` gap.
+refuses. 400 also for a [`compare_blob`](#target) on a directory target
+or in an `inventory`, or two different ones for one file; 404 for one that
+names an unknown Blob. A target that does not exist is not an error here:
+the scan reports it as a `target_unresolved` gap.
 
 #### `GET /api/scans/{id}`
 

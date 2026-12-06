@@ -32,11 +32,16 @@ pub fn env() -> Env {
 }
 
 pub fn dir(path: &str, depth: Option<u32>) -> Target {
-    Target { path: path.into(), kind: TargetKind::Dir, depth }
+    Target { path: path.into(), kind: TargetKind::Dir, depth, compare_blob: None }
 }
 
 pub fn file(path: &str) -> Target {
-    Target { path: path.into(), kind: TargetKind::File, depth: None }
+    Target { path: path.into(), kind: TargetKind::File, depth: None, compare_blob: None }
+}
+
+/// A file target that names the Blob to compare the file with.
+pub fn file_vs(path: &str, blob: &str) -> Target {
+    Target { compare_blob: Some(blob.into()), ..file(path) }
 }
 
 impl Env {

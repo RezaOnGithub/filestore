@@ -84,6 +84,11 @@ pub struct Target {
     /// unlimited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
+    /// File targets of a Check or Verify only: the public ID of the Blob
+    /// to compare the file with, instead of the usual target (DESIGN.md
+    /// §6.1). It selects what to test and asserts nothing about the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare_blob: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -101,7 +106,9 @@ pub struct ScanRef {
     pub public_id: String,
 }
 
-/// Validate, deduplicate, and drop targets covered by other targets.
+/// Validate, deduplicate, and drop targets covered by other targets. A file
+/// target that names a comparison Blob is kept even when a directory target
+/// covers it: the comparison applies wherever the scan reaches the file.
 pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
     let mut decoded: Vec<(Vec<u8>, Target)> = Vec::new();
     for t in targets {
@@ -113,6 +120,9 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
             TargetKind::File if t.depth.is_some() => {
                 return Err(Error::Invalid("file targets take no depth".into()));
             }
+            TargetKind::Dir if t.compare_blob.is_some() => {
+                return Err(Error::Invalid("only a file target can name a comparison Blob".into()));
+            }
             _ => {}
         }
         decoded.push((
@@ -121,11 +131,32 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
                 path: pathenc::encode(&bytes),
                 kind: t.kind,
                 depth: t.depth,
+                compare_blob: t.compare_blob.clone(),
             },
         ));
     }
     decoded.sort_by(|a, b| a.0.cmp(&b.0));
     decoded.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    // A file named twice is one target: the one that names a comparison
+    // Blob stands for both, and two different Blobs conflict.
+    let mut merged: Vec<(Vec<u8>, Target)> = Vec::with_capacity(decoded.len());
+    for (path, t) in decoded {
+        let earlier = merged.iter_mut().find(|(p, u)| t.kind == TargetKind::File && u.kind == TargetKind::File && *p == path);
+        match earlier {
+            None => merged.push((path, t)),
+            Some((_, u)) => match (&u.compare_blob, &t.compare_blob) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(Error::Invalid(format!(
+                        "{} is named twice, with the comparison Blobs {a} and {b}",
+                        pathenc::display(&path)
+                    )));
+                }
+                (None, Some(_)) => u.compare_blob = t.compare_blob,
+                _ => {}
+            },
+        }
+    }
+    let decoded = merged;
     let dirs: Vec<(Vec<u8>, Option<u32>)> = decoded
         .iter()
         .filter(|(_, t)| t.kind == TargetKind::Dir)
@@ -160,7 +191,7 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
     };
     Ok(decoded
         .iter()
-        .filter(|(p, t)| !covered(p, t))
+        .filter(|(p, t)| t.compare_blob.is_some() || !covered(p, t))
         .map(|(_, t)| t.clone())
         .collect())
 }
@@ -179,6 +210,14 @@ pub fn submit(conn: &Connection, req: &ScanRequest, provenance_id: Option<i64>) 
         )));
     }
     let targets = normalize_targets(&req.targets)?;
+    for blob in targets.iter().filter_map(|t| t.compare_blob.as_deref()) {
+        if req.operation == Operation::Inventory {
+            return Err(Error::Invalid(
+                "an inventory reads no content, so it cannot compare a file with a Blob; request a check or a verify".into(),
+            ));
+        }
+        crate::semantic::blob_id(conn, blob)?;
+    }
     let extractors = extract::select(&req.extractors)?;
     let public_id = new_public_id("scan");
     conn.execute(
@@ -374,6 +413,9 @@ impl Content {
 struct Comparison {
     blob: Option<(i64, u64)>,
     source: &'static str,
+    /// A requested Blob that a comparison has already ruled out at this
+    /// occurrence: it is not sampled again (see `Run::comparison`).
+    ruled_out: bool,
 }
 
 struct Run<'a> {
@@ -404,6 +446,9 @@ struct Run<'a> {
     extractors: Extractors,
     catalog_dir: std::path::PathBuf,
     settings: Settings,
+    /// Root-relative path → the Blob the request names for comparing the
+    /// file there (`Target::compare_blob`).
+    requested: HashMap<Vec<u8>, i64>,
 }
 
 /// The extractors that run on this scan's full reads: the default ones,
@@ -487,6 +532,10 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
     let extractors = match extractors {
         Ok(x) => x,
         Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot run the requested extractors: {e}")),
+    };
+    let requested = match requested_comparisons(conn, &targets) {
+        Ok(r) => r,
+        Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested comparisons: {e}")),
     };
     let mut progress = Progress {
         scan_id,
@@ -583,6 +632,7 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         extractors,
         catalog_dir: cat.dir().to_path_buf(),
         settings: cat.extraction.clone(),
+        requested,
     };
     let executed = run.execute(&targets, &root_meta).and_then(|r| {
         run.commit_batch()?;
@@ -596,6 +646,18 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
             fail_scan(conn, scan_id, "scanner_error", &msg)
         }
     }
+}
+
+/// The comparison Blob of each file the request names one for, by
+/// root-relative path.
+fn requested_comparisons(conn: &Connection, targets: &[Target]) -> Result<HashMap<Vec<u8>, i64>> {
+    let mut out = HashMap::new();
+    for t in targets {
+        if let Some(blob) = &t.compare_blob {
+            out.insert(pathenc::decode_relative(&t.path)?, crate::semantic::blob_id(conn, blob)?);
+        }
+    }
+    Ok(out)
 }
 
 fn ensure_policy(conn: &Connection, policy: &SamplePolicy) -> Result<i64> {
@@ -1496,7 +1558,12 @@ impl Run<'_> {
                 Ok(x) => x,
                 Err(e) => return self.record_open_failure(loc, rel, trigger, attempt, "full", started_at, start_order, &e),
             };
-            let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "full", None, None, &meta, opened_at, started_at, start_order)?;
+            // A Verify reads the whole file whatever it is compared with; the
+            // read records the requested Blob, and its result says what the
+            // file holds.
+            let requested = self.requested.get(rel).copied();
+            let source = requested.map(|_| "requested");
+            let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "full", requested, source, &meta, opened_at, started_at, start_order)?;
             let content = if meta.kind != Kind::File {
                 let lc = self.location_check(rel, &meta);
                 self.insert_result(read_id, Content::NotRegular, Some("not a regular file"), 0, None, None, &lc)?;
@@ -1857,13 +1924,39 @@ impl Run<'_> {
         };
         let source = if blob.is_none() && source != "contradicted" { "none" } else { source };
         let blob = match blob {
-            Some(id) => {
-                let size: i64 = self.conn.query_row("SELECT size FROM blobs WHERE id = ?1", [id], |r| r.get(0))?;
-                Some((id, size as u64))
-            }
+            Some(id) => Some((id, self.blob_size(id)?)),
             None => None,
         };
-        Ok(Comparison { blob, source })
+        Ok(Comparison { blob, source, ruled_out: false })
+    }
+
+    fn blob_size(&self, id: i64) -> Result<u64> {
+        let size: i64 = self.conn.query_row("SELECT size FROM blobs WHERE id = ?1", [id], |r| r.get(0))?;
+        Ok(size as u64)
+    }
+
+    /// The Blob to compare with: the one the request names for this path,
+    /// else the usual target. A requested Blob replaces the usual target and
+    /// asserts nothing about the file (DESIGN.md §6.1). One that a confirmed
+    /// comparison has already ruled out at this very occurrence is not
+    /// sampled again: a sample match cannot erase that, and only Verify
+    /// re-establishes the content (§6.2, §7.3).
+    fn comparison(&self, loc: i64, rel: &[u8], opened_ino: u64) -> Result<Comparison> {
+        let Some(&blob) = self.requested.get(rel) else {
+            return self.comparison_target(loc, opened_ino);
+        };
+        let ruled_out: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM occurrences
+                            WHERE epoch_id = ?1 AND location_id = ?2 AND ended_seq IS NULL AND ino = ?3
+                              AND content = 'changed' AND content_blob_id = ?4)",
+            params![self.epoch_id, loc, opened_ino as i64, blob],
+            |r| r.get(0),
+        )?;
+        Ok(Comparison {
+            blob: Some((blob, self.blob_size(blob)?)),
+            source: "requested",
+            ruled_out,
+        })
     }
 
     fn check_file(&mut self, loc: i64, rel: &[u8], parent_obs: Option<i64>, trigger: Option<i64>) -> Result<()> {
@@ -1879,7 +1972,7 @@ impl Run<'_> {
                 Ok(x) => x,
                 Err(e) => return self.record_open_failure(loc, rel, trigger, attempt, "sample", started_at, start_order, &e),
             };
-            let cmp = self.comparison_target(loc, meta.ino)?;
+            let cmp = self.comparison(loc, rel, meta.ino)?;
             let compared = cmp.blob.map(|b| b.0);
             let source = (cmp.source != "none").then_some(cmp.source);
             let last = attempt > RETRY_LIMIT;
@@ -1891,7 +1984,10 @@ impl Run<'_> {
                 return Ok(());
             }
             let plan = self.policy.plan(meta.size);
-            let content = match (cmp.blob, plan) {
+            // A ruled-out requested Blob is recorded but not compared with,
+            // as the usual target is not after a contradiction.
+            let target = if cmp.ruled_out { None } else { cmp.blob };
+            let content = match (target, plan) {
                 (Some((_, size)), _) if size != meta.size => {
                     // Stable, location-confirmed size evidence; no content read.
                     let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "size", compared, source, &meta, opened_at, started_at, start_order)?;
@@ -1911,9 +2007,11 @@ impl Run<'_> {
                     self.full_read(read_id, loc, rel, &mut file, &meta, attempt)?
                 }
                 (None, Plan::Blocks(_)) => {
-                    let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "sample", None, source, &meta, opened_at, started_at, start_order)?;
+                    let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "sample", compared, source, &meta, opened_at, started_at, start_order)?;
                     let lc = self.location_check(rel, &meta);
-                    let reason = if cmp.source == "contradicted" {
+                    let reason = if cmp.ruled_out {
+                        "the last comparison ruled out the requested content; Verify to identify it"
+                    } else if cmp.source == "contradicted" {
                         "the last comparison ruled out the expected content; Verify to identify it"
                     } else {
                         "no previously verified content is known at this location"
