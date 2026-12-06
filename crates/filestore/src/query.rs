@@ -337,25 +337,32 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
     Ok(out)
 }
 
-/// The name of each Blob's current thumbnail artifact: that of its most
-/// recent `thumbnail` result (DESIGN.md §4.2, "Corrections"), when that
-/// result has an image. `ids_json` is a JSON array of Blob row IDs.
+/// The name of each Blob's current thumbnail artifact. Views show the
+/// most recent `thumbnail` result under the default configuration, or, for
+/// a Blob without one, the most recent under any configuration, so that a
+/// Verify with another size does not change what every view shows. The
+/// chosen result wins even if it has no image (DESIGN.md §4.2,
+/// "Corrections": default views show the most recently created result).
+/// `ids_json` is a JSON array of Blob row IDs.
 fn thumbnails(conn: &Connection, ids_json: &str) -> Result<HashMap<i64, String>> {
+    let default = thumbnail::default_config();
     let mut stmt = conn.prepare_cached(
-        "SELECT blob_id, json_extract(payload, '$.artifact') FROM derived_metadata
+        "SELECT blob_id, config, json_extract(payload, '$.artifact') FROM derived_metadata
          WHERE extractor = ?2 AND blob_id IN (SELECT value FROM json_each(?1)) ORDER BY id",
     )?;
-    let mut out = HashMap::new();
+    // Blob → (under the default configuration?, artifact name).
+    let mut chosen: HashMap<i64, (bool, Option<String>)> = HashMap::new();
     for row in stmt.query_map(params![ids_json, thumbnail::NAME], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
     })? {
-        let (blob, artifact) = row?;
-        match artifact.as_deref().and_then(|a| a.rsplit('/').next()) {
-            Some(name) => out.insert(blob, name.to_string()),
-            None => out.remove(&blob),
-        };
+        let (blob, config, artifact) = row?;
+        let is_default = config == default;
+        if is_default || !chosen.get(&blob).is_some_and(|(d, _)| *d) {
+            let name = artifact.as_deref().and_then(|a| a.rsplit('/').next()).map(String::from);
+            chosen.insert(blob, (is_default, name));
+        }
     }
-    Ok(out)
+    Ok(chosen.into_iter().filter_map(|(blob, (_, name))| Some((blob, name?))).collect())
 }
 
 pub fn format_label(payload: &str) -> String {

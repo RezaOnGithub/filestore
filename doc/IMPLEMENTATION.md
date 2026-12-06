@@ -415,7 +415,8 @@ post-restore Checks useful (1.3).
   `1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=…;ffprobe=…`.
   Another build of any of the four tools, or installing a missing one, is
   another identity: the next thumbnail Verify makes a new result for every
-  content it reads, beside the earlier one, and views show the newest.
+  content it reads, beside the earlier one, and views show the newest
+  (see Display).
   What the tools report does not cover the libraries they load (libjpeg,
   libpng, zlib); a library update that changes output goes unnoticed,
   because an existing result is not recomputed.
@@ -436,8 +437,16 @@ post-restore Checks useful (1.3).
   trigger guards them; they are written once per identity and never
   replaced, except an orphan of the same name.
 * **Display.** `thumbnail` in entries and Blob detail names the artifact
-  of a Blob's most recent thumbnail result, if it has one (§4.2,
-  "Corrections"); `GET /api/blobs/{id}/artifacts/{name}` serves it.
+  of one thumbnail result of the Blob, which
+  `GET /api/blobs/{id}/artifacts/{name}` serves. §4.2 ("Corrections") has
+  default views show the most recently created result for one Blob,
+  extractor name, and configuration, but does not say which
+  configuration. Views use the default one (`{"size":256}`) and, for a
+  Blob without a result under it, the most recent result under any
+  configuration. A Verify that asks for another size therefore changes
+  nothing that views show for Blobs that already have a default-size
+  thumbnail. Within the chosen configuration, the most recent result
+  wins, also when it has no image: then no thumbnail is shown.
 * **Omitted:** retraction, running an extractor outside a scan (a Verify
   that names it is the backfill), and, for thumbnails, the UI, the backfill
   advisor, and the override ([PLANS.md](PLANS.md#1-thumbnails) items 5–7).

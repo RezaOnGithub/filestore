@@ -294,6 +294,49 @@ fn an_existing_thumbnail_is_not_made_again() {
 }
 
 #[test]
+fn views_show_the_thumbnail_of_the_default_size_first() {
+    let mut e = env();
+    let out = e._tmp.path().join("tools/out.png");
+    fake_tools(&mut e, &format!("cat {}", out.display()));
+    fs::write(&out, png(16, 16)).unwrap();
+    e.write("a.png", &image(1));
+    e.write("b.png", &image(2));
+    let large = vec![request("thumbnail", json!({"size": 1024}))];
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    e.verify_extracting(vec![file("a.png"), file("b.png")], large);
+
+    // The artifact name of a Blob's result under a configuration.
+    let artifact = |path: &str, config: &str| -> String {
+        let blob = e.state(path).unwrap().blob.unwrap();
+        let rel: String = e
+            .cat
+            .conn
+            .query_row(
+                "SELECT json_extract(d.payload, '$.artifact') FROM derived_metadata d JOIN blobs b ON b.id = d.blob_id
+                 WHERE b.public_id = ?1 AND d.extractor = 'thumbnail' AND d.config = ?2",
+                [&blob, config],
+                |r| r.get(0),
+            )
+            .unwrap();
+        rel.rsplit('/').next().unwrap().to_string()
+    };
+    let shown = |path: &str| {
+        let blob = e.state(path).unwrap().blob.unwrap();
+        let detail = query::blob_detail(&e.cat, &blob).unwrap().thumbnail;
+        let entry = query::location_detail(&e.cat, path).unwrap().current.unwrap().thumbnail;
+        assert_eq!(detail, entry, "{path}: Blob detail and entry agree");
+        entry
+    };
+    let (default, large) = (r#"{"size":256}"#, r#"{"size":1024}"#);
+    assert_ne!(artifact("a.png", default), artifact("a.png", large));
+    // A newer result of another size does not replace the default one.
+    assert_eq!(shown("a.png"), Some(artifact("a.png", default)));
+    // Without a default-size result, the newest of any size is shown.
+    assert_eq!(shown("b.png"), Some(artifact("b.png", large)));
+    e.assert_rebuild_matches();
+}
+
+#[test]
 fn a_tool_past_the_deadline_is_killed_and_the_content_stands() {
     let mut e = env();
     e.write("a.png", &image(1));

@@ -48,6 +48,12 @@ pub fn canonical(v: &Value) -> Result<String, String> {
     Ok(json!({"size": size}).to_string())
 }
 
+/// The canonical configuration a request without settings gets, which
+/// views prefer.
+pub fn default_config() -> String {
+    canonical(&json!({})).expect("the default settings are valid")
+}
+
 /// The tool that makes a thumbnail of a format `sniff` reports.
 enum Source {
     /// ImageMagick, with the coder that reads this format.
