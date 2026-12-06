@@ -10,7 +10,7 @@
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts, Json, OptionalFromRequest, OriginalUri, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Json, OptionalFromRequest, OriginalUri, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -178,6 +178,10 @@ fn ok<T: serde::Serialize>(v: T) -> ApiResult {
     Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
 }
 
+/// The largest link statement `POST /api/link-statements` takes. Other
+/// bodies keep Axum's 2 MiB; a bundle's statement has a line per file.
+pub const STATEMENT_BODY_LIMIT: usize = 64 << 20;
+
 /// The API, under `/api`.
 pub fn router(h: Handle) -> Router {
     // `nest` leaves `/api/` itself to the outer fallback, the web UI.
@@ -213,7 +217,10 @@ fn routes(h: Handle) -> Router {
         .route("/lineages/{id}", get(lineage).patch(rename_lineage).delete(remove_lineage))
         .route("/lineages/{id}/revisions", post(add_revision))
         .route("/revisions/{id}", axum::routing::patch(update_revision).delete(remove_revision))
-        .route("/link-statements", get(statements).post(submit_statement))
+        .route(
+            "/link-statements",
+            get(statements).post(submit_statement).layer(DefaultBodyLimit::max(STATEMENT_BODY_LIMIT)),
+        )
         .route("/link-statements/{id}", get(statement))
         .route("/link-statements/{id}/withdraw", post(withdraw_statement))
         .route("/bundle-checks/{scan}", get(bundle_check))

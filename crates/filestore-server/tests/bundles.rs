@@ -147,8 +147,15 @@ fn a_rejected_statement_is_an_error_and_records_nothing() {
         let msg = r.body(&good).send().assert_error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert!(msg.contains("application/jsonl"), "{msg}");
     }
-    let too_big = format!("{}{}", good, " ".repeat(2 * 1024 * 1024));
-    submit(&srv, "/api/link-statements", &too_big).assert_error(StatusCode::PAYLOAD_TOO_LARGE);
+    // A statement may be larger than other bodies: up to 64 MiB.
+    let padded = |len: usize| {
+        let (head, line) = (header("docs").to_string(), json!({"path": "a.txt"}).to_string());
+        format!("{head}{}\n{line}\n", " ".repeat(len - head.len() - line.len() - 2))
+    };
+    let r = submit(&srv, "/api/link-statements", &padded(3 * 1024 * 1024));
+    assert_eq!(r.status, StatusCode::OK, "3 MiB, over the 2 MiB of other routes: {}", &r.body[..r.body.len().min(300)]);
+    let msg = submit(&srv, "/api/link-statements", &padded(64 * 1024 * 1024 + 1)).assert_error(StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(msg.contains("length limit exceeded"), "{msg}");
     srv.request("POST", "/api/link-statements").header("content-type", "application/jsonl").body(&good).send().assert_error(StatusCode::UNAUTHORIZED);
     // `application/x-ndjson` is JSON Lines too.
     let r = srv.authed("POST", "/api/link-statements").header("content-type", "application/x-ndjson; charset=utf-8").body(&good).send();

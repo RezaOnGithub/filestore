@@ -1015,7 +1015,7 @@ not replace the status, so last-known evidence stays visible.
   500. Input that Axum's extractors reject keeps Axum's message: a body,
   query string, or path parameter that cannot be parsed or has the wrong
   type → 400 (Axum's own 422 included), a missing or non-JSON content type
-  → 415, a body over 2 MiB → 413. An unknown route → 404, a method the
+  → 415, a body over 2 MiB (64 MiB for a link statement) → 413. An unknown route → 404, a method the
   route does not take → 405 with `Allow`, a missing token → 401.
 * `GET /api/status` returns progress, the queue, catalog info, and a
   `data_version` that increments on every change. Clients poll it and
@@ -1161,7 +1161,7 @@ not replace the status, so last-known evidence stays visible.
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
-| Request body | 2 MiB at most (Axum's default) | `axum::extract::DefaultBodyLimit` |
+| Request body | 2 MiB at most (Axum's default); a link statement 64 MiB | `axum::extract::DefaultBodyLimit`, `STATEMENT_BODY_LIMIT` in `filestore-server/src/api.rs` |
 | Access token | 256 bits, hex, in `<catalog>/token`; the UI's copy in `localStorage` key `filestore.token` | `filestore-server/src/auth.rs`, `web/src/api.ts` |
 | Catalog directory | created with mode 0700; a warning when group or others have access | `catalog.rs`, `filestore-server/src/main.rs` |
 

@@ -86,7 +86,7 @@ What this protects, and its limits:
 * Request bodies are JSON and need `Content-Type: application/json`
   (a `charset` parameter is allowed). At most 2 MiB. The one exception is
   [`POST /api/link-statements`](#post-apilink-statements), whose body is
-  JSON Lines.
+  JSON Lines, of up to 64 MiB.
 * Every successful response is `200 OK` with a JSON body, except an
   [artifact](#get-apiblobsidartifactsname), which is the file itself.
   Mutations that return nothing answer `{}`.
@@ -118,7 +118,7 @@ failing lines as data.
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
 | 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
-| 413 | The body is larger than 2 MiB. |
+| 413 | The body is larger than 2 MiB, or 64 MiB for a link statement. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON (JSON Lines for `POST /api/link-statements`). |
 | 500 | A database or I/O failure inside the server. |
 
@@ -1228,7 +1228,8 @@ of unrelated statements on one Blob coexist.
 #### `POST /api/link-statements`
 
 Body: a statement, with `Content-Type: application/jsonl` (or
-`application/x-ndjson`), at most 2 MiB, UTF-8. Query: `request_id`
+`application/x-ndjson`), at most 64 MiB (a line per file: hundreds of
+thousands of lines), UTF-8. Query: `request_id`
 (optional; see [retries](#request-ids-and-retries)).
 
 Response for an accepted statement:
