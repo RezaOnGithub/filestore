@@ -12,6 +12,7 @@ pub mod extract;
 pub mod fsx;
 pub mod ids;
 pub mod ledger;
+pub mod links;
 pub mod pathenc;
 pub mod project;
 pub mod query;

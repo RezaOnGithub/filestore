@@ -56,6 +56,8 @@ GROUPS = [
         ("revisions", "content identity immutable"),
         ("revision_parents", "DAG within one Lineage"),
         ("thumbnail_overrides", "one per Blob · whose thumbnail is shown instead"),
+        ("link_statements", "accepted statements · immutable but withdrawn_at · superseded at most once"),
+        ("manifest_links", "one link per line · immutable · relative_path = a bundle's layout"),
     ]),
 ]
 

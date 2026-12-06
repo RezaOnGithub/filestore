@@ -333,6 +333,35 @@ digraph filestore_schema {
     <TR><TD PORT="thumbnail_blob_id" ALIGN="LEFT" CELLPADDING="3">thumbnail_blob_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
     <TR><TD PORT="assigned_at" ALIGN="LEFT" CELLPADDING="3">assigned_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
   </TABLE>>];
+  link_statements [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
+    <TR><TD BGCOLOR="#7C3AED" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>link_statements</B></FONT><BR/><FONT COLOR="#EDE9FE" POINT-SIZE="8">accepted statements · immutable but withdrawn_at · superseded at most once</FONT></TD></TR>
+    <TR><TD PORT="id" ALIGN="LEFT" CELLPADDING="3"><B>id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT></TD></TR>
+    <TR><TD PORT="public_id" ALIGN="LEFT" CELLPADDING="3">public_id <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT>  <FONT COLOR="#7C3AED">UQ</FONT></TD></TR>
+    <TR><TD PORT="manifest_id" ALIGN="LEFT" CELLPADDING="3">manifest_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="semantic_op_id" ALIGN="LEFT" CELLPADDING="3">semantic_op_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="submitter_name" ALIGN="LEFT" CELLPADDING="3">submitter_name <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="submitter_version" ALIGN="LEFT" CELLPADDING="3">submitter_version <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="submitter_configuration" ALIGN="LEFT" CELLPADDING="3">submitter_configuration <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="is_bundle" ALIGN="LEFT" CELLPADDING="3">is_bundle <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
+    <TR><TD PORT="base" ALIGN="LEFT" CELLPADDING="3">base <FONT COLOR="#94A3B8" POINT-SIZE="8">blob</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="observed_since" ALIGN="LEFT" CELLPADDING="3">observed_since <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="evaluated_seq" ALIGN="LEFT" CELLPADDING="3">evaluated_seq <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="replaces_statement_id" ALIGN="LEFT" CELLPADDING="3">replaces_statement_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#7C3AED">UQ</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="created_at" ALIGN="LEFT" CELLPADDING="3">created_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
+    <TR><TD PORT="withdrawn_at" ALIGN="LEFT" CELLPADDING="3">withdrawn_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+  </TABLE>>];
+  manifest_links [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
+    <TR><TD BGCOLOR="#7C3AED" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>manifest_links</B></FONT><BR/><FONT COLOR="#EDE9FE" POINT-SIZE="8">one link per line · immutable · relative_path = a bundle's layout</FONT></TD></TR>
+    <TR><TD PORT="statement_id" ALIGN="LEFT" CELLPADDING="3"><B>statement_id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="ordinal" ALIGN="LEFT" CELLPADDING="3"><B>ordinal</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT></TD></TR>
+    <TR><TD PORT="blob_id" ALIGN="LEFT" CELLPADDING="3">blob_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="record_ordinal" ALIGN="LEFT" CELLPADDING="3">record_ordinal <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="entry_path" ALIGN="LEFT" CELLPADDING="3">entry_path <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="role" ALIGN="LEFT" CELLPADDING="3">role <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="relative_path" ALIGN="LEFT" CELLPADDING="3">relative_path <FONT COLOR="#94A3B8" POINT-SIZE="8">blob</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="verified_by_read_id" ALIGN="LEFT" CELLPADDING="3">verified_by_read_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="resolved_obs_id" ALIGN="LEFT" CELLPADDING="3">resolved_obs_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+  </TABLE>>];
 
   // Foreign keys
   locations:parent_id -> locations:id [color="#1E40AF80"];
@@ -383,6 +412,12 @@ digraph filestore_schema {
   revision_parents:revision_id -> revisions:id [color="#7C3AED80"];
   thumbnail_overrides:thumbnail_blob_id -> blobs:id [color="#7C3AED80"];
   thumbnail_overrides:blob_id -> blobs:id [color="#7C3AED80"];
+  link_statements:replaces_statement_id -> link_statements:id [color="#7C3AED80"];
+  link_statements:semantic_op_id -> semantic_ops:id [color="#7C3AED80"];
+  manifest_links:resolved_obs_id -> observations:id [color="#7C3AED80"];
+  manifest_links:verified_by_read_id -> reads:id [color="#7C3AED80"];
+  manifest_links:blob_id -> blobs:id [color="#7C3AED80"];
+  manifest_links:statement_id -> link_statements:id [color="#7C3AED80"];
 
   // Logical references
   occurrences:first_obs_id -> observations:id [color="#0E749080", style=dashed];

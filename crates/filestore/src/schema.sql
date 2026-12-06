@@ -4,7 +4,8 @@
 --   plumbing   scans, observations, enumerations, reads, blobs, baselines
 --   metadata   derived_metadata (extractor output), extractor_failures
 --   projection occurrences (rebuildable from published plumbing)
---   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops
+--   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops,
+--              link_statements, manifest_links
 --   app        action_provenance, command_ledger, meta
 --
 -- Evidence rows are immutable and can be added only while their scan is
@@ -478,6 +479,75 @@ CREATE TABLE thumbnail_overrides (
     assigned_at       INTEGER NOT NULL,
     CHECK (thumbnail_blob_id != blob_id)
 ) STRICT;
+
+-- Link statements (DESIGN.md §12.2, §13.6): accepted statements only, each
+-- inserted with its links and its semantic operation. Immutable, except
+-- that withdrawal sets withdrawn_at once. A replacement names the statement
+-- it supersedes, which must be current; each is superseded at most once.
+-- A statement without a manifest is a bundle (§12.3).
+CREATE TABLE link_statements (
+    id                      INTEGER PRIMARY KEY,
+    public_id               TEXT NOT NULL UNIQUE,
+    manifest_id             INTEGER,   -- manifests come with PLANS.md step 3
+    semantic_op_id          INTEGER NOT NULL REFERENCES semantic_ops(id),
+    submitter_name          TEXT NOT NULL,
+    submitter_version       TEXT NOT NULL,
+    submitter_configuration TEXT NOT NULL,
+    is_bundle               INTEGER NOT NULL CHECK (is_bundle IN (0, 1)),
+    base                    BLOB,      -- root-relative directory, if the header gives one
+    observed_since          INTEGER,   -- publication sequence
+    evaluated_seq           INTEGER,   -- publication its paths were resolved against
+    replaces_statement_id   INTEGER UNIQUE REFERENCES link_statements(id),
+    created_at              INTEGER NOT NULL,
+    withdrawn_at            INTEGER,
+    CHECK (manifest_id IS NOT NULL OR is_bundle = 1)
+) STRICT;
+
+-- One link per line of a statement. relative_path is a bundle's layout: the
+-- line's path, unique within the statement; NULL outside a bundle. A line
+-- resolved from a path records the read that verified its Blob and the
+-- observation that showed the file unchanged; a line naming its Blob, none.
+CREATE TABLE manifest_links (
+    statement_id        INTEGER NOT NULL REFERENCES link_statements(id),
+    ordinal             INTEGER NOT NULL CHECK (ordinal >= 0),
+    blob_id             INTEGER NOT NULL REFERENCES blobs(id),
+    record_ordinal      INTEGER,
+    entry_path          TEXT,
+    role                TEXT,
+    relative_path       BLOB,
+    verified_by_read_id INTEGER REFERENCES reads(id),
+    resolved_obs_id     INTEGER REFERENCES observations(id),
+    PRIMARY KEY (statement_id, ordinal),
+    UNIQUE (statement_id, relative_path),
+    CHECK ((verified_by_read_id IS NULL) = (resolved_obs_id IS NULL))
+) STRICT;
+CREATE INDEX manifest_links_blob ON manifest_links(blob_id);
+
+CREATE TRIGGER link_statements_immutable BEFORE UPDATE OF
+    id, public_id, manifest_id, semantic_op_id, submitter_name, submitter_version,
+    submitter_configuration, is_bundle, base, observed_since, evaluated_seq,
+    replaces_statement_id, created_at ON link_statements
+BEGIN SELECT RAISE(ABORT, 'link statements are immutable'); END;
+CREATE TRIGGER link_statements_withdrawn_once BEFORE UPDATE OF withdrawn_at ON link_statements
+WHEN OLD.withdrawn_at IS NOT NULL OR NEW.withdrawn_at IS NULL
+BEGIN SELECT RAISE(ABORT, 'a statement is withdrawn once'); END;
+CREATE TRIGGER link_statements_withdraw_current BEFORE UPDATE OF withdrawn_at ON link_statements
+WHEN EXISTS (SELECT 1 FROM link_statements WHERE replaces_statement_id = OLD.id)
+BEGIN SELECT RAISE(ABORT, 'a superseded statement cannot be withdrawn'); END;
+CREATE TRIGGER link_statements_replace_current BEFORE INSERT ON link_statements
+WHEN (SELECT withdrawn_at FROM link_statements WHERE id = NEW.replaces_statement_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'only a current statement can be replaced'); END;
+CREATE TRIGGER link_statements_no_delete BEFORE DELETE ON link_statements
+BEGIN SELECT RAISE(ABORT, 'link statements are retained'); END;
+CREATE TRIGGER manifest_links_fit BEFORE INSERT ON manifest_links
+WHEN (SELECT is_bundle FROM link_statements WHERE id = NEW.statement_id) IS NOT (NEW.relative_path IS NOT NULL)
+  OR ((SELECT manifest_id FROM link_statements WHERE id = NEW.statement_id) IS NULL
+      AND (NEW.record_ordinal IS NOT NULL OR NEW.entry_path IS NOT NULL))
+BEGIN SELECT RAISE(ABORT, 'a link must fit its statement'); END;
+CREATE TRIGGER manifest_links_immutable BEFORE UPDATE ON manifest_links
+BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
+CREATE TRIGGER manifest_links_no_delete BEFORE DELETE ON manifest_links
+BEGIN SELECT RAISE(ABORT, 'links are retained'); END;
 
 -- Idempotent command acceptance: a retried request returns the original result.
 CREATE TABLE command_ledger (

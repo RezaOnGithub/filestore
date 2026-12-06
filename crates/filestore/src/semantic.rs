@@ -14,13 +14,24 @@ use crate::{Error, Result, pathenc};
 pub const ACTOR: &str = "local-user";
 
 fn record_op(conn: &Connection, kind: &str, summary: &str, changes: Value, provenance: Option<i64>) -> Result<String> {
+    Ok(record_op_row(conn, kind, summary, changes, provenance)?.1)
+}
+
+/// Log a semantic operation; returns its row ID and public ID.
+pub(crate) fn record_op_row(
+    conn: &Connection,
+    kind: &str,
+    summary: &str,
+    changes: Value,
+    provenance: Option<i64>,
+) -> Result<(i64, String)> {
     let id = new_public_id("op");
     conn.execute(
         "INSERT INTO semantic_ops (public_id, kind, actor, summary, changes, provenance_id, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![id, kind, ACTOR, summary, changes.to_string(), provenance, now_ms()],
     )?;
-    Ok(id)
+    Ok((conn.last_insert_rowid(), id))
 }
 
 fn check_name(name: &str, what: &str) -> Result<String> {

@@ -1,0 +1,858 @@
+//! Link statements (DESIGN.md §12.2, §13.6): commands, submitted as JSON
+//! Lines, that assert that a manifest describes certain Blobs, that the
+//! Blobs form a bundle with a fixed layout (§12.3), or both.
+//!
+//! A statement is accepted or rejected whole. Validation and path
+//! resolution collect every failing line before anything is written; an
+//! accepted statement, its links, and its semantic operation are inserted
+//! in one atomic section. A `path` line resolves to a Blob from the
+//! occurrence projection only: a statement never reads the filesystem and
+//! never starts a scan. Statements are immutable afterwards, except that a
+//! user can withdraw one; a correction is a new statement that `replaces`
+//! the earlier one in the same atomic section.
+//!
+//! Manifests do not exist yet (PLANS.md step 3), so a statement that names
+//! one is rejected as naming an unknown manifest, and only bundles without
+//! a manifest can be accepted.
+
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::ids::{new_public_id, now_ms};
+use crate::{Error, Result, pathenc, semantic};
+
+/// The format version a header's `filestore_links` must give.
+pub const FORMAT_VERSION: u64 = 1;
+
+const HEADER_MEMBERS: [&str; 7] = ["filestore_links", "manifest", "submitter", "base", "bundle", "observed_since", "replaces"];
+const LINE_MEMBERS: [&str; 5] = ["blob", "path", "record", "entry", "role"];
+const SUBMITTER_MEMBERS: [&str; 3] = ["name", "version", "configuration"];
+
+/// Who produced a statement: a tool, or a frontend submitting on a user's
+/// behalf, identified like an extractor.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Submitter {
+    pub name: String,
+    pub version: String,
+    pub configuration: String,
+}
+
+/// Why one line of a rejected statement failed. `line` counts from 1, the
+/// header.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub line: usize,
+    /// `invalid`, `unknown_manifest`, `unknown_blob`, `unknown_statement`,
+    /// `not_current`, or one of the path-resolution reasons of §12.2:
+    /// `location_unknown`, `occurrence_unidentified`,
+    /// `modified_since_verification`, `content_contradicted`,
+    /// `evidence_unresolved`, `observation_too_old`.
+    pub reason: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Accepted {
+    /// The statement's public ID, `stmt_…`.
+    pub id: String,
+    /// Its semantic operation, `op_…`.
+    pub op: String,
+    pub bundle: bool,
+    pub links: usize,
+    pub evaluated_seq: Option<i64>,
+    pub replaces: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum Submission {
+    Accepted(Accepted),
+    /// Nothing was recorded. One failure or more per failing line, in line
+    /// order.
+    Rejected(Vec<Failure>),
+}
+
+/// The text of an error for a rejected statement: every failure, on one
+/// line.
+pub fn rejection_message(failures: &[Failure]) -> String {
+    let lines: HashSet<usize> = failures.iter().map(|f| f.line).collect();
+    let list: Vec<String> = failures.iter().map(|f| format!("line {}: {}: {}", f.line, f.reason, f.message)).collect();
+    format!(
+        "the statement was rejected and nothing was recorded; {} line{} failed: {}",
+        lines.len(),
+        if lines.len() == 1 { "" } else { "s" },
+        list.join("; ")
+    )
+}
+
+struct Header {
+    /// The header is a JSON object: the rules that depend on it apply.
+    parsed: bool,
+    manifest: Option<String>,
+    submitter: Option<Submitter>,
+    /// The decoded base; `None` when absent or invalid.
+    base: Option<Vec<u8>>,
+    base_valid: bool,
+    bundle: bool,
+    observed_since: Option<i64>,
+    replaces: Option<String>,
+}
+
+struct Line {
+    number: usize,
+    blob: Option<String>,
+    path: Option<Vec<u8>>,
+    record: Option<i64>,
+    entry: Option<String>,
+    role: Option<String>,
+}
+
+/// A link ready to insert.
+struct Link {
+    blob: i64,
+    relative_path: Option<Vec<u8>>,
+    record: Option<i64>,
+    entry: Option<String>,
+    role: Option<String>,
+    resolved: Option<Resolved>,
+}
+
+#[derive(Clone, Copy)]
+struct Resolved {
+    blob: i64,
+    read: i64,
+    obs: i64,
+}
+
+struct Failures(Vec<Failure>);
+
+impl Failures {
+    fn add(&mut self, line: usize, reason: &str, message: impl Into<String>) {
+        self.0.push(Failure {
+            line,
+            reason: reason.into(),
+            message: message.into(),
+        });
+    }
+}
+
+fn nonempty_string(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.trim().is_empty()).map(String::from)
+}
+
+fn unknown_members(obj: &Map<String, Value>, known: &[&str]) -> Vec<String> {
+    let mut unknown: Vec<String> = obj.keys().filter(|k| !known.contains(&k.as_str())).cloned().collect();
+    unknown.sort();
+    unknown
+}
+
+fn parse_header(text: &str, f: &mut Failures) -> Header {
+    let mut h = Header {
+        parsed: false,
+        manifest: None,
+        submitter: None,
+        base: None,
+        base_valid: true,
+        bundle: false,
+        observed_since: None,
+        replaces: None,
+    };
+    let obj = match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(o)) => o,
+        Ok(_) => {
+            f.add(1, "invalid", "the header is not a JSON object");
+            return h;
+        }
+        Err(e) => {
+            f.add(1, "invalid", format!("the header is not JSON: {e}"));
+            return h;
+        }
+    };
+    h.parsed = true;
+    let unknown = unknown_members(&obj, &HEADER_MEMBERS);
+    if !unknown.is_empty() {
+        f.add(1, "invalid", format!("unknown header members: {}", unknown.join(", ")));
+    }
+    match obj.get("filestore_links") {
+        None => f.add(1, "invalid", "the header has no `filestore_links`; the format version is 1"),
+        Some(v) if v.as_u64() == Some(FORMAT_VERSION) => {}
+        Some(v) => f.add(1, "invalid", format!("`filestore_links` is {v}; only format version 1 is known")),
+    }
+    match obj.get("bundle") {
+        None => {}
+        Some(Value::Bool(b)) => h.bundle = *b,
+        Some(_) => f.add(1, "invalid", "`bundle` must be true or false"),
+    }
+    match obj.get("submitter") {
+        None => f.add(1, "invalid", "the header has no `submitter`: every statement names the program that produced it"),
+        Some(Value::Object(s)) => {
+            let unknown = unknown_members(s, &SUBMITTER_MEMBERS);
+            if !unknown.is_empty() {
+                f.add(1, "invalid", format!("unknown submitter members: {}", unknown.join(", ")));
+            }
+            let field = |k: &str| s.get(k).and_then(nonempty_string);
+            match (field("name"), field("version"), field("configuration")) {
+                (Some(name), Some(version), Some(configuration)) if unknown.is_empty() => {
+                    h.submitter = Some(Submitter { name, version, configuration });
+                }
+                (Some(_), Some(_), Some(_)) => {}
+                _ => f.add(
+                    1,
+                    "invalid",
+                    "`submitter` needs `name`, `version`, and `configuration`, each a non-empty string",
+                ),
+            }
+        }
+        Some(_) => f.add(1, "invalid", "`submitter` must be an object with `name`, `version`, and `configuration`"),
+    }
+    match obj.get("manifest") {
+        None if !h.bundle => f.add(1, "invalid", "a statement that is not a bundle must name a `manifest`"),
+        None => {}
+        Some(v) => match nonempty_string(v) {
+            Some(m) => h.manifest = Some(m),
+            None => f.add(1, "invalid", "`manifest` must be a manifest ID"),
+        },
+    }
+    match obj.get("base") {
+        None => {}
+        Some(Value::String(s)) => match pathenc::decode_relative(s) {
+            Ok(b) => h.base = Some(b),
+            Err(e) => {
+                h.base_valid = false;
+                f.add(1, "invalid", format!("`base`: {e}"));
+            }
+        },
+        Some(_) => {
+            h.base_valid = false;
+            f.add(1, "invalid", "`base` must be a root-relative path");
+        }
+    }
+    match obj.get("observed_since") {
+        None => {}
+        Some(v) => match v.as_i64().filter(|n| *n >= 1) {
+            Some(n) => h.observed_since = Some(n),
+            None => f.add(1, "invalid", "`observed_since` must be a publication sequence, an integer from 1"),
+        },
+    }
+    match obj.get("replaces") {
+        None => {}
+        Some(v) => match nonempty_string(v) {
+            Some(r) => h.replaces = Some(r),
+            None => f.add(1, "invalid", "`replaces` must be a statement ID"),
+        },
+    }
+    h
+}
+
+fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures) -> Option<(Line, Value)> {
+    let before = f.0.len();
+    let value: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) if text.trim().is_empty() => {
+            f.add(number, "invalid", format!("the line is empty ({e})"));
+            return None;
+        }
+        Err(e) => {
+            f.add(number, "invalid", format!("the line is not JSON: {e}"));
+            return None;
+        }
+    };
+    let Value::Object(obj) = &value else {
+        f.add(number, "invalid", "the line is not a JSON object");
+        return None;
+    };
+    let unknown = unknown_members(obj, &LINE_MEMBERS);
+    if !unknown.is_empty() {
+        f.add(number, "invalid", format!("unknown members: {}", unknown.join(", ")));
+    }
+    let mut line = Line {
+        number,
+        blob: None,
+        path: None,
+        record: None,
+        entry: None,
+        role: None,
+    };
+    if let Some(v) = obj.get("blob") {
+        match nonempty_string(v) {
+            Some(b) => line.blob = Some(b),
+            None => f.add(number, "invalid", "`blob` must be a Blob ID"),
+        }
+    }
+    if let Some(v) = obj.get("path") {
+        match v.as_str().map(pathenc::decode_relative) {
+            Some(Ok(p)) if !p.is_empty() => line.path = Some(p),
+            Some(Ok(_)) => f.add(number, "invalid", "`path` must name a file, not the base itself"),
+            Some(Err(e)) => f.add(number, "invalid", format!("`path`: {e}")),
+            None => f.add(number, "invalid", "`path` must be a relative path"),
+        }
+    }
+    if let Some(v) = obj.get("record") {
+        match v.as_i64().filter(|n| *n >= 0) {
+            Some(n) => line.record = Some(n),
+            None => f.add(number, "invalid", "`record` must be a record ordinal, an integer from 0"),
+        }
+    }
+    if let Some(v) = obj.get("entry") {
+        match v.as_str() {
+            Some(e) => line.entry = Some(e.to_string()),
+            None => f.add(number, "invalid", "`entry` must be a JSON path"),
+        }
+    }
+    if let Some(v) = obj.get("role") {
+        match nonempty_string(v) {
+            Some(r) => line.role = Some(r),
+            None => f.add(number, "invalid", "`role` must be a non-empty string"),
+        }
+    }
+    if !obj.contains_key("blob") && !obj.contains_key("path") {
+        f.add(number, "invalid", "a line names its file by `blob` or by `path`");
+    }
+    if !h.parsed {
+        // Whatever else may be wrong depends on the header.
+        return None;
+    }
+    if h.bundle && obj.contains_key("blob") && !obj.contains_key("path") {
+        f.add(number, "invalid", "every line of a bundle gives the file's `path` in the bundle");
+    }
+    if !h.bundle && obj.contains_key("blob") && obj.contains_key("path") {
+        f.add(number, "invalid", "outside a bundle, a line gives `blob` or `path`, not both");
+    }
+    if h.manifest.is_none() && (obj.contains_key("record") || obj.contains_key("entry")) {
+        f.add(number, "invalid", "`record` and `entry` refer to a manifest, and the statement names none");
+    }
+    (f.0.len() == before).then_some((line, value))
+}
+
+/// Resolve a `path` line from the occurrence projection (§12.2, "Naming a
+/// file by path"). `Err` carries the reason and a message.
+fn resolve(
+    conn: &Connection,
+    epoch: Option<i64>,
+    path: &[u8],
+    observed_since: Option<i64>,
+) -> Result<std::result::Result<Resolved, (&'static str, String)>> {
+    let shown = pathenc::encode(path);
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        Option<String>,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        [Option<i64>; 4],
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        [Option<i64>; 4],
+    )> = match epoch {
+        None => None,
+        Some(epoch) => conn
+            .query_row(
+                "SELECT o.kind, o.content, o.content_blob_id, o.verified_blob_id, o.verified_read_id,
+                        o.ino, o.size, o.mtime_ns, o.ctime_ns, o.issue, o.meta_issue, o.last_obs_id, o.last_seq,
+                        v.ino, v.size, v.mtime_ns, v.ctime_ns
+                 FROM occurrences o JOIN locations l ON l.id = o.location_id
+                 LEFT JOIN reads r ON r.id = o.verified_read_id
+                 LEFT JOIN observations v ON v.id = r.opened_obs_id
+                 WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL",
+                params![path, epoch],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
+                        r.get(9)?,
+                        r.get(10)?,
+                        r.get(11)?,
+                        r.get(12)?,
+                        [r.get(13)?, r.get(14)?, r.get(15)?, r.get(16)?],
+                    ))
+                },
+            )
+            .optional()?,
+    };
+    let Some((kind, content, content_blob, verified_blob, verified_read, now, issue, meta_issue, last_obs, last_seq, then)) =
+        row
+    else {
+        return Ok(Err(("location_unknown", format!("there is no current occurrence at {shown}"))));
+    };
+    if kind.as_deref() != Some("file") {
+        let what = kind.map(|k| format!("a {k}")).unwrap_or_else(|| "of unknown type".into());
+        return Ok(Err(("location_unknown", format!("{shown} is {what}, not a regular file"))));
+    }
+    let (Some(blob), Some(read)) = (verified_blob, verified_read) else {
+        return Ok(Err(("occurrence_unidentified", format!("the file at {shown} was never verified"))));
+    };
+    if content == "changed" && content_blob == Some(blob) {
+        return Ok(Err((
+            "content_contradicted",
+            format!("a later comparison at {shown} ruled out the Blob verified there"),
+        )));
+    }
+    if now != then || content != "verified" || content_blob != Some(blob) {
+        let what = ["inode", "size", "modification time", "change time"]
+            .iter()
+            .zip(now.iter().zip(then.iter()))
+            .find(|(_, (a, b))| a != b)
+            .map(|(w, _)| *w);
+        let message = match what {
+            Some(w) => format!("the {w} of {shown} differs from the read that verified it"),
+            None => format!("later content evidence at {shown} is about other content than the verified Blob"),
+        };
+        return Ok(Err(("modified_since_verification", message)));
+    }
+    if let Some(i) = issue.or(meta_issue) {
+        return Ok(Err(("evidence_unresolved", format!("a later read or observation of {shown} failed: {i}"))));
+    }
+    if let Some(since) = observed_since
+        && last_seq < since
+    {
+        return Ok(Err((
+            "observation_too_old",
+            format!("{shown} was last observed in publication {last_seq}, before {since}"),
+        )));
+    }
+    Ok(Ok(Resolved { blob, read, obs: last_obs }))
+}
+
+fn blob_row(conn: &Connection, public_id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT id FROM blobs WHERE public_id = ?1", [public_id], |r| r.get(0))
+        .optional()?)
+}
+
+/// Validate, resolve, and record a statement given as JSON Lines.
+pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
+    let tx = crate::catalog::atomic(conn)?;
+    let mut f = Failures(Vec::new());
+    let mut lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    if lines.len() > 1 && lines.last() == Some(&"") {
+        lines.pop();
+    }
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        f.add(1, "invalid", "the statement is empty: it starts with a header line");
+        return Ok(Submission::Rejected(f.0));
+    }
+    let h = parse_header(lines[0], &mut f);
+    if lines.len() == 1 {
+        f.add(1, "invalid", "the statement has no lines after the header");
+    }
+
+    // The header's references.
+    if let Some(m) = &h.manifest {
+        f.add(1, "unknown_manifest", format!("no manifest {m} exists (manifests are not implemented yet)"));
+    }
+    let mut replaces: Option<i64> = None;
+    if let Some(r) = &h.replaces {
+        let row: Option<(i64, Option<i64>, Option<String>)> = tx
+            .query_row(
+                "SELECT s.id, s.withdrawn_at, (SELECT n.public_id FROM link_statements n WHERE n.replaces_statement_id = s.id)
+                 FROM link_statements s WHERE s.public_id = ?1",
+                [r],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        match row {
+            None => f.add(1, "unknown_statement", format!("no statement {r} exists")),
+            Some((_, Some(_), _)) => f.add(1, "not_current", format!("{r} was withdrawn; only a current statement can be replaced")),
+            Some((_, _, Some(by))) => f.add(1, "not_current", format!("{r} was already superseded by {by}")),
+            Some((id, None, None)) => replaces = Some(id),
+        }
+    }
+
+    // Each line on its own, then across lines.
+    let mut parsed: Vec<Line> = Vec::new();
+    let mut seen_lines: HashMap<String, usize> = HashMap::new();
+    let mut seen_paths: HashMap<Vec<u8>, usize> = HashMap::new();
+    for (i, text) in lines.iter().enumerate().skip(1) {
+        let number = i + 1;
+        let Some((line, value)) = parse_line(number, text, &h, &mut f) else { continue };
+        if let Some(first) = seen_lines.insert(value.to_string(), number) {
+            f.add(number, "invalid", format!("a duplicate of line {first}"));
+            seen_lines.insert(value.to_string(), first);
+            continue;
+        }
+        if h.bundle
+            && let Some(p) = &line.path
+            && let Some(first) = seen_paths.insert(p.clone(), number)
+        {
+            f.add(number, "invalid", format!("the path {} is also on line {first}; paths in a bundle are unique", pathenc::encode(p)));
+            seen_paths.insert(p.clone(), first);
+            continue;
+        }
+        parsed.push(line);
+    }
+    let unresolved_paths: Vec<usize> = parsed.iter().filter(|l| l.blob.is_none()).map(|l| l.number).collect();
+    if h.bundle && h.base.is_none() && h.base_valid && !unresolved_paths.is_empty() {
+        let shown: Vec<String> = unresolved_paths.iter().map(|n| n.to_string()).collect();
+        f.add(
+            1,
+            "invalid",
+            format!("a bundle needs a `base` to resolve lines without `blob` (lines {})", shown.join(", ")),
+        );
+    }
+
+    // Name the Blobs, resolving paths from the projection.
+    let epoch: Option<i64> = tx.query_row("SELECT max(id) FROM epochs", [], |r| r.get(0))?;
+    let evaluated: i64 = tx.query_row("SELECT coalesce(max(publication_seq), 0) FROM scans", [], |r| r.get(0))?;
+    let mut links = Vec::with_capacity(parsed.len());
+    let mut resolved_any = false;
+    for line in &parsed {
+        let link = match (&line.blob, &line.path) {
+            (Some(b), path) => match blob_row(&tx, b)? {
+                Some(id) => Some(Link {
+                    blob: id,
+                    relative_path: path.clone().filter(|_| h.bundle),
+                    record: line.record,
+                    entry: line.entry.clone(),
+                    role: line.role.clone(),
+                    resolved: None,
+                }),
+                None => {
+                    f.add(line.number, "unknown_blob", format!("no Blob {b} is known"));
+                    None
+                }
+            },
+            (None, Some(path)) => {
+                if !h.base_valid || (h.bundle && h.base.is_none()) {
+                    continue; // reported on the header
+                }
+                let full = pathenc::join(h.base.as_deref().unwrap_or_default(), path);
+                resolved_any = true;
+                match resolve(&tx, epoch, &full, h.observed_since)? {
+                    Ok(r) => {
+                        Some(Link {
+                            blob: r.blob,
+                            relative_path: h.bundle.then(|| path.clone()),
+                            record: line.record,
+                            entry: line.entry.clone(),
+                            role: line.role.clone(),
+                            resolved: Some(r),
+                        })
+                    }
+                    Err((reason, message)) => {
+                        f.add(line.number, reason, message);
+                        None
+                    }
+                }
+            }
+            (None, None) => unreachable!("validated"),
+        };
+        links.extend(link);
+    }
+    if !f.0.is_empty() {
+        f.0.sort_by_key(|x| x.line);
+        return Ok(Submission::Rejected(f.0));
+    }
+
+    // Accepted: the statement, its links, and its operation, together.
+    let submitter = h.submitter.expect("validated");
+    let public = new_public_id("stmt");
+    let replaces_public = h.replaces.clone();
+    let base_text = h.base.as_deref().map(pathenc::encode);
+    let evaluated_seq = resolved_any.then_some(evaluated);
+    let kind = if h.bundle { "bundle" } else { "statement" };
+    let mut summary = format!(
+        "Declared {kind} {public} with {} link{}",
+        links.len(),
+        if links.len() == 1 { "" } else { "s" }
+    );
+    if let Some(b) = &base_text {
+        summary.push_str(&format!(" at {}", if b.is_empty() { "the root" } else { b }));
+    }
+    if let Some(r) = &replaces_public {
+        summary.push_str(&format!(", replacing {r}"));
+    }
+    let mut changes = vec![json!({
+        "entity": public,
+        "before": null,
+        "after": {
+            "bundle": h.bundle,
+            "manifest": h.manifest,
+            "submitter": submitter,
+            "base": base_text,
+            "observed_since": h.observed_since,
+            "evaluated_seq": evaluated_seq,
+            "links": links.len(),
+            "replaces": replaces_public,
+        },
+    })];
+    if let Some(r) = &replaces_public {
+        changes.push(json!({
+            "entity": r,
+            "before": {"status": "current"},
+            "after": {"status": "superseded", "superseded_by": public},
+        }));
+    }
+    let (op_row, op) = semantic::record_op_row(&tx, "submit_link_statement", &summary, Value::Array(changes), None)?;
+    tx.execute(
+        "INSERT INTO link_statements (public_id, manifest_id, semantic_op_id, submitter_name, submitter_version,
+                                      submitter_configuration, is_bundle, base, observed_since, evaluated_seq,
+                                      replaces_statement_id, created_at)
+         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            public,
+            op_row,
+            submitter.name,
+            submitter.version,
+            submitter.configuration,
+            h.bundle,
+            h.base,
+            h.observed_since,
+            evaluated_seq,
+            replaces,
+            now_ms()
+        ],
+    )?;
+    let statement = tx.last_insert_rowid();
+    for (ordinal, l) in links.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO manifest_links (statement_id, ordinal, blob_id, record_ordinal, entry_path, role,
+                                         relative_path, verified_by_read_id, resolved_obs_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                statement,
+                ordinal as i64,
+                l.blob,
+                l.record,
+                l.entry,
+                l.role,
+                l.relative_path,
+                l.resolved.map(|r| r.read),
+                l.resolved.map(|r| r.obs)
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(Submission::Accepted(Accepted {
+        id: public,
+        op,
+        bundle: h.bundle,
+        links: links.len(),
+        evaluated_seq,
+        replaces: replaces_public,
+    }))
+}
+
+/// Withdraw a current statement (§12.2, "Corrections"): its links stop
+/// being current, and it stays stored. Withdrawing it again changes nothing
+/// and logs nothing; a superseded statement cannot be withdrawn.
+pub fn withdraw(conn: &Connection, id: &str) -> Result<()> {
+    let tx = crate::catalog::atomic(conn)?;
+    let (row, withdrawn, replaced_by, bundle): (i64, Option<i64>, Option<String>, bool) = tx
+        .query_row(
+            "SELECT s.id, s.withdrawn_at,
+                    (SELECT n.public_id FROM link_statements n WHERE n.replaces_statement_id = s.id), s.is_bundle
+             FROM link_statements s WHERE s.public_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
+        .ok_or_else(|| Error::NotFound(id.to_string()))?;
+    if withdrawn.is_some() {
+        return Ok(());
+    }
+    if let Some(by) = replaced_by {
+        return Err(Error::Conflict(format!(
+            "{id} was superseded by {by} and is no longer current; withdraw {by} instead"
+        )));
+    }
+    let kind = if bundle { "bundle" } else { "statement" };
+    semantic::record_op_row(
+        &tx,
+        "withdraw_link_statement",
+        &format!("Withdrew {kind} {id}"),
+        json!([{"entity": id, "before": {"status": "current"}, "after": {"status": "withdrawn"}}]),
+        None,
+    )?;
+    tx.execute("UPDATE link_statements SET withdrawn_at = ?2 WHERE id = ?1", params![row, now_ms()])?;
+    tx.commit()?;
+    Ok(())
+}
+
+// ----- views ---------------------------------------------------------------
+
+/// A statement, as listed.
+#[derive(Serialize, Clone, Debug)]
+pub struct StatementView {
+    pub id: String,
+    pub bundle: bool,
+    pub manifest: Option<String>,
+    pub submitter: Submitter,
+    /// The header's `base`, in the text form.
+    pub base: Option<String>,
+    pub observed_since: Option<i64>,
+    /// The publication sequence its paths were resolved against; null when
+    /// every line named its Blob.
+    pub evaluated_seq: Option<i64>,
+    pub replaces: Option<String>,
+    pub replaced_by: Option<String>,
+    /// `current`, `superseded`, or `withdrawn`.
+    pub status: String,
+    pub created_at: i64,
+    pub withdrawn_at: Option<i64>,
+    /// Number of links.
+    pub links: i64,
+    /// The semantic operation that accepted it.
+    pub op: String,
+}
+
+/// One link of a statement.
+#[derive(Serialize, Clone, Debug)]
+pub struct LineView {
+    pub ordinal: i64,
+    pub blob: String,
+    /// A bundle's path of the file, relative to wherever the bundle is.
+    pub path: Option<String>,
+    pub role: Option<String>,
+    pub record: Option<i64>,
+    pub entry: Option<String>,
+    /// For a line resolved from a path: the scan of the read that verified
+    /// its Blob, and of the observation that showed the file unchanged.
+    pub verified_in_scan: Option<i64>,
+    pub observed_in_scan: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct StatementDetail {
+    #[serde(flatten)]
+    pub statement: StatementView,
+    pub lines: Vec<LineView>,
+}
+
+const STATEMENT_SELECT: &str = "SELECT s.id, s.public_id, s.is_bundle, s.submitter_name, s.submitter_version,
+        s.submitter_configuration, s.base, s.observed_since, s.evaluated_seq, p.public_id,
+        (SELECT n.public_id FROM link_statements n WHERE n.replaces_statement_id = s.id),
+        s.created_at, s.withdrawn_at, (SELECT count(*) FROM manifest_links k WHERE k.statement_id = s.id),
+        o.public_id
+    FROM link_statements s JOIN semantic_ops o ON o.id = s.semantic_op_id
+    LEFT JOIN link_statements p ON p.id = s.replaces_statement_id";
+
+fn statement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StatementView)> {
+    let replaced_by: Option<String> = r.get(10)?;
+    let withdrawn_at: Option<i64> = r.get(12)?;
+    let status = match (&replaced_by, withdrawn_at) {
+        (_, Some(_)) => "withdrawn",
+        (Some(_), None) => "superseded",
+        (None, None) => "current",
+    };
+    Ok((
+        r.get(0)?,
+        StatementView {
+            id: r.get(1)?,
+            bundle: r.get(2)?,
+            manifest: None,
+            submitter: Submitter {
+                name: r.get(3)?,
+                version: r.get(4)?,
+                configuration: r.get(5)?,
+            },
+            base: r.get::<_, Option<Vec<u8>>>(6)?.map(|b| pathenc::encode(&b)),
+            observed_since: r.get(7)?,
+            evaluated_seq: r.get(8)?,
+            replaces: r.get(9)?,
+            replaced_by,
+            status: status.into(),
+            created_at: r.get(11)?,
+            withdrawn_at,
+            links: r.get(13)?,
+            op: r.get(14)?,
+        },
+    ))
+}
+
+/// A statement is current when it is neither superseded nor withdrawn.
+const CURRENT: &str = "s.withdrawn_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)";
+
+/// Current statements, or with `history` every statement, newest first.
+pub fn list(conn: &Connection, history: bool) -> Result<Vec<StatementView>> {
+    let cond = if history { "1" } else { CURRENT };
+    let mut stmt = conn.prepare(&format!("{STATEMENT_SELECT} WHERE {cond} ORDER BY s.id DESC"))?;
+    let rows = stmt.query_map([], statement_row)?;
+    Ok(rows.map(|r| r.map(|(_, v)| v)).collect::<rusqlite::Result<_>>()?)
+}
+
+/// The row ID and view of a statement.
+pub(crate) fn statement(conn: &Connection, id: &str) -> Result<(i64, StatementView)> {
+    conn.query_row(&format!("{STATEMENT_SELECT} WHERE s.public_id = ?1"), [id], statement_row)
+        .optional()?
+        .ok_or_else(|| Error::NotFound(id.to_string()))
+}
+
+/// A statement with its links, in line order.
+pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
+    let (row, statement) = statement(conn, id)?;
+    let mut stmt = conn.prepare(
+        "SELECT k.ordinal, b.public_id, k.relative_path, k.role, k.record_ordinal, k.entry_path, r.scan_id, o.scan_id
+         FROM manifest_links k JOIN blobs b ON b.id = k.blob_id
+         LEFT JOIN reads r ON r.id = k.verified_by_read_id LEFT JOIN observations o ON o.id = k.resolved_obs_id
+         WHERE k.statement_id = ?1 ORDER BY k.ordinal",
+    )?;
+    let lines = stmt
+        .query_map([row], |r| {
+            Ok(LineView {
+                ordinal: r.get(0)?,
+                blob: r.get(1)?,
+                path: r.get::<_, Option<Vec<u8>>>(2)?.map(|p| pathenc::encode(&p)),
+                role: r.get(3)?,
+                record: r.get(4)?,
+                entry: r.get(5)?,
+                verified_in_scan: r.get(6)?,
+                observed_in_scan: r.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(StatementDetail { statement, lines })
+}
+
+/// A current link of a Blob, with its statement (§12.2, "Scope").
+#[derive(Serialize, Clone, Debug)]
+pub struct LinkView {
+    pub statement: String,
+    pub bundle: bool,
+    pub manifest: Option<String>,
+    pub submitter: Submitter,
+    pub base: Option<String>,
+    pub ordinal: i64,
+    pub path: Option<String>,
+    pub role: Option<String>,
+    pub record: Option<i64>,
+    pub entry: Option<String>,
+}
+
+/// Every current link of a Blob (a row ID), by statement and line.
+pub fn links_of_blob(conn: &Connection, blob: i64) -> Result<Vec<LinkView>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT s.public_id, s.is_bundle, s.submitter_name, s.submitter_version, s.submitter_configuration, s.base,
+                k.ordinal, k.relative_path, k.role, k.record_ordinal, k.entry_path
+         FROM manifest_links k JOIN link_statements s ON s.id = k.statement_id
+         WHERE k.blob_id = ?1 AND {CURRENT} ORDER BY s.id, k.ordinal"
+    ))?;
+    let rows = stmt.query_map([blob], |r| {
+        Ok(LinkView {
+            statement: r.get(0)?,
+            bundle: r.get(1)?,
+            manifest: None,
+            submitter: Submitter {
+                name: r.get(2)?,
+                version: r.get(3)?,
+                configuration: r.get(4)?,
+            },
+            base: r.get::<_, Option<Vec<u8>>>(5)?.map(|b| pathenc::encode(&b)),
+            ordinal: r.get(6)?,
+            path: r.get::<_, Option<Vec<u8>>>(7)?.map(|p| pathenc::encode(&p)),
+            role: r.get(8)?,
+            record: r.get(9)?,
+            entry: r.get(10)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
