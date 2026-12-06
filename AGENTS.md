@@ -80,9 +80,10 @@ scenarios.
    records its provenance atomically with the resulting scan request or
    semantic operation.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
-   revisions, or thumbnail overrides writes a `semantic_ops` row with
-   before/after values in the same atomic section. Revisions' content
-   identity is immutable; identities are tombstoned, never deleted.
+   revisions, thumbnail overrides, or link statements writes a
+   `semantic_ops` row with before/after values in the same atomic section.
+   Revisions' content identity is immutable; identities are tombstoned,
+   never deleted. Link statements are immutable except for withdrawal.
 10. **The scanner never modifies the managed tree** and never follows
     symlinks or crosses mounts. All resolution beneath the root goes through
     `fsx` (`openat2` with `RESOLVE_BENEATH | NO_SYMLINKS | NO_XDEV`); do not
@@ -145,6 +146,14 @@ scenarios.
   opening a catalog removes files no row refers to. Tests substitute
   scripts for the tools through `Catalog::extraction`; tests that need the
   real tools skip, saying so, when one is missing.
+* **Link statements and bundles** (`links.rs`, `bundles.rs`,
+  `report.rs`; IMPLEMENTATION.md 1.17). A statement is accepted or
+  rejected whole and resolves paths from the projection only, never the
+  filesystem. Bundle checks are a rebuildable view written at
+  publication: a function of the scan's evidence and the statement, so
+  `project::rebuild` recomputes them and the snapshot includes them. The
+  expected-tree report reads only the checked scan's evidence, and
+  absence in it comes only from that scan's usable listings.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
   catalog and root under `.local/test-tmp`. Build real trees and run real
   scans. Prefer an integration test over mocking the filesystem. A bug in

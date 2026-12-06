@@ -174,16 +174,18 @@ targets, results, gaps, diagnostics, and the accepted proposal it came from.
 | Extractors (§4.2) | `sniff` (format detection) on every full read; `thumbnail` when a Verify names it: ImageMagick, `pdftoppm`, or `ffmpeg` on the open file, stored under `<catalog>/artifacts/`, shown in Browse and the Blob panel, and proposed by an advisor for content without one |
 | Thumbnail override (§11) | ✔; an override to a Blob without a thumbnail is refused (Q18 is open) |
 | Verification horizon (§6.4) | setting plus *overdue* status and advisor; no score |
-| Manifests, link statements, bundles (§12) | ✘ |
-| Candidate bindings and the restore comparison report (§3.3) | ✘ |
+| Link statements and bundles (§12.2–12.3) | ✔ without manifests: statements declaring bundles through the API or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base; no UI yet |
+| A file target's comparison Blob (§6.1) | ✔ |
+| Manifests and converters (§12.1) | ✘ |
+| Candidate bindings and the restore comparison report (§3.3) | ✘; the classification it needs is built for bundles |
 
 ## Where the prototype departs from the design
 
 The summary below is expanded in [doc/IMPLEMENTATION.md](doc/IMPLEMENTATION.md),
 which covers every deviation and the edge cases the design does not address,
 with their effect on use cases and operation. Planned features, in order
-(bundles, manifests, then tag search), and the recipe for new extractors
-are in [doc/PLANS.md](doc/PLANS.md).
+(the rest of bundles, manifests, then tag search), and the recipe for new
+extractors are in [doc/PLANS.md](doc/PLANS.md).
 
 * **Sampling (§6.3).** Instead of a logarithmic byte budget with Floyd
   selection from a BLAKE3 stream, Check samples a fixed 16 blocks of 64 KiB,

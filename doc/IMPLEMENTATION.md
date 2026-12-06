@@ -186,9 +186,10 @@ restores that keep the root's identity.
 Without the comparison report, deciding to adopt relies on the user's
 judgement. The workaround is to adopt, run Check, and review the results.
 After adoption, though, nothing distinguishes "restored correctly" from
-"different archive" except those Check results. The report reuses the
-comparison module planned for bundles ([PLANS.md](PLANS.md#2-bundles)),
-because both compare a tree with an expected path→Blob mapping.
+"different archive" except those Check results. The report is to reuse
+the expected-tree report built for bundles (`report.rs`, 1.17), because
+both compare a tree with an expected path→Blob mapping; its exception
+budget and thresholds are not built yet ([PLANS.md](PLANS.md), section 4).
 
 ### 1.4 Filesystem comparison context (§3.3, Q10) — Equivalent, with a caveat
 
@@ -284,6 +285,12 @@ Triggers in `schema.sql`:
 * Evidence tables, `blobs`, `baselines`, `locations`, `epochs`, and
   `sampling_policies` reject `UPDATE` and `DELETE`.
 * `revisions.blob_id` and `revisions.lineage_id` are immutable.
+* Link statements (1.17) reject `DELETE` and every `UPDATE` but setting
+  `withdrawn_at` once, on a statement no other one replaces; a statement
+  cannot replace a withdrawn one, and `replaces_statement_id` is unique.
+  Their links reject `UPDATE` and `DELETE`, and an insert that does not
+  fit its statement (a bundle's link has a path, other links none; no
+  record or entry without a manifest).
 * Finalization checks that it closed exactly one running scan before
   applying the projection.
 
@@ -293,6 +300,8 @@ Triggers in `schema.sql`:
   result row is inserted after the Blob in the same savepoint).
 * At most one publication per scan and the uniqueness of
   `publication_seq` (a UNIQUE column).
+* A statement's links are inserted only in the atomic section that
+  inserts the statement.
 
 ### 1.8 The projection (§7, §13.7) — Simplified
 
@@ -302,6 +311,9 @@ Triggers in `schema.sql`:
   rebuilt from published evidence (`project::rebuild`, `filestore rebuild`).
   `project::snapshot` exists so tests can assert that rebuilt and
   incremental projections are identical.
+* **Bundle checks** (1.17) are a second rebuildable table, `bundle_checks`,
+  written by `project::apply_scan` for a scan that named a bundle and
+  recomputed by `project::rebuild`; the snapshot includes them.
 * **Only the latest publication is materialized.** There are no as-of views
   ("the tree as of publication #12") and no cache keyed by interpretation
   version. `INTERPRETATION_VERSION` is declared but not yet used. Changing a
@@ -676,6 +688,12 @@ ID suffices.
     thumbnail now.
 * **Root adoption** is logged as a semantic operation. The proposal treats
   binding activation as its own record kind.
+* **Link statements** (1.17) are semantic operations too:
+  `submit_link_statement`, whose changes are the new statement (`before`
+  null, `after` its header, counted links, and evaluated publication) and,
+  for a replacement, the superseded one (`{"status": "current"}` to
+  `{"status": "superseded", "superseded_by": …}`); and
+  `withdraw_link_statement` (`current` to `withdrawn`).
 * **Assignment conflicts.** The proposal wants different selections from
   one hierarchy across Blob, Lineage, and revision scopes shown as
   conflicting contextual assignments. The prototype shows each scope's
@@ -685,8 +703,8 @@ ID suffices.
 ### 1.14 Identifiers and paths — Extension
 
 * **Public IDs** are 128 random bits in lowercase base32 with a type prefix
-  (`blob_`, `scan_`, `lin_`, `rev_`, `tag_`, `hier_`, `op_`, `epoch_`,
-  `archive_`) rather than 256-bit values. 128 bits is ample for
+  (`blob_`, `scan_`, `lin_`, `rev_`, `tag_`, `hier_`, `op_`, `stmt_`,
+  `epoch_`, `archive_`) rather than 256-bit values. 128 bits is ample for
   unguessability and uniqueness, and the prefix makes IDs self-describing in
   logs and the UI.
 * **Locations.** `locations` interns every root-relative path as a byte
@@ -727,6 +745,111 @@ ID suffices.
 * **The UI during a scan.** It keeps showing already loaded data and defers
   background refreshes until the scan ends. Proposal §9.1: "a frontend may
   display already loaded data with its original age."
+
+### 1.17 Link statements and bundles (§12.2–12.3, §13.6, Q13–Q14) — Simplified
+
+**Prototype** (`links.rs`, `report.rs`, `bundles.rs`).
+
+* **No manifests yet** (PLANS.md step 3). A statement that names one is
+  rejected (`unknown_manifest`), so a statement that is not a bundle
+  cannot be accepted, and only bundles without a manifest can.
+  `link_statements.manifest_id` exists and stays null, without a foreign
+  key until `manifests` does; `record` and `entry` are checked only as far
+  as "only with a manifest". Q14's case of a bundle superseded by one that
+  names a manifest therefore waits for step 3.
+* **Submission.** A statement is JSON Lines, given to
+  `POST /api/link-statements` (through the ledger, 1.12) or to
+  `filestore link` on standard input. Paths and `base` use the text form
+  of 1.14. `links::submit` parses the header and every line, applies
+  every rule of §12.2 and §12.3, looks up the Blobs and the replaced
+  statement, and resolves paths, collecting every failure with its line;
+  any failure rejects the statement before anything is written. The core
+  returns the failures structured, as the CLI prints them; the API, whose
+  error shape is a message, lists them in it, on one line. Duplicate
+  lines are lines equal as JSON objects. A statement needs at least one
+  line after its header, and in a bundle a path names a file, so it is
+  not empty. Where the header is not a JSON object, the lines are checked
+  only for what does not depend on it.
+* **Path resolution** reads the occurrence projection only, never the
+  filesystem, and never starts a scan. In the active epoch, the path's
+  current occurrence must be a file (`location_unknown`) verified by a
+  full read at a confirmed location (`verified_read_id`; else
+  `occurrence_unidentified`); its content must not have been ruled out as
+  that Blob (`content_contradicted`); its latest observation must agree
+  with the verifying read's opened observation in inode, size, mtime, and
+  ctime, and its content evidence must still be that verification (a
+  later plausible or ruled-out other Blob means it changed:
+  `modified_since_verification`); it must have no `issue` and no
+  `meta_issue` (`evidence_unresolved`); and with `observed_since`, its
+  `last_seq` must be at least that (`observation_too_old`). The first
+  rule that fails gives the reason. A resolved link records the verifying
+  read and the occurrence's latest observation (`last_obs_id`), the one
+  that rule compares and so the one that showed the file unchanged;
+  PLANS.md named the verifying read's opened observation, which is the
+  same until a later scan observes the file again. The statement records
+  the latest publication as `evaluated_seq` when a path was resolved,
+  and none when every line named its Blob.
+* **Schema.** `link_statements` and `manifest_links` (§13.6's names),
+  with shorter column names (`base` as root-relative bytes,
+  `observed_since`, `evaluated_seq`, `semantic_op_id`). Immutability and
+  the replacement rules are triggers (1.7). Current links are those of
+  statements neither replaced nor withdrawn; a statement is current or
+  not by query, with no status column.
+* **Replacement and withdrawal** are semantic operations (1.13).
+  Withdrawing a withdrawn statement changes and logs nothing, like other
+  idempotent operations; withdrawing a superseded one is refused (409),
+  since the one that replaced it is what counts.
+* **Checking a bundle.** `ScanRequest::bundle` (`scans.bundle_statement_id`,
+  §13.1's comparison reference) names a current bundle; the request is a
+  Check or Verify with one directory target, the base, of unlimited depth.
+  A limited depth would leave deeper paths unresolved, so it is refused
+  rather than allowed. The scanner compares the file at each of the
+  bundle's paths under the base with the bundle's Blob, as for a requested
+  comparison Blob (1.9), wherever the walk reaches it.
+* **The expected-tree report** (`report.rs`, §3.3's classification) reads
+  only the evidence of the scan that checked the tree: the final listing
+  and read attempt at each path under the base, never the projection. A
+  read decides a path it reached: a match needs a confirmed location;
+  other recognized content, a size or sample mismatch with the expected
+  Blob, or something that is not a regular file is *changed*; anything
+  else *unresolved*. A path that was not read is decided by walking the
+  listings from the base: *missing* where a complete, stable, confirmed
+  listing shows it, or a directory above it, absent or not a directory;
+  *changed* where such a listing shows another type at the path;
+  otherwise *unresolved*, as below a directory the scan did not list
+  usably or a base it could not list. Regular files the mapping does not
+  list are *added*; other unexpected entries, and a non-directory where
+  the mapping has a directory, are listed as structural differences; and
+  directories whose contents the scan did not establish are listed as
+  unlisted. **Omitted** for now, for the restore report of step 4: the
+  exception budget and thresholds, exceptions by top-level directory,
+  byte counts, and the number of distinct matched Blobs.
+* **The state** follows §12.3's table, with `damaged` before
+  `unresolved`: one changed or missing path makes a bundle damaged even
+  where others are unresolved. The API spells the second state
+  `plausibly_intact`.
+* **Stored as a rebuildable view.** A bundle check is a function of the
+  published scan's evidence and the immutable statement, so it is
+  neither evidence nor a record: `bundle_checks` is written in the
+  publication transaction by `project::apply_scan`, has no triggers, and
+  is deleted and recomputed by `project::rebuild` (1.8). A scan that is
+  not published has none. Views show the latest check at each base, by
+  publication sequence.
+* **Where a bundle occurs.** §12.2 marks the links of "a bundle that
+  occurs at the file's Location" without saying when a bundle occurs at a
+  directory. The location view marks a bundle's link when the file sits
+  at the link's path under a directory where the bundle was declared (its
+  `base`) or has been checked, and gives that check; the state says how
+  well it occurs there. A file whose status is *changed* shows no links:
+  its Blob is the one ruled out. The UI does not show links yet (PLANS.md
+  section 2, items 4 and 6).
+
+**Impact.** A user can freeze a verified directory as a bundle, check it
+wherever it is, and see a change, a deletion, or a file that cannot be
+read as `damaged` or `unresolved`, with the paths and reasons. Without
+manifests, statements cannot yet describe what files are, and without
+advisors (PLANS.md section 2, item 7), nothing yet proposes checking a
+bundle whose files changed.
 
 ---
 
@@ -953,6 +1076,12 @@ not replace the status, so last-known evidence stays visible.
   comparison target after replacement, and immutability holes.
 * **Known simplifications.** `tests/limitations.rs` pins down the
   simplification described in 1.2.
+* **Statements and bundles.** `tests/comparison.rs` covers a requested
+  comparison Blob, `tests/report.rs` the expected-tree report outcome by
+  outcome, `tests/links.rs` statement validation, path resolution,
+  replacement, withdrawal, and immutability, and `tests/bundles.rs`
+  bundle checks and their states, Q13's and Q14's acceptance cases that
+  need no manifest among them.
 * **Extractors.** `tests/extract.rs` covers extractor selection and the
   thumbnail extractor with shell scripts standing in for its tools (call
   site, stability, skipping, deadline, conflicts, a missing tool, failed
@@ -967,8 +1096,9 @@ not replace the status, so last-known evidence stays visible.
   `auth.rs` covers the access token, `errors.rs` the error shape,
   `routes.rs` the behaviour of single routes, `artifacts.rs` thumbnails
   through the API and the CLI (with ImageMagick: views, the artifact
-  route, the backfill suggestion, and the override routes), and `web.rs`
-  serving the UI with `--web`.
+  route, the backfill suggestion, and the override routes), `bundles.rs`
+  statements, bundle checks, and links through the API and `filestore
+  link`, and `web.rs` serving the UI with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption; then thumbnails:

@@ -29,7 +29,7 @@ The prototype has these limits by intent. They are not gaps to close:
    the UI, the backfill advisor, and the thumbnail override.
 2. **Bundles** (§12.2, §12.3; Q13, Q14), with the link statements they are
    declared by. A bundle's manifest is optional, so bundles come before
-   manifests.
+   manifests. The backend is built; the UI and the advisors remain.
 3. **Manifests and converters** (§12.1; Q12, Q17), then link statements
    that name a manifest.
 4. **Later:** tag browsing and search, and the restore comparison report.
@@ -42,9 +42,9 @@ Several pieces of groundwork are shared between the steps:
 | Groundwork | Built in | Needed by |
 | --- | --- | --- |
 | Request-level extractor selection (built) | step 1 | thumbnails, backfill, manifests |
-| A comparison Blob per file target in Check/Verify | step 2 | bundles, "check this candidate after a move", restore report |
-| An expected-tree comparison report | step 2 | bundles, restore report (§3.3) |
-| Link statement tables and submission | step 2 | bundles, links to manifests |
+| A comparison Blob per file target in Check/Verify (built) | step 2 | bundles, "check this candidate after a move", restore report |
+| An expected-tree comparison report (built, without the exception budget) | step 2 | bundles, restore report (§3.3) |
+| Link statement tables and submission (built) | step 2 | bundles, links to manifests |
 | A rebuildable tag closure | step 4 | tag search, tag counts |
 
 ---
@@ -82,16 +82,22 @@ builds statements and bundles without manifests; step 3 adds them. The
 plan keeps the design's semantics and maps them onto the prototype's
 flatter schema.
 
-1. **A comparison Blob for file targets.** Add
+Items 1, 2, 3, and 5 are built, and the API of item 4 and of the UI's
+display (item 6): IMPLEMENTATION.md 1.9 and 1.17 describe what was built
+and where it departs from the text below, and [API.md](API.md) the
+routes. What remains is the UI of items 4 and 6, and item 7.
+
+1. **Built.** **A comparison Blob for file targets.** Add
    `Target { compare_blob: Option<String> }`.
 
    `Run::check_file` uses it instead of `comparison_target` and records
    `compare_source = 'requested'`. This also implements the proposal's
    individual-file override (§13.1), useful for "Check whether this new file
    is the Blob that disappeared from over there".
-2. **An expected-tree report module** (`report.rs`). Input: a mapping from
-   relative path to expected Blob, a base directory, and the scan that
-   checked it. Output, per §3.3:
+2. **Built**, except the exception budget, which the restore report of
+   step 4 adds. **An expected-tree report module** (`report.rs`). Input:
+   a mapping from relative path to expected Blob, a base directory, and
+   the scan that checked it. Output, per §3.3:
    * every expected path classified exactly once as verified match, sample
      match, changed, missing, or unresolved;
    * files under the base outside the mapping counted as *added*;
@@ -103,7 +109,8 @@ flatter schema.
    unlisted directory is unresolved, never missing. The same module powers
    both bundle checks and, in step 4, the restore comparison report that
    section 1.3 of IMPLEMENTATION.md lists as omitted.
-3. **Statement tables and submission.**
+3. **Built**, with the CLI's `filestore link` beside the endpoint.
+   **Statement tables and submission.**
    * **Endpoint.** `POST /api/link-statements` takes a JSON Lines body: the
      header line, then one line per link, as in §12.2. It runs through the
      ledger, and the whole statement is accepted or rejected. Until step 3
@@ -135,7 +142,8 @@ flatter schema.
      `replaces_statement_id UNIQUE`. They are immutable except for
      `withdrawn_at`.
    * **Corrections.** Replacement and withdrawal are semantic operations.
-4. **Declaring a bundle from a directory.** A bundle is a statement with
+4. **The UI remains;** the API it needs is built. **Declaring a bundle
+   from a directory.** A bundle is a statement with
    `bundle: true`. Every line has a unique relative `path` (no `..`),
    optionally with `blob`. Lines without `blob` are resolved at
    `base` + `path`. The UI offers *Declare bundle* on a directory: it
@@ -143,11 +151,14 @@ flatter schema.
    for each file beneath it. A file that is not verified and unchanged
    fails with its reason, and the remedy is to Verify the directory and
    declare again.
-5. **Checking a bundle at a base.**
+5. **Built,** except the UI's *Check bundle at…*. **Checking a bundle at
+   a base.**
    * *Check bundle at…* creates a Check (or Verify) request for the base
      directory with unlimited depth. Each expected file target uses
      `compare_blob` = the entry's Blob, so a moved bundle can be checked at
-     its new base.
+     its new base. (Built as the request's `bundle`, which supplies the
+     entry's Blob for each path: file targets under a directory target
+     would be redundant with it.)
    * After publication the report module classifies the result as
      `intact`, `plausibly intact`, `damaged`, or `unresolved`, with added
      files reported separately. The report is stored in a
@@ -156,7 +167,8 @@ flatter schema.
    * The check reads no manifest records, so it is the same for every
      bundle.
 6. **Display.** Blob views list current links per statement. A file's
-   view marks the links of a bundle that occurs at its Location.
+   view marks the links of a bundle that occurs at its Location. (The API
+   gives both; the UI remains.)
 7. **The advisor.** It flags bundle occurrences that are no longer intact,
    or that changes since their last check have made stale. Another advisor
    proposes a thumbnail override from a link whose `role` is `thumbnail`
@@ -368,11 +380,16 @@ beyond renaming.
 
 ### Restore comparison report
 
-Restore adoption reuses step 2's report module. The reference is the
-previous epoch's verified view (path → Blob) at a frozen publication
-sequence; the candidate is a scan of the new root before adoption. That
-needs the candidate-binding concept: scans recorded against a new epoch
-that is not yet active.
+Restore adoption reuses step 2's report module (`report.rs`). The
+reference is the previous epoch's verified view (path → Blob) at a frozen
+publication sequence; the candidate is a scan of the new root before
+adoption. That needs the candidate-binding concept: scans recorded
+against a new epoch that is not yet active. The report classifies paths
+and lists added files, structural differences, and unlisted directories;
+this step adds §3.3's exception budget (exceptions over compared
+locations), its 1% and 20-exception thresholds, the coverage condition,
+exceptions by top-level directory, byte counts, and the number of
+distinct matched Blobs.
 
 ---
 
