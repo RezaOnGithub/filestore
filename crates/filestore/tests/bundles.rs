@@ -322,3 +322,33 @@ fn a_file_view_marks_the_links_of_a_bundle_that_occurs_there() {
     assert!(marks("moved/one/crab_meta.xml").is_empty());
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn a_damaged_bundle_stays_damaged_on_later_checks() {
+    let e = env();
+    crab(&e, "c");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "c", &CRAB);
+    let mut mp4 = big(1, BIG);
+    mp4[0] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("c/crab.mp4"), &mp4).unwrap();
+
+    let (_, c) = check(&e, Operation::Check, &stmt, "c");
+    assert_eq!(state(&c), "damaged");
+    assert_eq!(outcome(&c, "crab.mp4")["reason"], "the sampled content differs");
+    // Untouched since: the Blob already ruled out there is not sampled
+    // again, and the read says so.
+    let (_, c) = check(&e, Operation::Check, &stmt, "c");
+    assert_eq!(state(&c), "damaged", "{:#}", c.report);
+    let p = outcome(&c, "crab.mp4");
+    assert_eq!(p["outcome"], "changed");
+    assert!(p["reason"].as_str().unwrap().starts_with("not compared again: a comparison at this file has already ruled out"), "{p}");
+    // A byte appended: the size differs, which needs no sample.
+    mp4.push(0);
+    fs::write(e.root.join("c/crab.mp4"), &mp4).unwrap();
+    let (_, c) = check(&e, Operation::Check, &stmt, "c");
+    assert_eq!(state(&c), "damaged");
+    assert_eq!(outcome(&c, "crab.mp4")["reason"], "the size differs");
+    e.assert_rebuild_matches();
+}

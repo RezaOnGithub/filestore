@@ -271,11 +271,17 @@ nothing about the file:
   a `changed` file stays `changed`, with the Blob it ruled out, until a
   `verify`, whatever a comparison with another Blob finds.
 * No Blob that a comparison has ruled out at the file since its last full
-  read is sampled there again: the result is `no_baseline`, and only a
-  `verify` re-establishes it.
+  read is sampled there again, requested or not. Its size is still
+  compared, which costs nothing and is conclusive: a differing size is a
+  `size_mismatch` as always. Otherwise a file over 1 MiB gets
+  `no_baseline`, and the read records that the Blob was already ruled out
+  there, so a [bundle check](#checking-a-bundle) counts the path as
+  `changed`; only a `verify` re-establishes the content.
 * The read records the Blob and that it was requested; the events of
   [`GET /api/location`](#get-apilocation) say so ("against the requested
-  `blob_…`", or for a full read whether it is "the requested" Blob).
+  `blob_…`", or for a full read whether it is "the requested" Blob), and
+  for a Blob already ruled out there "against `blob_…`, already ruled out
+  here".
 
 ### Entry
 
@@ -681,7 +687,7 @@ of:
 | --- | --- |
 | `verified_match` | A full read recognized the expected Blob, at a confirmed location. |
 | `sample_match` | A sample comparison with the expected Blob agreed, at a confirmed location. |
-| `changed` | At a confirmed location, a full read recognized other content (`found`), a size or sample comparison with the expected Blob differed, or something other than a regular file is there (`kind`). |
+| `changed` | At a confirmed location, a full read recognized other content (`found`), a size or sample comparison with the expected Blob differed, earlier evidence at that same file had already ruled the expected Blob out so that the scan did not compare it again (the `reason` begins "not compared again"), or something other than a regular file is there (`kind`). |
 | `missing` | A complete, stable listing confirmed at its path, of the file's directory or a directory above it, shows nothing, or no directory, where the path leads. |
 | `unresolved` | Anything else: a read that failed, was unstable, or had no baseline, a location that could not be confirmed, a directory on the way that the scan did not list usably. |
 

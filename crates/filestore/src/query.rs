@@ -901,11 +901,13 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
                 _ => String::new(),
             };
             // A comparison Blob the request named (DESIGN.md §6.1).
-            let requested = r.get::<_, Option<String>>(17)?.as_deref() == Some("requested");
-            let vs = match &compared {
-                Some(c) if requested => format!(" against the requested {c}"),
-                Some(c) => format!(" against {c}"),
-                None => String::new(),
+            let source = r.get::<_, Option<String>>(17)?;
+            let requested = source.as_deref() == Some("requested");
+            let vs = match (&compared, source.as_deref()) {
+                (Some(c), Some("requested")) => format!(" against the requested {c}"),
+                (Some(c), Some("contradicted")) => format!(" against {c}, already ruled out here"),
+                (Some(c), _) => format!(" against {c}"),
+                (None, _) => String::new(),
             };
             let mut summary = match content.as_str() {
                 "full_recognition" => {

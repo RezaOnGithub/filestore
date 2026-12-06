@@ -16,8 +16,10 @@
 //!   at a confirmed location;
 //! * **changed**: at a confirmed location, a full read recognized other
 //!   content, a size or sample comparison with the expected Blob differed,
-//!   or what is there is not a regular file (a usable listing shows a
-//!   directory, a symlink, or another type);
+//!   the scan recorded that earlier evidence at that very occurrence had
+//!   already ruled the expected Blob out (`compare_source = 'contradicted'`;
+//!   it is not sampled again), or what is there is not a regular file (a
+//!   usable listing shows a directory, a symlink, or another type);
 //! * **missing**: a usable listing (complete, stable, and confirmed at its
 //!   path) of the containing directory, or of a directory above it, shows
 //!   that nothing, or no directory, is where the path leads;
@@ -134,6 +136,9 @@ struct ReadRow {
     reason: Option<String>,
     recognized: Option<i64>,
     compared: Option<i64>,
+    /// `contradicted`: the compared Blob had already been ruled out at this
+    /// occurrence, so it was compared by size only.
+    source: Option<String>,
     location: String,
     location_reason: Option<String>,
     opened_kind: Option<String>,
@@ -217,7 +222,7 @@ pub fn expected_tree(conn: &Connection, scan_id: i64, base: &[u8], expected: &[E
     {
         let mut stmt = conn.prepare(
             "SELECT l.path, x.content, x.reason, x.recognized_blob_id, r.compared_blob_id, x.location_check,
-                    x.location_reason, o.kind
+                    x.location_reason, o.kind, r.compare_source
              FROM reads r JOIN read_results x ON x.read_id = r.id JOIN locations l ON l.id = r.location_id
              LEFT JOIN observations o ON o.id = r.opened_obs_id
              WHERE r.scan_id = ?1 ORDER BY r.start_order",
@@ -233,6 +238,7 @@ pub fn expected_tree(conn: &Connection, scan_id: i64, base: &[u8], expected: &[E
                     location: r.get(5)?,
                     location_reason: r.get(6)?,
                     opened_kind: r.get(7)?,
+                    source: r.get(8)?,
                 },
             ))
         })?;
@@ -350,6 +356,12 @@ fn classify_read(res: &mut PathResult, rd: &ReadRow, expected: i64, public_of: &
         "sample_match" if compared_with_expected => (Outcome::SampleMatch, String::new()),
         "sample_mismatch" if compared_with_expected => (Outcome::Changed, "the sampled content differs".into()),
         "size_mismatch" if compared_with_expected => (Outcome::Changed, "the size differs".into()),
+        // Earlier evidence at this very occurrence had ruled the expected
+        // Blob out; the scan recorded that and did not sample it (§7.3).
+        "no_baseline" if compared_with_expected && rd.source.as_deref() == Some("contradicted") => (
+            Outcome::Changed,
+            format!("not compared again: {}", rd.reason.as_deref().unwrap_or("it was ruled out here earlier")),
+        ),
         "sample_match" | "sample_mismatch" | "size_mismatch" => {
             (Outcome::Unresolved, "it was compared with another Blob".into())
         }

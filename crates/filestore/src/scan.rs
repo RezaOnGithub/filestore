@@ -423,9 +423,10 @@ impl Content {
 struct Comparison {
     blob: Option<(i64, u64)>,
     source: &'static str,
-    /// A requested Blob that a comparison has already ruled out at this
-    /// occurrence: it is not sampled again (see `Run::comparison`).
-    ruled_out: bool,
+    /// Why earlier evidence at this occurrence has already ruled the Blob
+    /// out: it is then compared by size only, never sampled, and the read
+    /// records `compare_source = 'contradicted'` (see `Run::comparison`).
+    ruled_out: Option<&'static str>,
 }
 
 struct Run<'a> {
@@ -1924,7 +1925,7 @@ impl Run<'_> {
                 (last, "location_history")
             }
             Some((c, b, _, _, _)) if c == "verified" || c == "plausible" => (b, "occurrence"),
-            Some((c, _, _, _, _)) if c == "changed" => (None, "contradicted"),
+            Some((c, b, _, _, _)) if c == "changed" => (b, "contradicted"),
             Some((_, _, prev, _, _)) => (prev, "location_history"),
             None => (
                 self.conn
@@ -1939,12 +1940,13 @@ impl Run<'_> {
                 "location_history",
             ),
         };
-        let source = if blob.is_none() && source != "contradicted" { "none" } else { source };
+        let source = if blob.is_none() { "none" } else { source };
         let blob = match blob {
             Some(id) => Some((id, self.blob_size(id)?)),
             None => None,
         };
-        Ok(Comparison { blob, source, ruled_out: false })
+        let ruled_out = (source == "contradicted").then_some(RULED_OUT_EXPECTED);
+        Ok(Comparison { blob, source, ruled_out })
     }
 
     fn blob_size(&self, id: i64) -> Result<u64> {
@@ -1972,8 +1974,8 @@ impl Run<'_> {
         )?;
         Ok(Comparison {
             blob: Some((blob, self.blob_size(blob)?)),
-            source: "requested",
-            ruled_out,
+            source: if ruled_out { "contradicted" } else { "requested" },
+            ruled_out: ruled_out.then_some(RULED_OUT_REQUESTED),
         })
     }
 
@@ -2002,10 +2004,9 @@ impl Run<'_> {
                 return Ok(());
             }
             let plan = self.policy.plan(meta.size);
-            // A ruled-out requested Blob is recorded but not compared with,
-            // as the usual target is not after a contradiction.
-            let target = if cmp.ruled_out { None } else { cmp.blob };
-            let content = match (target, plan) {
+            // A Blob already ruled out here is compared by size, which is
+            // free and conclusive, or read in full, never sampled.
+            let content = match (cmp.blob, plan) {
                 (Some((_, size)), _) if size != meta.size => {
                     // Stable, location-confirmed size evidence; no content read.
                     let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "size", compared, source, &meta, opened_at, started_at, start_order)?;
@@ -2025,16 +2026,19 @@ impl Run<'_> {
                     self.full_read(read_id, loc, rel, &mut file, &meta, attempt)?
                 }
                 (None, Plan::Blocks(_)) => {
+                    let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "sample", None, source, &meta, opened_at, started_at, start_order)?;
+                    let lc = self.location_check(rel, &meta);
+                    let reason = "no previously verified content is known at this location";
+                    self.insert_result(read_id, Content::NoBaseline, Some(reason), 0, None, None, &lc)?;
+                    self.after_read(loc, rel, Content::NoBaseline, &lc, true)?;
+                    Content::NoBaseline
+                }
+                (Some(_), Plan::Blocks(_)) if cmp.ruled_out.is_some() => {
+                    // Not compared: the read records the Blob and, through
+                    // its source, that it was already ruled out here.
                     let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "sample", compared, source, &meta, opened_at, started_at, start_order)?;
                     let lc = self.location_check(rel, &meta);
-                    let reason = if cmp.ruled_out {
-                        "the last comparison ruled out the requested content; Verify to identify it"
-                    } else if cmp.source == "contradicted" {
-                        "the last comparison ruled out the expected content; Verify to identify it"
-                    } else {
-                        "no previously verified content is known at this location"
-                    };
-                    self.insert_result(read_id, Content::NoBaseline, Some(reason), 0, None, None, &lc)?;
+                    self.insert_result(read_id, Content::NoBaseline, cmp.ruled_out, 0, None, None, &lc)?;
                     self.after_read(loc, rel, Content::NoBaseline, &lc, true)?;
                     Content::NoBaseline
                 }
@@ -2082,6 +2086,11 @@ impl Run<'_> {
         Ok(())
     }
 }
+
+/// Why a comparison Blob was not sampled (`Comparison::ruled_out`).
+const RULED_OUT_EXPECTED: &str = "the last comparison ruled out the expected content; Verify to identify it";
+const RULED_OUT_REQUESTED: &str =
+    "a comparison at this file has already ruled out the requested content; Verify to identify it";
 
 /// Whether a seeking extractor's identity has a usable result for this
 /// content: one whose artifact, if it has one, is in the catalog directory.

@@ -347,7 +347,7 @@ opening the file, from the projection as of the last publication:
 | Situation at the location | Comparison target |
 | --- | --- |
 | Opened inode = current occurrence, content verified or plausible | that Blob (`occurrence`) |
-| Opened inode = current occurrence, content *changed* | none: `no_baseline` with reason "ruled out; Verify" (no purposeless sampling) |
+| Opened inode = current occurrence, content *changed* | the ruled-out Blob, by size only: a size mismatch when the size differs, else `no_baseline` with reason "ruled out; Verify" and `compare_source = 'contradicted'` (no purposeless sampling) |
 | Opened inode ≠ current occurrence (replacement since the last scan) | the path's last known content: the occurrence's verified/plausible Blob, else its last verified Blob, else its predecessor's (`location_history`) |
 | No current occurrence (new path, or a new epoch) | the last verified Blob at this path in **any** epoch (`location_history`) |
 
@@ -367,9 +367,13 @@ than it tested:
 * Each occurrence keeps the Blobs that a confirmed size or sample
   comparison has ruled out there since its last full read
   (`occurrences.ruled_out`; a full read empties it). None of them is
-  compared again by a sample: the read is `no_baseline`, "ruled out the
-  requested content; Verify", as for the usual target after a
-  contradiction (2.3).
+  sampled again, as for the usual target after a contradiction (2.3):
+  its size is compared, free and conclusive, and with the same size a
+  file over 1 MiB gets `no_baseline` ("ruled out the requested content;
+  Verify"). Such a read records `compare_source = 'contradicted'`, so the
+  evidence itself says that the Blob was already ruled out, and the
+  expected-tree report (1.17) counts the path as *changed*, not
+  *unresolved*.
 * In the projection, a comparison with another Blob than the occurrence's
   never displaces its evidence: a sample match leaves an unmodified
   verification in place, whichever Blob it matched; a sample or size
@@ -816,7 +820,8 @@ ID suffices.
   and read attempt at each path under the base, never the projection. A
   read decides a path it reached: a match needs a confirmed location;
   other recognized content, a size or sample mismatch with the expected
-  Blob, or something that is not a regular file is *changed*; anything
+  Blob, a read that records the expected Blob as already ruled out there
+  (1.9), or something that is not a regular file is *changed*; anything
   else *unresolved*. A path that was not read is decided by walking the
   listings from the base: *missing* where a complete, stable, confirmed
   listing shows it, or a directory above it, absent or not a directory;
@@ -897,7 +902,7 @@ bundle whose files changed.
 | Integrity errors (digest match with a different size, or a baseline conflict) | The scan fails unpublished, with an error diagnostic. | Integrity problems show in the Scans tab, not as a file status, because the failed scan's evidence never becomes current. |
 | A file whose size crosses 1 MiB | Check compares sizes first, giving `size_mismatch` without reading. | The file shows *changed*, and Verify follows; no baseline gap. |
 | Content ruled out, then restored with a **new** inode | Compared with the path's last verified content and can become *plausible* again. | Undo-by-replace is recognized. |
-| Content ruled out, then edited back **in place** | `no_baseline` with "ruled out; Verify". | Only Verify re-establishes it, as §7.3 requires. |
+| Content ruled out, then edited back **in place** | `no_baseline` with "ruled out; Verify" (a size mismatch if the size differs from the ruled-out content's). | Only Verify re-establishes it, as §7.3 requires. |
 | Directory renamed | A recursive Inventory lists the new name fully. Its files are new unidentified occurrences, each suggested as a possible move; nothing is transferred. | One Verify suggestion recovers all Blob IDs. |
 | Previous-epoch occurrences | Shown as history (`previous epoch`), never as current. Blob detail lists them among locations. | After adoption the old tree stays browsable as history. |
 

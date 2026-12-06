@@ -143,9 +143,26 @@ fn a_requested_blob_ruled_out_at_the_occurrence_is_not_sampled_again() {
     let r = e.scan(Operation::Check, vec![file_vs("f.bin", &a)]);
     assert_eq!(r.summary["counts"]["no_baseline"], 1, "{:#}", r.summary);
     assert_eq!(r.summary["counts"]["sample_match"], 0);
-    assert_eq!(last_comparison(&e, "f.bin"), (Some(a.clone()), Some("requested".into())));
+    // The read records, as its source, that the Blob was already ruled out.
+    assert_eq!(last_comparison(&e, "f.bin"), (Some(a.clone()), Some("contradicted".into())));
     assert_eq!(e.state("f.bin").unwrap().content, "changed");
-    assert!(read_event(&e, "f.bin").contains("ruled out the requested content"));
+    let ev = read_event(&e, "f.bin");
+    assert!(ev.contains(&format!("against {a}, already ruled out here")), "{ev}");
+    assert!(ev.contains("ruled out the requested content"), "{ev}");
+
+    // Its size is still compared, free and conclusive: with a byte appended,
+    // requested or not, the file is a size mismatch, not unresolved.
+    let mut grown = data.clone();
+    grown.push(0);
+    fs::write(e.root.join("f.bin"), &grown).unwrap();
+    for target in [file_vs("f.bin", &a), file("f.bin")] {
+        let r = e.scan(Operation::Check, vec![target]);
+        assert_eq!((r.summary["counts"]["size_mismatch"].as_u64(), r.summary["counts"]["bytes_read"].as_u64()), (Some(1), Some(0)));
+        assert_eq!(last_comparison(&e, "f.bin"), (Some(a.clone()), Some("contradicted".into())));
+        let s = e.state("f.bin").unwrap();
+        assert_eq!((s.content.as_str(), s.check.as_deref()), ("changed", Some("size_mismatch")));
+    }
+    fs::write(e.root.join("f.bin"), &data).unwrap();
 
     // Only Verify re-establishes it.
     e.scan(Operation::Verify, vec![file_vs("f.bin", &a)]);
