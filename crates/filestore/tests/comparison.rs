@@ -654,3 +654,34 @@ fn rule_7_a_full_read_clears_what_was_ruled_out() {
     assert_eq!((c["sample_mismatch"].as_u64(), src.as_deref()), (Some(1), Some("requested")), "compared again");
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn the_next_check_identifies_a_small_file_whose_size_changed() {
+    let e = env();
+    e.write("p.txt", b"pear");
+    e.write("big.bin", &big(1, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (p, b) = (blob(&e, "p.txt"), blob(&e, "big.bin"));
+    // A byte appended to the small file; the large one cut below 1 MiB.
+    e.write("p.txt", b"pears");
+    let f = fs::File::options().write(true).open(e.root.join("big.bin")).unwrap();
+    f.set_len(100 * 1024).unwrap();
+    drop(f);
+
+    let r = e.scan(Operation::Check, vec![dir("", None)]);
+    assert_eq!((r.summary["counts"]["size_mismatch"].as_u64(), r.summary["counts"]["bytes_read"].as_u64()), (Some(2), Some(0)));
+    assert_eq!(e.state("p.txt").unwrap().content, "changed");
+    // A requested comparison with the ruled-out Blob still compares sizes.
+    let r = e.scan(Operation::Check, vec![file_vs("p.txt", &p)]);
+    assert_eq!((r.summary["counts"]["size_mismatch"].as_u64(), r.summary["counts"]["bytes_read"].as_u64()), (Some(1), Some(0)));
+    // The usual Check reads both in full now and identifies them (§6.1).
+    let r = e.scan(Operation::Check, vec![dir("", None)]);
+    assert_eq!(r.summary["counts"]["files_verified"], 2, "{:#}", r.summary);
+    for (path, old) in [("p.txt", &p), ("big.bin", &b)] {
+        let s = e.state(path).unwrap();
+        assert_eq!(s.content, "verified", "{path}");
+        assert_ne!(s.blob.as_ref(), Some(old), "{path}");
+        assert_eq!(last_comparison(&e, path), (Some(old.clone()), Some("contradicted".into())), "{path}");
+    }
+    e.assert_rebuild_matches();
+}

@@ -347,7 +347,7 @@ opening the file, from the projection as of the last publication:
 | Situation at the location | Comparison target |
 | --- | --- |
 | Opened inode = current occurrence, content verified or plausible | that Blob (`occurrence`) |
-| Opened inode = current occurrence, content *changed* | the ruled-out Blob, by size only: a size mismatch when the size differs, else `no_baseline` with reason "ruled out; Verify" and `compare_source = 'contradicted'` (no purposeless sampling) |
+| Opened inode = current occurrence, content *changed* | the ruled-out Blob, never sampled (`compare_source = 'contradicted'`): a file up to 1 MiB is read in full, whatever its size, and identified; a larger one gets a size mismatch when its size differs, else `no_baseline` with reason "ruled out; Verify" (no purposeless sampling) |
 | Opened inode ≠ current occurrence (replacement since the last scan) | the path's last known content: the occurrence's verified/plausible Blob, else its last verified Blob, else its predecessor's (`location_history`) |
 | No current occurrence (new path, or a new epoch) | the last verified Blob at this path in **any** epoch (`location_history`) |
 
@@ -372,12 +372,18 @@ evidence in order and so rebuilt by `project::rebuild`:
   Blob but A (§6.1: "don't treat it as plausible when intervening usable
   evidence rules it out").
 * **A ruled-out Blob is never sampled** (§7.3), requested or the usual
-  target of a *changed* file. Its size is compared, which is free and
-  conclusive; with the same size a file up to 1 MiB is read in full, and a
-  larger one gets `no_baseline`. Such a size comparison or `no_baseline`
-  read records `compare_source = 'contradicted'`, so the evidence itself
-  says that the Blob was already ruled out, with the reason; the
-  expected-tree report (1.17) counts it as *changed*.
+  target of a *changed* file. A requested one is compared by size first,
+  which is free and conclusive; with the same size a file up to 1 MiB is
+  read in full, and a larger one gets `no_baseline`. The usual target of
+  a *changed* file is compared by size only when the file is over 1 MiB:
+  a smaller one is read in full and identified, whatever its size, as
+  §6.1 runs Verify whenever the plan covers the whole file. Every such
+  read, the full reads of the usual target included, records
+  `compare_source = 'contradicted'` (a full read of a requested Blob
+  records `requested`), so the evidence itself says that the Blob was
+  already ruled out, with the reason; the expected-tree report (1.17)
+  counts a size mismatch or `no_baseline` of the expected Blob as
+  *changed*.
 * **A contradiction stands until a full read.** A *changed* occurrence
   keeps its content state and Blob whatever a comparison with another
   Blob finds, and a match with a ruled-out Blob changes nothing.
@@ -928,7 +934,7 @@ bundle whose files changed.
 | Integrity errors (digest match with a different size, or a baseline conflict) | The scan fails unpublished, with an error diagnostic. | Integrity problems show in the Scans tab, not as a file status, because the failed scan's evidence never becomes current. |
 | A file whose size crosses 1 MiB | Check compares sizes first, giving `size_mismatch` without reading. | The file shows *changed*, and Verify follows; no baseline gap. |
 | Content ruled out, then restored with a **new** inode | Compared with the path's last verified content and can become *plausible* again. | Undo-by-replace is recognized. |
-| Content ruled out, then edited back **in place** | `no_baseline` with "ruled out; Verify" (a size mismatch if the size differs from the ruled-out content's). | Only Verify re-establishes it, as §7.3 requires. |
+| Content ruled out, then edited back **in place** | A file over 1 MiB: `no_baseline` with "ruled out; Verify", or a size mismatch if its size differs from the ruled-out content's. A file up to 1 MiB is read in full by the next Check. | Only a full read re-establishes it, as §7.3 requires. |
 | Directory renamed | A recursive Inventory lists the new name fully. Its files are new unidentified occurrences, each suggested as a possible move; nothing is transferred. | One Verify suggestion recovers all Blob IDs. |
 | Previous-epoch occurrences | Shown as history (`previous epoch`), never as current. Blob detail lists them among locations. | After adoption the old tree stays browsable as history. |
 

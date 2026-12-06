@@ -2023,9 +2023,14 @@ impl Run<'_> {
             }
             let plan = self.policy.plan(meta.size);
             // A Blob already ruled out here is compared by size, which is
-            // free and conclusive, or read in full, never sampled.
+            // free and conclusive, or read in full, never sampled. For the
+            // usual target of a changed file a size comparison adds
+            // nothing where the plan covers the whole file: it is read in
+            // full and identified, as §6.1 runs Verify then.
+            let usual_ruled_out = cmp.ruled_out.is_some() && !self.requested.contains_key(rel);
+            let size_first = !(usual_ruled_out && matches!(plan, Plan::Full));
             let content = match (cmp.blob, plan) {
-                (Some((_, size)), _) if size != meta.size => {
+                (Some((_, size)), _) if size != meta.size && size_first => {
                     // Stable, location-confirmed size evidence; no content read.
                     let read_id = self.begin_read(loc, parent_obs, trigger, attempt, "size", compared, source, &meta, opened_at, started_at, start_order)?;
                     let after = fsx::meta_of(&file).ok();
