@@ -733,7 +733,8 @@ worker reaches it; follow it with `GET /api/status` or
 `GET /api/scans/{id}`. While another scan runs, the request itself waits
 (see [above](#requests-while-a-scan-runs)). 400 for an invalid target, and
 for `extractors` that are not empty in a `check` or `inventory` request
-(Check runs no extractors, DESIGN.md §4.2), that name an unknown or a
+(Check refuses extractor requests, DESIGN.md §4.2; only `sniff`, which
+needs no request, runs on its full reads), that name an unknown or a
 default extractor or one extractor twice, or whose settings the extractor
 refuses. A target that does not exist is not an error here: the scan
 reports it as a `target_unresolved` gap.
@@ -1294,14 +1295,14 @@ $ curl -s -H "$H" "$BASE/api/scans/2" | jq "{outcome: .scan.outcome, counts: (.s
 }
 ```
 
-Check runs no extractors:
+Check refuses an extractor request:
 
 ```
 $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "check", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
 HTTP/1.1 400 Bad Request
 content-type: application/json
-content-length: 73
-date: Sat, 05 Dec 2026 23:27:01 GMT
+content-length: 87
+date: Sun, 06 Dec 2026 00:17:38 GMT
 
-{"error":"check runs no extractors; only a verify request may name them"}
+{"error":"a check request cannot name extractors; only a verify request may name them"}
 ```

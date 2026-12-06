@@ -171,9 +171,10 @@ pub fn submit(conn: &Connection, req: &ScanRequest, provenance_id: Option<i64>) 
         return Err(Error::Invalid("a scan needs at least one target".into()));
     }
     if !req.extractors.is_empty() && req.operation != Operation::Verify {
-        // DESIGN.md §4.2: extractors run only in a Verify that names them.
+        // DESIGN.md §4.2: a requested extractor runs only in a Verify that
+        // names it. (`sniff`, in the default set, runs on Check's full reads.)
         return Err(Error::Invalid(format!(
-            "{} runs no extractors; only a verify request may name them",
+            "a {} request cannot name extractors; only a verify request may name them",
             req.operation.as_str()
         )));
     }
