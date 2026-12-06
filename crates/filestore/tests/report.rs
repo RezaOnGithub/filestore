@@ -178,3 +178,53 @@ fn a_file_that_cannot_be_opened_is_unresolved() {
     assert!(p.reason.as_deref().unwrap().contains("open failed"), "{p:?}");
     assert!(rep.added.is_empty() && rep.structure.is_empty() && rep.unlisted.is_empty(), "{rep:#?}");
 }
+
+/// A scan that lists `b` once, with no entries, as the scanner would
+/// record a listing that came out `stability` and `location`.
+fn hand_listing(e: &Env, stability: &str, location: &str) -> i64 {
+    let c = &e.cat.conn;
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state)
+         VALUES ('scan_by_hand_' || ?1 || ?2, 'check', '[]', 0, 'running')",
+        [stability, location],
+    )
+    .unwrap();
+    let scan = c.last_insert_rowid();
+    let b: i64 = c.query_row("SELECT id FROM locations WHERE path = CAST('b' AS BLOB)", [], |r| r.get(0)).unwrap();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, role, kind, observed_at, event_order) VALUES (?1, ?2, 'opened', 'dir', 0, 1)",
+        [scan, b],
+    )
+    .unwrap();
+    let dir_obs = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO enumerations (scan_id, location_id, dir_obs_id, attempt, started_at, start_order) VALUES (?1, ?2, ?3, 1, 0, 1)",
+        [scan, b, dir_obs],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO enumeration_results (enumeration_id, listing, stability, entries, location_check, finished_at, end_order)
+         VALUES (?1, 'complete', ?2, 0, ?3, 0, 2)",
+        rusqlite::params![c.last_insert_rowid(), stability, location],
+    )
+    .unwrap();
+    scan
+}
+
+#[test]
+fn only_a_stable_confirmed_listing_establishes_absence() {
+    let e = env();
+    e.write("b/x.txt", b"xray");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let expected = mapping(&e);
+    let x = |scan: i64| report::expected_tree(&e.cat.conn, scan, b"b", &expected).unwrap().paths.remove(0);
+
+    let p = x(hand_listing(&e, "stable", "confirmed"));
+    assert_eq!(p.outcome, Outcome::Missing, "{p:?}");
+    let p = x(hand_listing(&e, "unstable", "confirmed"));
+    assert_eq!(p.outcome, Outcome::Unresolved, "{p:?}");
+    assert!(p.reason.as_deref().unwrap().contains("unstable"), "{p:?}");
+    let p = x(hand_listing(&e, "stable", "contradicted"));
+    assert_eq!(p.outcome, Outcome::Unresolved, "{p:?}");
+    assert!(p.reason.as_deref().unwrap().contains("could not be confirmed"), "{p:?}");
+}
