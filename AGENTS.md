@@ -99,7 +99,8 @@ scenarios.
   shows the message. Every non-2xx `/api` response is
   `{"error": "<message>"}` (`ApiError` in `api.rs`), with one documented
   extension: a rejected link statement (`Error::Rejected`) adds
-  `failures`, its failing lines as data. Take request input
+  `failures` (its first failing lines as data) and `failures_total`.
+  Take request input
   with `ApiJson`, `ApiQuery`, and `ApiPath`, not Axum's own extractors,
   whose rejections are plain text.
 * **API.** Every route and the shape of every request and response are

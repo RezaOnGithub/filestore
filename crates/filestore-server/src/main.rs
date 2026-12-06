@@ -233,7 +233,8 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
 }
 
 /// Submit the statement on standard input. Prints the accepted statement
-/// as JSON; a rejection lists every failing line and exits with status 1.
+/// as JSON; a rejection lists its first failures (at most 1,000) and exits
+/// with status 1.
 fn cli_link(catalog: &Path) -> Result<()> {
     let cat = open_catalog(catalog)?;
     let mut text = String::new();
@@ -245,10 +246,17 @@ fn cli_link(catalog: &Path) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&a)?);
             Ok(())
         }
-        Submission::Rejected(failures) => {
-            let lines: Vec<String> =
-                failures.iter().map(|f| format!("  line {}: {}: {}", f.line, f.reason, f.message)).collect();
-            bail!("the statement was rejected and nothing was recorded:\n{}", lines.join("\n"))
+        Submission::Rejected(r) => {
+            let mut lines: Vec<String> =
+                r.failures.iter().map(|f| format!("  line {}: {}: {}", f.line, f.reason, f.message)).collect();
+            if r.total > r.failures.len() {
+                lines.push(format!("  and {} more failures", r.total - r.failures.len()));
+            }
+            bail!(
+                "the statement was rejected and nothing was recorded; {} line(s) failed:\n{}",
+                r.lines,
+                lines.join("\n")
+            )
         }
     }
 }

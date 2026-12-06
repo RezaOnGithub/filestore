@@ -29,8 +29,9 @@ use crate::worker::Handle;
 pub struct ApiError {
     status: StatusCode,
     message: String,
-    /// A rejected link statement's failing lines, beside the message.
-    failures: Option<Value>,
+    /// A rejected link statement's first failures and their total, beside
+    /// the message.
+    failures: Option<(Value, usize)>,
 }
 
 impl ApiError {
@@ -52,7 +53,7 @@ impl From<Error> for ApiError {
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let failures = match &e {
-            Error::Rejected(f) => serde_json::to_value(f).ok(),
+            Error::Rejected(r) => serde_json::to_value(&r.failures).ok().map(|f| (f, r.total)),
             _ => None,
         };
         ApiError {
@@ -91,7 +92,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = match self.failures {
             None => json!({"error": self.message}),
-            Some(failures) => json!({"error": self.message, "failures": failures}),
+            Some((failures, total)) => json!({"error": self.message, "failures": failures, "failures_total": total}),
         };
         (self.status, Json(body)).into_response()
     }

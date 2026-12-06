@@ -19,10 +19,10 @@ pub enum Error {
     /// suggestion, reused request ID, closed scan, ...).
     #[error("{0}")]
     Conflict(String),
-    /// A link statement was rejected; every failing line, in line order.
-    /// The caller can fix it, like `Invalid`.
-    #[error("{}", crate::links::rejection_message(.0))]
-    Rejected(Vec<crate::links::Failure>),
+    /// A link statement was rejected, with its first failures by line and
+    /// their counts. The caller can fix it, like `Invalid`.
+    #[error("{}", .0.message())]
+    Rejected(crate::links::Rejection),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

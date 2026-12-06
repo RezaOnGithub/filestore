@@ -42,17 +42,22 @@ fn submit(e: &Env, text: &str) -> Submission {
 fn accept(e: &Env, lines: &[Value]) -> Accepted {
     match submit(e, &jsonl(lines)) {
         Submission::Accepted(a) => a,
-        Submission::Rejected(f) => panic!("rejected: {}", links::rejection_message(&f)),
+        Submission::Rejected(r) => panic!("rejected: {}", r.message()),
     }
 }
 
 fn reject(e: &Env, text: &str) -> Vec<Failure> {
+    rejection(e, text).failures
+}
+
+fn rejection(e: &Env, text: &str) -> links::Rejection {
     let before = recorded(e);
     match submit(e, text) {
         Submission::Accepted(a) => panic!("accepted: {a:?}\n{text}"),
-        Submission::Rejected(f) => {
+        Submission::Rejected(r) => {
             assert_eq!(recorded(e), before, "a rejected statement records nothing");
-            f
+            assert_eq!(r.failures.len(), r.total.min(links::FAILURES_KEPT));
+            r
         }
     }
 }
@@ -258,13 +263,14 @@ fn a_rejection_lists_every_failing_line_and_records_nothing() {
         json!({"blob": "blob_aaaaaaaaaaaaaaaaaaaaaaaaaa", "path": "z"}),
         json!({"path": "sub/b.txt", "oops": true}),
     ]);
-    let f = reject(&e, &text);
-    let got: Vec<(usize, &str)> = f.iter().map(|f| (f.line, f.reason.as_str())).collect();
+    let r = rejection(&e, &text);
+    let got: Vec<(usize, &str)> = r.failures.iter().map(|f| (f.line, f.reason.as_str())).collect();
     assert_eq!(
         got,
         vec![(1, "invalid"), (3, "location_unknown"), (5, "location_unknown"), (6, "unknown_blob"), (7, "invalid")]
     );
-    let msg = links::rejection_message(&f);
+    assert_eq!((r.total, r.lines), (5, 5));
+    let msg = r.message();
     assert!(msg.starts_with("the statement was rejected and nothing was recorded; 5 lines failed: line 1: invalid:"), "{msg}");
     assert!(!msg.contains('\n'));
     // One unresolved line is enough to reject the statement (Q13).
@@ -544,4 +550,28 @@ fn a_change_of_timestamps_alone_or_unreadable_metadata_rejects_a_path() {
     assert_eq!(f.reason, "evidence_unresolved");
     assert!(f.message.contains("EIO"), "{f:?}");
     e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_rejection_keeps_its_first_failures_by_line_and_counts_them_all() {
+    let e = env();
+    verified_dir(&e);
+    // Lines 2 to 1200 name no file there: those failures are found last,
+    // when paths are resolved. Lines 1201 to 1500 have an unknown member:
+    // those are found first, while the lines are read.
+    let mut lines = vec![bundle_header("d", json!({}))];
+    for i in 0..1199 {
+        lines.push(json!({"path": format!("nothing/{i}")}));
+    }
+    for i in 0..300 {
+        lines.push(json!({"path": format!("odd/{i}"), "colour": "red"}));
+    }
+    let r = rejection(&e, &jsonl(&lines));
+    assert_eq!((r.total, r.lines, r.failures.len()), (1499, 1499, links::FAILURES_KEPT));
+    assert_eq!((r.failures[0].line, r.failures[999].line), (2, 1001), "the first by line, whenever found");
+    assert!(r.failures.iter().all(|f| f.reason == "location_unknown"));
+    let msg = r.message();
+    assert!(msg.starts_with("the statement was rejected and nothing was recorded; 1499 lines failed: line 2: location_unknown:"), "{msg}");
+    assert!(msg.ends_with("; and 1479 more failures"), "{msg}");
+    assert_eq!(msg.matches("location_unknown").count(), links::FAILURES_IN_MESSAGE);
 }

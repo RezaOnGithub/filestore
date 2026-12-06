@@ -808,7 +808,13 @@ ID suffices.
   returns the failures structured, as the CLI prints them; the API's 400
   lists them in its message, on one line, and as data in `failures`
   beside it (each with its line, reason, the line's `path` as given, and
-  the explanation), since a path can hold the separators of the message. Duplicate
+  the explanation), since a path can hold the separators of the message.
+  **Simplified:** §12.2 lists every failing line, and a statement can have
+  hundreds of thousands. All failures are counted (`failures_total`, and
+  the failing lines in the message), but only the first 1,000 by line are
+  kept (`links::FAILURES_KEPT`, also bounding memory while they are
+  collected), and the message names the first 20; the CLI prints the
+  1,000. To see the rest, fix those and submit again. Duplicate
   lines are lines equal as JSON objects. A statement needs at least one
   line after its header, and in a bundle a path names a file, so it is
   not empty and no other line's path lies below it: such a bundle could
@@ -1027,7 +1033,7 @@ not replace the status, so last-known evidence stays visible.
   limit of a stable token.
 * **Errors.** Every non-2xx response under `/api` has the body
   `{"error": "<message>"}` and `content-type: application/json`; the one
-  extension is a rejected link statement's 400, which adds `failures`
+  extension is a rejected link statement's 400, which adds `failures` and `failures_total`
   (1.17). Handler errors map `Invalid` and `Rejected` → 400, `NotFound` → 404, `Conflict` → 409
   (including stale suggestions and reused request IDs), everything else →
   500. Input that Axum's extractors reject keeps Axum's message: a body,

@@ -109,7 +109,7 @@ Every response under `/api` that is not 2xx has
 The message is meant for people; do not parse it. The one extension of
 this shape: the 400 of a rejected
 [link statement](#post-apilink-statements) also has `failures`, the
-failing lines as data.
+first failing lines as data, and `failures_total`.
 
 | Status | When |
 | --- | --- |
@@ -1253,21 +1253,26 @@ Response for an accepted statement:
 | `replaces` | string \| null | |
 
 A rejected statement is 400, and its body extends the
-[error shape](#errors) with `failures`:
+[error shape](#errors) with `failures` and `failures_total`:
 
 ```json
 {"error": "the statement was rejected and nothing was recorded; N line(s) failed: line L: <reason>: <explanation>; …",
- "failures": [{"line": L, "reason": "<reason>", "path": "<path>" | null, "message": "<explanation>"}, …]}
+ "failures": [{"line": L, "reason": "<reason>", "path": "<path>" | null, "message": "<explanation>"}, …],
+ "failures_total": T}
 ```
 
-`error` lists every failing line for people. `failures` lists them for
-programs, in line order, one object per failure (a line can fail for
-more than one reason): `line` counts from 1, the header; `reason` is a
+A failure is one reason why one line fails; a line can fail for more
+than one. `failures` lists them for programs, in line order: `line`
+counts from 1, the header; `reason` is a
 [failure reason](#statement-failure-reasons); `path` is the line's `path`
 as it was given, or null when the line gives none as a string (the
-header never does); `message` explains it. Use `failures`, not `error`:
-a path can hold `; ` or `: `. 415 for another content type, 413 for a
-larger body.
+header never does); `message` explains it. `failures_total` counts them
+all. A statement can have hundreds of thousands of failing lines, so the
+lists are cut, where §12.2 lists every failing line: `failures` holds the
+first 1,000 by line, and `error`, for people, says how many lines failed
+and names the first 20 failures, ending with "; and K more failures"
+when there are more. Use `failures`, not `error`: a path can hold `; `
+or `: `. 415 for another content type, 413 for a larger body.
 
 #### `GET /api/link-statements`
 

@@ -26,15 +26,22 @@ fn submit(srv: &Server, path: &str, body: &str) -> common::Resp {
     srv.authed("POST", path).header("content-type", "application/jsonl").body(body).send()
 }
 
-/// A rejected statement's 400: the error shape with `failures` beside
-/// `error`, and nothing else. Returns both.
+/// A rejected statement's 400: the error shape with `failures` and
+/// `failures_total` beside `error`, and nothing else. Returns the message
+/// and the failures, checking the total when every failure is listed.
 fn rejection(r: common::Resp) -> (String, Value) {
-    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let (msg, failures, total) = rejection_with_total(r);
+    assert_eq!(failures.as_array().unwrap().len() as u64, total);
+    (msg, failures)
+}
+
+fn rejection_with_total(r: common::Resp) -> (String, Value, u64) {
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", &r.body[..r.body.len().min(500)]);
     assert_eq!(r.header("content-type"), Some("application/json"));
     let v = r.json();
     let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
-    assert_eq!(keys, vec!["error", "failures"], "{v}");
-    (v["error"].as_str().unwrap().to_owned(), v["failures"].clone())
+    assert_eq!(keys, vec!["error", "failures", "failures_total"], "{v}");
+    (v["error"].as_str().unwrap().to_owned(), v["failures"].clone(), v["failures_total"].as_u64().unwrap())
 }
 
 fn declare(srv: &Server) -> Value {
@@ -135,6 +142,15 @@ fn a_rejected_statement_is_an_error_and_records_nothing() {
     assert_eq!((failures[1]["line"].as_i64(), failures[1]["path"].as_str()), (Some(2), Some("c.txt")));
     assert_eq!(srv.get_json("/api/link-statements?history=true"), json!([]));
     assert_eq!(srv.get_json("/api/history"), json!([]));
+    // A statement with many failing lines: the message names the first 20,
+    // `failures` holds the first 1,000, `failures_total` counts them all.
+    let mut many = vec![header("docs")];
+    many.extend((0..1200).map(|i| json!({"path": format!("gone/{i}")})));
+    let (msg, failures, total) = rejection_with_total(submit(&srv, "/api/link-statements", &jsonl(&many)));
+    assert_eq!((failures.as_array().unwrap().len(), total), (1000, 1200));
+    assert_eq!((failures[0]["line"].as_u64(), failures[999]["line"].as_u64()), (Some(2), Some(1001)));
+    assert!(msg.starts_with("the statement was rejected and nothing was recorded; 1200 lines failed: line 2:"), "{msg}");
+    assert!(msg.ends_with("; and 1180 more failures"), "{msg}");
 
     // The body is JSON Lines, and says so.
     let good = jsonl(&[header("docs"), json!({"path": "a.txt"})]);

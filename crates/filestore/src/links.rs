@@ -15,7 +15,7 @@
 //! one is rejected as naming an unknown manifest, and only bundles without
 //! a manifest can be accepted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -71,22 +71,50 @@ pub struct Accepted {
 #[derive(Debug)]
 pub enum Submission {
     Accepted(Accepted),
-    /// Nothing was recorded. One failure or more per failing line, in line
-    /// order.
-    Rejected(Vec<Failure>),
+    /// Nothing was recorded.
+    Rejected(Rejection),
 }
 
-/// The text of an error for a rejected statement: every failure, on one
-/// line.
-pub fn rejection_message(failures: &[Failure]) -> String {
-    let lines: HashSet<usize> = failures.iter().map(|f| f.line).collect();
-    let list: Vec<String> = failures.iter().map(|f| format!("line {}: {}: {}", f.line, f.reason, f.message)).collect();
-    format!(
-        "the statement was rejected and nothing was recorded; {} line{} failed: {}",
-        lines.len(),
-        if lines.len() == 1 { "" } else { "s" },
-        list.join("; ")
-    )
+/// A rejection keeps at most this many failures, the first by line.
+pub const FAILURES_KEPT: usize = 1000;
+/// Its message names at most this many.
+pub const FAILURES_IN_MESSAGE: usize = 20;
+
+/// A rejected statement's failures. §12.2 lists every failing line; a
+/// statement can have hundreds of thousands, so the first `FAILURES_KEPT`
+/// by line are kept, with the counts.
+#[derive(Clone, Debug)]
+pub struct Rejection {
+    /// In line order; one failure or more per failing line.
+    pub failures: Vec<Failure>,
+    /// All failures, kept or not.
+    pub total: usize,
+    /// Lines with a failure.
+    pub lines: usize,
+}
+
+impl Rejection {
+    /// The text of an error for it, on one line: the counts and the first
+    /// `FAILURES_IN_MESSAGE` failures.
+    pub fn message(&self) -> String {
+        let list: Vec<String> = self
+            .failures
+            .iter()
+            .take(FAILURES_IN_MESSAGE)
+            .map(|f| format!("line {}: {}: {}", f.line, f.reason, f.message))
+            .collect();
+        let shown = list.len();
+        let more = match self.total - shown {
+            0 => String::new(),
+            n => format!("; and {n} more failure{}", if n == 1 { "" } else { "s" }),
+        };
+        format!(
+            "the statement was rejected and nothing was recorded; {} line{} failed: {}{more}",
+            self.lines,
+            if self.lines == 1 { "" } else { "s" },
+            list.join("; ")
+        )
+    }
 }
 
 struct Header {
@@ -128,16 +156,75 @@ struct Resolved {
     obs: i64,
 }
 
-struct Failures(Vec<Failure>);
+/// A failure, ordered by line and then by when it was found.
+struct Kept(usize, usize, Failure);
+
+impl PartialEq for Kept {
+    fn eq(&self, o: &Kept) -> bool {
+        (self.0, self.1) == (o.0, o.1)
+    }
+}
+impl Eq for Kept {}
+impl PartialOrd for Kept {
+    fn partial_cmp(&self, o: &Kept) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Kept {
+    fn cmp(&self, o: &Kept) -> std::cmp::Ordering {
+        (self.0, self.1).cmp(&(o.0, o.1))
+    }
+}
+
+/// The failures found so far: the first `FAILURES_KEPT` by line, in a
+/// max-heap so that a later line's failure can be dropped cheaply, and
+/// the counts.
+#[derive(Default)]
+struct Failures {
+    kept: BinaryHeap<Kept>,
+    total: usize,
+    failing: HashSet<usize>,
+}
 
 impl Failures {
     fn add(&mut self, line: usize, reason: &str, message: impl Into<String>) {
-        self.0.push(Failure {
+        self.total += 1;
+        self.failing.insert(line);
+        if self.kept.len() == FAILURES_KEPT && self.kept.peek().is_some_and(|k| k.0 <= line) {
+            return;
+        }
+        let failure = Failure {
             line,
             reason: reason.into(),
             path: None,
             message: message.into(),
-        });
+        };
+        self.kept.push(Kept(line, self.total, failure));
+        if self.kept.len() > FAILURES_KEPT {
+            self.kept.pop();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    fn into_rejection(self, given: &GivenPaths) -> Rejection {
+        let mut failures: Vec<Failure> = self
+            .kept
+            .into_sorted_vec()
+            .into_iter()
+            .map(|Kept(_, _, mut f)| {
+                f.path = given.get(&f.line).cloned();
+                f
+            })
+            .collect();
+        failures.truncate(FAILURES_KEPT);
+        Rejection {
+            failures,
+            total: self.total,
+            lines: self.failing.len(),
+        }
     }
 }
 
@@ -253,7 +340,7 @@ fn parse_header(text: &str, f: &mut Failures) -> Header {
 type GivenPaths = HashMap<usize, String>;
 
 fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures, given: &mut GivenPaths) -> Option<(Line, Value)> {
-    let before = f.0.len();
+    let before = f.total;
     let value: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) if text.trim().is_empty() => {
@@ -332,7 +419,7 @@ fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures, given: &m
     if h.manifest.is_none() && (obj.contains_key("record") || obj.contains_key("entry")) {
         f.add(number, "invalid", "`record` and `entry` refer to a manifest, and the statement names none");
     }
-    (f.0.len() == before).then_some((line, value))
+    (f.total == before).then_some((line, value))
 }
 
 /// Resolve a `path` line from the occurrence projection (§12.2, "Naming a
@@ -360,7 +447,7 @@ fn resolve(
     )> = match epoch {
         None => None,
         Some(epoch) => conn
-            .query_row(
+            .prepare_cached(
                 "SELECT o.kind, o.content, o.content_blob_id, o.verified_blob_id, o.verified_read_id,
                         o.ino, o.size, o.mtime_ns, o.ctime_ns, o.issue, o.meta_issue, o.last_obs_id, o.last_seq,
                         v.ino, v.size, v.mtime_ns, v.ctime_ns
@@ -368,6 +455,8 @@ fn resolve(
                  LEFT JOIN reads r ON r.id = o.verified_read_id
                  LEFT JOIN observations v ON v.id = r.opened_obs_id
                  WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL",
+            )?
+            .query_row(
                 params![path, epoch],
                 |r| {
                     Ok((
@@ -433,21 +522,23 @@ fn resolve(
 
 fn blob_row(conn: &Connection, public_id: &str) -> Result<Option<i64>> {
     Ok(conn
-        .query_row("SELECT id FROM blobs WHERE public_id = ?1", [public_id], |r| r.get(0))
+        .prepare_cached("SELECT id FROM blobs WHERE public_id = ?1")?
+        .query_row([public_id], |r| r.get(0))
         .optional()?)
 }
 
 /// Validate, resolve, and record a statement given as JSON Lines.
 pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     let tx = crate::catalog::atomic(conn)?;
-    let mut f = Failures(Vec::new());
+    let mut f = Failures::default();
+    let mut given = GivenPaths::new();
     let mut lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     if lines.len() > 1 && lines.last() == Some(&"") {
         lines.pop();
     }
     if lines.iter().all(|l| l.trim().is_empty()) {
         f.add(1, "invalid", "the statement is empty: it starts with a header line");
-        return Ok(Submission::Rejected(f.0));
+        return Ok(Submission::Rejected(f.into_rejection(&given)));
     }
     let h = parse_header(lines[0], &mut f);
     if lines.len() == 1 {
@@ -480,7 +571,6 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     let mut parsed: Vec<Line> = Vec::new();
     let mut seen_lines: HashMap<String, usize> = HashMap::new();
     let mut seen_paths: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut given = GivenPaths::new();
     for (i, text) in lines.iter().enumerate().skip(1) {
         let number = i + 1;
         let Some((line, value)) = parse_line(number, text, &h, &mut f, &mut given) else { continue };
@@ -501,7 +591,7 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     }
     // A bundle's files are files: none lies below another one.
     if h.bundle {
-        let mut nested = Vec::new();
+        let mut nested = HashSet::new();
         for line in &parsed {
             let Some(p) = &line.path else { continue };
             let mut below = p.as_slice();
@@ -519,7 +609,7 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
                             other
                         ),
                     );
-                    nested.push(later);
+                    nested.insert(later);
                     break;
                 }
                 below = parent;
@@ -585,12 +675,8 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
         };
         links.extend(link);
     }
-    if !f.0.is_empty() {
-        f.0.sort_by_key(|x| x.line);
-        for x in f.0.iter_mut() {
-            x.path = given.get(&x.line).cloned();
-        }
-        return Ok(Submission::Rejected(f.0));
+    if !f.is_empty() {
+        return Ok(Submission::Rejected(f.into_rejection(&given)));
     }
 
     // Accepted: the statement, its links, and its operation, together.

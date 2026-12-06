@@ -36,7 +36,7 @@ fn declare(e: &Env, base: &str, paths: &[&str]) -> String {
     }
     match links::submit(&e.cat.conn, &text).unwrap() {
         Submission::Accepted(a) => a.id,
-        Submission::Rejected(f) => panic!("{}", links::rejection_message(&f)),
+        Submission::Rejected(r) => panic!("{}", r.message()),
     }
 }
 
