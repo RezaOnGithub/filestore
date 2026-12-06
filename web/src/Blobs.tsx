@@ -121,11 +121,21 @@ export function BlobPanel({ id }: { id: string }) {
           <b>Thumbnail</b>
         </div>
         {d.thumbnail ? (
-          <ArtifactImage blob={d.id} name={d.thumbnail} className="thumb" />
+          <ArtifactImage blob={d.thumbnail.blob} name={d.thumbnail.name} className="thumb" />
         ) : d.metadata.some((m) => m.extractor === "thumbnail") ? (
           <span className="muted">none: the thumbnail extractor found no image in this content</span>
         ) : (
           <span className="muted">none yet: a Verify with thumbnails makes one for an image, a PDF, or an audio or video file</span>
+        )}
+        {d.thumbnail?.override && (
+          <div className="small">
+            From <BlobLink id={d.thumbnail.blob} /> (override)
+          </div>
+        )}
+        {d.thumbnail_override && !d.thumbnail?.override && (
+          <div className="small">
+            The override names <BlobLink id={d.thumbnail_override} />, which has no thumbnail now; this content's own is shown meanwhile.
+          </div>
         )}
       </div>
       <div className="card">

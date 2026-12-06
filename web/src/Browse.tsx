@@ -319,7 +319,7 @@ function DirPane() {
                 </td>
                 {thumbColumn && (
                   <td className="thumb-cell">
-                    <LazyArtifactImage blob={e.thumbnail ? e.blob : null} name={e.thumbnail} className={exact(e) ? "thumb-box" : "thumb-box dim"} />
+                    <LazyArtifactImage blob={e.thumbnail?.blob} name={e.thumbnail?.name} className={exact(e) ? "thumb-box" : "thumb-box dim"} />
                   </td>
                 )}
                 <td className="name" title={e.name}>

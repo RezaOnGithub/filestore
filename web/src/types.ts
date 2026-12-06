@@ -111,6 +111,13 @@ export interface Issue {
   at: number | null;
 }
 
+/** The thumbnail a view shows: artifact `name` of `blob`, which is another Blob when it comes from a thumbnail override. */
+export interface Thumbnail {
+  blob: string;
+  name: string;
+  override: boolean;
+}
+
 export interface Listing {
   listed_at: number | null;
   scan_seq: number | null;
@@ -148,8 +155,8 @@ export interface Entry {
   issue: Issue | null;
   listing: Listing | null;
   format: string | null;
-  /** Current thumbnail artifact of `blob`, at /api/blobs/{blob}/artifacts/{thumbnail}. */
-  thumbnail: string | null;
+  /** The thumbnail shown for `blob`, at /api/blobs/{thumbnail.blob}/artifacts/{thumbnail.name}. */
+  thumbnail: Thumbnail | null;
   tags: Assignment[];
   lineages: number;
   subtree: Counts | null;
@@ -219,8 +226,10 @@ export interface BlobDetail {
   created_at: number;
   admitted_scan: number;
   admitted_path: string;
-  /** Current thumbnail artifact, at /api/blobs/{id}/artifacts/{thumbnail}. */
-  thumbnail: string | null;
+  /** The thumbnail shown for this Blob, at /api/blobs/{thumbnail.blob}/artifacts/{thumbnail.name}. */
+  thumbnail: Thumbnail | null;
+  /** The Blob whose thumbnail this one's override names, whether or not that has one now. */
+  thumbnail_override: string | null;
   metadata: { extractor: string; version: string; config: string; payload: Record<string, unknown>; scan: number; created_at: number }[];
   baselines: string[];
   occurrences: {

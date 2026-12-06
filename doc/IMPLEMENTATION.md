@@ -473,9 +473,10 @@ post-restore Checks useful (1.3).
     extractor, so the next thumbnail Verify of that content runs it again;
     a re-run with the recorded hash writes the file back, and a differing
     one is a conflict and writes nothing.
-* **Display.** `thumbnail` in entries and Blob detail names the artifact
-  of one thumbnail result of the Blob, which
-  `GET /api/blobs/{id}/artifacts/{name}` serves. §4.2 ("Corrections") has
+* **Display.** `thumbnail` in entries and Blob detail names an artifact
+  of one thumbnail result, `{blob, name, override}`, which
+  `GET /api/blobs/{blob}/artifacts/{name}` serves: the Blob's own, or that
+  of the Blob its thumbnail override names (1.13). §4.2 ("Corrections") has
   default views show the most recently created result for one Blob,
   extractor name, and configuration, but does not say which
   configuration. Views use the default one (`{"size":256}`) and, for a
@@ -484,10 +485,10 @@ post-restore Checks useful (1.3).
   nothing that views show for Blobs that already have a default-size
   thumbnail. Within the chosen configuration, the most recent result
   wins, also when it has no image: then no thumbnail is shown.
-* **Omitted:** retraction, running an extractor outside a scan (a Verify
-  that names it is the backfill, which an advisor proposes, 1.11), and,
-  for thumbnails, the override ([PLANS.md](PLANS.md#1-thumbnails)
-  item 7). The web UI shows thumbnails and asks for them (3.4).
+* **Omitted:** retraction, and running an extractor outside a scan (a
+  Verify that names it is the backfill, which an advisor proposes, 1.11).
+  The thumbnail override is a semantic record (1.13); the web UI shows
+  thumbnails, asks for them, and sets overrides (3.4).
 
 ### 1.11 Advisors and accepted-action provenance (§10, §13.5) — Simplified
 
@@ -636,6 +637,16 @@ ID suffices.
     would show as Y's own. The choice is one constant,
     `ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL`; accepting instead would show X's
     own thumbnail until Y has one.
+  * **Display.** Every view of X resolves the override first: Y's own
+    thumbnail, chosen by the rule for a Blob's own (1.10, Display), and
+    X's own while Y has none, as when Y's newest result has no image.
+    Overrides are not followed further: Y's own override does not change
+    what X shows. The override belongs to the content, so every
+    occurrence of X shows it, and it keeps working after Y's files have
+    left the tree, because the artifact is in the catalog under Y's ID.
+    `thumbnail.override` says that a view shows another Blob's artifact,
+    and Blob detail's `thumbnail_override` names Y whether or not Y has a
+    thumbnail now.
 * **Root adoption** is logged as a semantic operation. The proposal treats
   binding activation as its own record kind.
 * **Assignment conflicts.** The proposal wants different selections from

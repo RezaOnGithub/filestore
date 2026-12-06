@@ -139,7 +139,16 @@ export function Detail({ path }: { path: string }) {
           <div className="card-head">
             <b>Content</b> <BlobLink id={e.blob} full /> <span className="muted">{e.format}</span>
           </div>
-          {e.thumbnail && <ArtifactImage blob={e.blob} name={e.thumbnail} className={exact(e) ? "thumb" : "thumb dim"} />}
+          {e.thumbnail && (
+            <>
+              <ArtifactImage blob={e.thumbnail.blob} name={e.thumbnail.name} className={exact(e) ? "thumb" : "thumb dim"} />
+              {e.thumbnail.override && (
+                <div className="muted small">
+                  Thumbnail from <BlobLink id={e.thumbnail.blob} /> (override)
+                </div>
+              )}
+            </>
+          )}
           {!exact(e) && (
             <p className="note">
               This file is <b>{e.status}</b>, not verified: the content shown is what it {e.status === "changed" ? "was ruled out against" : "is expected to be"}. Verify before tagging it or using it as a

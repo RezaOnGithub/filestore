@@ -75,13 +75,25 @@ pub struct EntryView {
     pub issue: Option<IssueView>,
     pub listing: Option<ListingView>,
     pub format: Option<String>,
-    /// Name of the current thumbnail artifact of `blob`, for
-    /// `/api/blobs/{blob}/artifacts/{name}` (see `thumbnails`).
-    pub thumbnail: Option<String>,
+    /// The thumbnail shown for `blob` (see `thumbnails`).
+    pub thumbnail: Option<ThumbnailView>,
     /// Tags of `blob`. They describe this file only when `status` is verified.
     pub tags: Vec<AssignmentView>,
     pub lineages: i64,
     pub subtree: Option<Counts>,
+}
+
+/// The thumbnail a view shows for a Blob: an artifact of the Blob itself,
+/// or of the Blob its thumbnail override names.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ThumbnailView {
+    /// The Blob whose artifact it is, for
+    /// `/api/blobs/{blob}/artifacts/{name}`.
+    pub blob: String,
+    pub name: String,
+    /// It comes from the override: `blob` is the other Blob.
+    #[serde(rename = "override")]
+    pub from_override: bool,
 }
 
 #[derive(Serialize, Default, Clone, Debug)]
@@ -318,7 +330,7 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
             let (b, n) = row?;
             lineages.insert(b, n);
         }
-        let thumbnails = own_thumbnails(conn, &blob_ids)?;
+        let thumbnails = thumbnails(conn, &blob_ids)?;
         let mut tags = semantic::assignments_for(conn, "blob", &blob_ids)?;
         for b in out.iter_mut() {
             if let Some(id) = b.content_blob_id {
@@ -335,6 +347,43 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
         tags.clear();
     }
     Ok(out)
+}
+
+/// The thumbnail views show for each Blob (DESIGN.md §11): the own
+/// thumbnail of the Blob that its override names, if that has one, and
+/// otherwise its own. Overrides are not followed further: the other Blob's
+/// own override does not count. A Blob without either is absent.
+fn thumbnails(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, ThumbnailView>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT blob_id, thumbnail_blob_id FROM thumbnail_overrides WHERE blob_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let overrides: HashMap<i64, i64> = stmt
+        .query_map([serde_json::to_string(ids)?], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut all: Vec<i64> = ids.iter().chain(overrides.values()).copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    let own = own_thumbnails(conn, &all)?;
+    let with: Vec<i64> = own.keys().copied().collect();
+    let mut stmt = conn.prepare_cached("SELECT id, public_id FROM blobs WHERE id IN (SELECT value FROM json_each(?1))")?;
+    let public: HashMap<i64, String> = stmt
+        .query_map([serde_json::to_string(&with)?], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            let (from, from_override) = match overrides.get(id) {
+                Some(y) if own.contains_key(y) => (*y, true),
+                _ => (*id, false),
+            };
+            let view = ThumbnailView {
+                blob: public.get(&from)?.clone(),
+                name: own.get(&from)?.clone(),
+                from_override,
+            };
+            Some((*id, view))
+        })
+        .collect())
 }
 
 /// The name of each Blob's own thumbnail artifact, from its own results.
@@ -1052,8 +1101,11 @@ pub struct BlobDetail {
     pub created_at: i64,
     pub admitted_scan: i64,
     pub admitted_path: String,
-    /// Name of the current thumbnail artifact (see `thumbnails`).
-    pub thumbnail: Option<String>,
+    /// The thumbnail shown for the Blob (see `thumbnails`).
+    pub thumbnail: Option<ThumbnailView>,
+    /// The Blob whose thumbnail its override names, whether or not that
+    /// has one now.
+    pub thumbnail_override: Option<String>,
     pub metadata: Vec<DerivedView>,
     pub baselines: Vec<String>,
     pub occurrences: Vec<BlobOccurrence>,
@@ -1134,7 +1186,8 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
         created_at,
         admitted_scan: scan,
         admitted_path: pathenc::encode(&path),
-        thumbnail: own_thumbnails(conn, &[id])?.remove(&id),
+        thumbnail: thumbnails(conn, &[id])?.remove(&id),
+        thumbnail_override: semantic::thumbnail_override(conn, id)?,
         metadata,
         baselines,
         occurrences,

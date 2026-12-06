@@ -53,14 +53,17 @@ fn a_thumbnail_is_requested_shown_and_fetched() {
     verify(&srv, json!([{"name": "thumbnail"}]));
     let pic = current("pic.png");
     let blob = pic["blob"].as_str().unwrap().to_owned();
-    let name = pic["thumbnail"].as_str().unwrap_or_else(|| panic!("no thumbnail: {pic}")).to_owned();
+    let name = pic["thumbnail"]["name"].as_str().unwrap_or_else(|| panic!("no thumbnail: {pic}")).to_owned();
+    let shown = json!({"blob": blob, "name": name, "override": false});
+    assert_eq!(pic["thumbnail"], shown);
     assert!(name.starts_with("thumbnail-") && name.ends_with(".png"), "{name}");
     assert_eq!(current("c.txt")["thumbnail"], Value::Null, "text has no thumbnail");
     let entries = srv.get_json("/api/dir?path=");
     let listed = entries["entries"].as_array().unwrap().iter().find(|e| e["name"] == "pic.png").unwrap();
-    assert_eq!(listed["thumbnail"], name.as_str());
+    assert_eq!(listed["thumbnail"], shown);
     let detail = srv.get_json(&format!("/api/blobs/{blob}"));
-    assert_eq!(detail["thumbnail"], name.as_str());
+    assert_eq!(detail["thumbnail"], shown);
+    assert_eq!(detail["thumbnail_override"], Value::Null);
 
     let url = format!("/api/blobs/{blob}/artifacts/{name}");
     let r = srv.authed("GET", &url).send();
@@ -82,7 +85,7 @@ fn a_thumbnail_is_requested_shown_and_fetched() {
     std::fs::remove_file(&path).unwrap();
     let msg = srv.authed("GET", &url).send().assert_error(StatusCode::NOT_FOUND);
     assert!(msg.contains("missing"), "{msg}");
-    assert_eq!(current("pic.png")["thumbnail"], name.as_str());
+    assert_eq!(current("pic.png")["thumbnail"], shown);
     verify(&srv, json!([{"name": "thumbnail"}]));
     let again = srv.authed("GET", &url).send();
     assert_eq!(again.status, StatusCode::OK, "{}", again.body);
@@ -163,6 +166,6 @@ fn the_backfill_suggestion_is_accepted_through_the_api() {
     assert_eq!(detail["scan"]["extractors"], json!([{"name": "thumbnail", "config": "{\"size\":256}"}]));
     assert_eq!(detail["proposal"]["id"], id);
     let more = srv.get_json("/api/location?path=more.png")["current"].clone();
-    assert!(more["thumbnail"].is_string(), "{more}");
+    assert_eq!(more["thumbnail"]["blob"], more["blob"], "{more}");
     assert!(backfill().is_none());
 }

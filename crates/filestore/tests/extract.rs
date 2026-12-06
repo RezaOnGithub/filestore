@@ -277,7 +277,9 @@ fn views_show_the_thumbnail_of_the_default_size_first() {
         let detail = query::blob_detail(&e.cat, &blob).unwrap().thumbnail;
         let entry = query::location_detail(&e.cat, path).unwrap().current.unwrap().thumbnail;
         assert_eq!(detail, entry, "{path}: Blob detail and entry agree");
-        entry
+        let t = entry.unwrap();
+        assert_eq!((t.blob.as_str(), t.from_override), (blob.as_str(), false));
+        Some(t.name)
     };
     let (default, large) = (r#"{"size":256}"#, r#"{"size":1024}"#);
     assert_ne!(artifact("a.png", default), artifact("a.png", large));
@@ -352,7 +354,7 @@ fn a_lost_artifact_file_is_made_again() {
     // be read.
     let lost = artifacts::read(&e.cat.conn, e.cat.dir(), &blob, &name);
     assert!(matches!(&lost, Err(Error::NotFound(m)) if m.contains("missing")), "{:?}", lost.err());
-    assert_eq!(query::blob_detail(&e.cat, &blob).unwrap().thumbnail.as_deref(), Some(name.as_str()));
+    assert_eq!(query::blob_detail(&e.cat, &blob).unwrap().thumbnail.map(|t| t.name), Some(name.clone()));
 
     // A thumbnail Verify runs the tool again and puts the same bytes back.
     let r = e.verify_extracting(vec![file("a.png")], thumbnail());

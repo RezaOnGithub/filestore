@@ -275,10 +275,34 @@ location detail.
 | `issue` | object \| null | Latest unresolved failure: `{code, detail, at}`; `code` one of the [issue codes](#issue-codes), `detail` a message or null, `at` a time or null. |
 | `listing` | object \| null | Directories only: `{listed_at, scan_seq, entries, stale, issue}`. The last complete listing: its time, publication sequence, and entry count (null if never listed); `stale` when the directory changed since; `issue` `{code, detail: null, at}` for a later listing that failed, where `code` is a message, not a code. |
 | `format` | string \| null | Format of `blob` from the `sniff` extractor: `text`, `pdf 1.7`, `png 640×480`, … |
-| `thumbnail` | string \| null | Name of the current [thumbnail](#extractors) of `blob`, to fetch as `/api/blobs/{blob}/artifacts/{thumbnail}`. It is that of the most recent `thumbnail` result under the default settings (`{"size": 256}`), or, if the Blob has none, of the most recent result under any settings; a request with another size thus changes no view of Blobs that have a default-size thumbnail. Null if there is no result, or the chosen one has no image. Like `format`, it describes this file only when `status` is `verified`. |
+| `thumbnail` | [Thumbnail](#thumbnail) \| null | The thumbnail shown for `blob`: its own, or that of the Blob its thumbnail override names. Like `format`, it describes this file only when `status` is `verified`. |
 | `tags` | Assignment[] | Tags of `blob`. They describe this file only when `status` is `verified`. |
 | `lineages` | integer | Live Lineages with a live revision of `blob`. |
 | `subtree` | Counts \| null | Directories in `GET /api/dir`: counts over their current descendants. Null elsewhere. |
+
+### Thumbnail
+
+What a view shows as a Blob's thumbnail, in [Entry](#entry) and
+[Blob detail](#get-apiblobsid). Fetch it as
+`/api/blobs/{blob}/artifacts/{name}`.
+
+| Field | Type | |
+| --- | --- | --- |
+| `blob` | string | The Blob whose artifact it is: the Blob itself, or, when `override` is set, the Blob that its thumbnail override names. |
+| `name` | string | The artifact's name. |
+| `override` | boolean | It comes from a thumbnail override. |
+
+A Blob's own thumbnail is that of its most recent
+[`thumbnail`](#extractors) result under the default settings
+(`{"size": 256}`), or, if it has none, of its most recent result under
+any settings; a request with another size thus changes no view of Blobs
+that have a default-size thumbnail. It has none if there is no result, or
+the chosen one has no image. A thumbnail override (DESIGN.md §11) says
+that Blob X shows Blob Y's thumbnail: views of X show Y's own thumbnail,
+never what Y's own override names, and X's own while Y has none. The
+override belongs to the content, so every occurrence of X shows it, also
+after Y's files have left the tree: the artifact is in the catalog. A
+view whose Blob has neither has `thumbnail` null.
 
 ### Counts
 
@@ -690,7 +714,8 @@ Response: array of
 | `id`, `size`, `created_at` | | As in the list. |
 | `admitted_scan` | integer | Scan that first recognized it. |
 | `admitted_path` | string | Where. |
-| `thumbnail` | string \| null | Name of the current thumbnail artifact, as in [Entry](#entry). |
+| `thumbnail` | [Thumbnail](#thumbnail) \| null | As in [Entry](#entry). |
+| `thumbnail_override` | string \| null | The Blob whose thumbnail this Blob's override names; null without an override. It stays set while that Blob has no thumbnail, and `thumbnail` is then this Blob's own. |
 | `metadata` | object[] | Extractor output: `{extractor, version, config, payload, scan, created_at}`; `config` is JSON text, `payload` an object, e.g. `{"format": "pdf", "version": "1.7"}`. A [thumbnail](#extractors) payload has `source` and, when there is an image, `artifact` (its path in the catalog directory), `media_type`, `size`, `width`, and `height`. The hash of the artifact that the catalog keeps with it is left out. |
 | `baselines` | string[] | Sampling policies with a stored sample baseline; only files over 1 MiB have one. |
 | `occurrences` | object[] | Every occurrence whose content evidence or last verification is this Blob, any epoch: `{path, status, present, verified_at, content_at, ended_at, end_reason}`. `status` is `formerly_verified` where the location now holds other content. |
@@ -702,8 +727,8 @@ Response: array of
 
 An artifact of Blob `id`, such as a thumbnail: a file in the catalog
 directory, under `artifacts/<id>/`, which an extractor result of the Blob
-refers to. `name` is the name that `thumbnail` gives in an
-[Entry](#entry) or in [Blob detail](#get-apiblobsid). The lookup waits for
+refers to. For a thumbnail, `id` and `name` are the `blob` and `name` of
+a view's [Thumbnail](#thumbnail). The lookup waits for
 the worker like any route that reads the catalog; the file is read from
 the catalog directory, never from the scanned tree.
 
@@ -1204,7 +1229,7 @@ A Verify that names the `thumbnail` extractor, with its default settings:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":1,"public_id":"scan_bu72uiwewb6pclypukk2c55ghe"}
+{"id":1,"public_id":"scan_dsshhw46dvizbvh7dtc4wpfwfi"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq "{outcome: .scan.outcome, extractors: .scan.extractors, ran: .scan.policy.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1238,38 +1263,43 @@ $ curl -s -H "$H" "$BASE/api/scans/1" | jq "{outcome: .scan.outcome, extractors:
 
 Six runs: the text file has a format the extractor does not handle. The
 MP3 without a cover was examined, but has no image to show, so its
-`thumbnail` is null:
+`thumbnail` is null. Every other `thumbnail` names the Blob whose
+artifact it is, here the file's own:
 
 ```
 $ curl -s -G -H "$H" --data-urlencode "path=media" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"clip.mp4","format":"mp4","blob":"blob_y4p2sfvbbfqtmv2rvyxpauyfkm","thumbnail":"thumbnail-40896631abb6e18c.png"}
-{"name":"drawing.png","format":"png 300×600","blob":"blob_nqyjvrdixmevynbdblzdcrwr3u","thumbnail":"thumbnail-40896631abb6e18c.png"}
-{"name":"photo.jpg","format":"jpeg","blob":"blob_whtp3qz2xvxnjrqkryw4fbclmi","thumbnail":"thumbnail-40896631abb6e18c.png"}
-{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_qhhadyowkqyu5ypdi7cqxwyr2m","thumbnail":"thumbnail-40896631abb6e18c.png"}
-{"name":"song.mp3","format":"mp3","blob":"blob_x6psr3ybzur36qnzm4acp5kiva","thumbnail":null}
+{"name":"clip.mp4","format":"mp4","blob":"blob_gnap2brsleb6ukxd7r6s6r6som","thumbnail":{"blob":"blob_gnap2brsleb6ukxd7r6s6r6som","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"drawing.png","format":"png 300×600","blob":"blob_5rcplznpdplpxht2uz63u3ihw4","thumbnail":{"blob":"blob_5rcplznpdplpxht2uz63u3ihw4","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"photo.jpg","format":"jpeg","blob":"blob_uaqwd2hrn6mzwprvves66fivwi","thumbnail":{"blob":"blob_uaqwd2hrn6mzwprvves66fivwi","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_yujh54zxqh6grip2xhu4c67ieq","thumbnail":{"blob":"blob_yujh54zxqh6grip2xhu4c67ieq","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song.mp3","format":"mp3","blob":"blob_uuvpjo2h3glyvn2roqhquq3zse","thumbnail":null}
 $ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_oatqps33354dhsn5uwycshmhwa","thumbnail":"thumbnail-40896631abb6e18c.png"}
-{"name":"notes.txt","format":"text","blob":"blob_qanvbkjqedxny24io7ftdint4u","thumbnail":null}
+{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_ykwwvn7r6h4jxx2h7ez5gcwuhy","thumbnail":{"blob":"blob_ykwwvn7r6h4jxx2h7ez5gcwuhy","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"notes.txt","format":"text","blob":"blob_w5nimckrproha2fquekrs6npwe","thumbnail":null}
 ```
 
 Every thumbnail of one extractor identity has the same name; the Blob ID
-in the URL tells them apart. The photo's result, and the thumbnail
-itself:
+tells them apart. The photo's result, and the thumbnail itself:
 
 ```
-$ BLOB=blob_whtp3qz2xvxnjrqkryw4fbclmi
-$ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, metadata: [.metadata[] | select(.extractor == \"thumbnail\") | {version, config, payload}]}"
+$ BLOB=blob_uaqwd2hrn6mzwprvves66fivwi
+$ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, thumbnail_override, metadata: [.metadata[] | select(.extractor == \"thumbnail\") | {version, config, payload}]}"
 {
-  "thumbnail": "thumbnail-40896631abb6e18c.png",
+  "thumbnail": {
+    "blob": "blob_uaqwd2hrn6mzwprvves66fivwi",
+    "name": "thumbnail-40896631abb6e18c.png",
+    "override": false
+  },
+  "thumbnail_override": null,
   "metadata": [
     {
       "version": "1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=7.1.6-0+deb13u1;ffprobe=7.1.6-0+deb13u1",
       "config": "{\"size\":256}",
       "payload": {
-        "artifact": "artifacts/blob_whtp3qz2xvxnjrqkryw4fbclmi/thumbnail-40896631abb6e18c.png",
+        "artifact": "artifacts/blob_uaqwd2hrn6mzwprvves66fivwi/thumbnail-40896631abb6e18c.png",
         "height": 171,
         "media_type": "image/png",
-        "size": 68525,
+        "size": 5836,
         "source": "image",
         "width": 256
       }
@@ -1281,8 +1311,8 @@ HTTP/1.1 200 OK
 content-type: image/png
 cache-control: private, max-age=31536000, immutable
 x-content-type-options: nosniff
-content-length: 68525
-date: Sat, 05 Dec 2026 23:27:27 GMT
+content-length: 5836
+date: Sun, 06 Dec 2026 00:51:38 GMT
 
 $ file photo.png
 photo.png: PNG image data, 256 x 171, 8-bit/color RGB, non-interlaced
@@ -1294,7 +1324,7 @@ names the extractor finds every thumbnail in place and runs no tool:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":2,"public_id":"scan_zxpf3ai54bzeluzt64eilevwvu"}
+{"id":2,"public_id":"scan_jqxw5a2zktozuy6mu34hkh3vqq"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/2" | jq "{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, blobs_new, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1316,7 +1346,7 @@ $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "chec
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 87
-date: Sun, 06 Dec 2026 00:17:38 GMT
+date: Sun, 06 Dec 2026 00:51:38 GMT
 
 {"error":"a check request cannot name extractors; only a verify request may name them"}
 ```
