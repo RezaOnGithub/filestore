@@ -391,7 +391,13 @@ post-restore Checks useful (1.3).
   the scanned tree, and in its own process group, without a sandbox
   (Q17); the group is killed when the extractor's deadline (30 s for one
   file, all its programs together) passes or its standard output exceeds
-  a cap. A program that does not exist is reported as missing. The tool paths, the
+  a cap, and also when the program exits, so nothing it started in the
+  background survives it. The program gets `PR_SET_PDEATHSIG`: if the
+  scanner dies (a crash, a `kill -9` of the CLI), the program is killed
+  too rather than left running without a deadline. Programs it started
+  itself do not inherit that, so a shell script's children can still
+  outlive a killed scanner. A program that does not exist is reported as
+  missing. The tool paths, the
   deadline, and the skip switch are `Catalog::extraction`; the server and
   the CLI use the defaults, tests substitute scripts.
 * **Thumbnails** (`thumbnail.rs`), setting `size` (16–1024, default 256),

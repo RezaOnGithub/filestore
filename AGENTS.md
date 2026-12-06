@@ -133,7 +133,8 @@ scenarios.
   others only in a Verify that names them (Check refuses them). A seeking
   extractor (`thumbnail.rs`) runs external programs through `tool::run`,
   which passes the open handle as descriptor 3 and never a path, and kills
-  them at a deadline; its version includes the versions the tools report.
+  them, with whatever they started, at a deadline, when they exit, and if
+  the scanner dies; its version includes the versions the tools report.
   Large outputs are files under `<catalog>/artifacts/<blob id>/`
   (`artifacts.rs`), written before the row that refers to them commits;
   opening a catalog removes files no row refers to. Tests substitute
