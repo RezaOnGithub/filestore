@@ -1220,3 +1220,11 @@ files took 1.06 s for six runs: an image or PDF needs one program, a media
 file two (`ffprobe`, then `ffmpeg`). Starting the scan asks the four tools
 for their versions. A second such Verify, which found every result in
 place, took 3 ms.
+
+Link statements, on the same smaller machine, release build: in a tree of
+100,000 small files in 100 directories (Verify 56 s), a statement that
+declares them a bundle by path, 100,000 lines (2.7 MB), was accepted by
+`filestore link` in 6.9 s, every path resolved from the projection. One
+whose 100,000 paths name no file was rejected in 4.8 s, of which reading
+and checking the lines took about 0.3 s; through the API it took 5.5 s
+and answered 136 KB (the first 1,000 failures and the count, 1.17).

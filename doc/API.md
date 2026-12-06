@@ -1308,7 +1308,9 @@ file at each of the bundle's paths under the base with the bundle's Blob
 for that path, as if each file target named it in
 [`compare_blob`](#target): a `verify` reads every file in full, and a
 `check` reads files up to 1 MiB in full and samples larger ones against
-the Blob's baseline. Nothing else changes about the scan, and the bundle
+the Blob's baseline, except where that Blob is already ruled out at the
+file (see [Target](#target)): a larger file is then not sampled, only its
+size compared, and the path counts as `changed`. Nothing else changes about the scan, and the bundle
 may be checked at any directory: where it was declared, where it was
 moved, anywhere else.
 
