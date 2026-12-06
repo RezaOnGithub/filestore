@@ -357,37 +357,51 @@ The extension is the cross-epoch lookup: the proposal allows comparing with
 post-restore Checks useful (1.3).
 
 **A requested Blob** (`Run::comparison`). When the request names a Blob
-for the file's path (1.5), or a bundle names one for it (1.17), that Blob
-replaces the table above, and the read records it with
-`compare_source = 'requested'`. A Verify reads the whole file as always;
-the Blob is recorded, and what the file holds is what the read
-recognizes. Two rules keep a requested comparison from asserting more
-than it tested:
+X for the file's path (1.5), or a bundle names one for it (1.17), X
+replaces the table above. A Verify reads the whole file as always, and
+the read records X; what the file holds is what the read recognizes. A
+Check must not let X assert more than it tested, so what has been ruled
+out at the occurrence is part of the projection, derived from published
+evidence in order and so rebuilt by `project::rebuild`:
 
-* Each occurrence keeps the Blobs that a confirmed size or sample
-  comparison has ruled out there since its last full read
-  (`occurrences.ruled_out`; a full read empties it). A verified
-  occurrence that the opened file's size and timestamps show unchanged
-  since its verifying read also rules out every other Blob (§6.1: "don't
-  treat it as plausible when intervening usable evidence rules it out").
-  No ruled-out Blob is sampled, as for the usual target after a
-  contradiction (2.3):
-  its size is compared, free and conclusive, and with the same size a
-  file over 1 MiB gets `no_baseline` ("ruled out the requested content;
-  Verify"). Such a read records `compare_source = 'contradicted'`, so the
-  evidence itself says that the Blob was already ruled out, and the
-  expected-tree report (1.17) counts the path as *changed*, not
-  *unresolved*.
-* In the projection, a comparison with another Blob than the occurrence's
-  never displaces its evidence: a sample match leaves an unmodified
-  verification in place, whichever Blob it matched; a sample or size
-  mismatch with another Blob than a verified or plausible occurrence's
-  only records the check (the file's `check`) and rules that Blob out;
-  and a *changed* occurrence stays *changed*, with the Blob it ruled out,
-  until a full read, whatever a comparison with another Blob finds. A
-  match with a ruled-out Blob changes nothing. Before requested
-  comparisons the compared Blob was always the occurrence's own, so these
-  rules project existing evidence as before.
+* **Ruled out at an occurrence** are the Blobs that a confirmed size or
+  sample comparison there has ruled out since its last full read
+  (`occurrences.ruled_out`; a full read empties it, a new occurrence has
+  none), and, while the occurrence is verified as A and the opened file's
+  size and timestamps are still those of the read that verified it, every
+  Blob but A (§6.1: "don't treat it as plausible when intervening usable
+  evidence rules it out").
+* **A ruled-out Blob is never sampled** (§7.3), requested or the usual
+  target of a *changed* file. Its size is compared, which is free and
+  conclusive; with the same size a file up to 1 MiB is read in full, and a
+  larger one gets `no_baseline`. Such a size comparison or `no_baseline`
+  read records `compare_source = 'contradicted'`, so the evidence itself
+  says that the Blob was already ruled out, with the reason; the
+  expected-tree report (1.17) counts it as *changed*.
+* **A contradiction stands until a full read.** A *changed* occurrence
+  keeps its content state and Blob whatever a comparison with another
+  Blob finds, and a match with a ruled-out Blob changes nothing.
+
+With the opened inode being the path's current occurrence (the first row
+covers the others), a Check with a requested Blob X does this:
+
+| # | Occurrence | X | The scan | The projection records |
+| --- | --- | --- | --- | --- |
+| 1 | none, another object, or *unidentified* | any | compares: sizes, then a full read up to 1 MiB, else a sample against X's baseline | full read: *verified* as what it recognized; match: *plausible* X; mismatch: *changed* X, X ruled out |
+| 2 | *verified* A, unchanged since its read | A | compares | a match leaves *verified* A and records the check (a mismatch needs a change: row 4) |
+| 3 | *verified* A, unchanged | not A | X is ruled out by the verification (row 6) | *verified* A stays; the check is recorded, and a size mismatch rules X out |
+| 4 | *verified* A changed since its read, or *plausible* P | not ruled out | compares | match: *plausible* X; mismatch with A or P: *changed*; mismatch with another Blob: the check only, X ruled out |
+| 5 | *changed* C | not ruled out | compares | the check only, *changed* C stays; a mismatch also rules X out |
+| 6 | any | ruled out (C itself on a *changed* file, any Blob ruled out since the last full read, or row 3) | sizes only: a size mismatch; same size: a full read up to 1 MiB, else `no_baseline`; `compare_source = 'contradicted'` | the check only; a size mismatch with a *changed* file's own Blob refreshes it |
+| 7 | any | any, read in full (any Verify, a Check up to 1 MiB) | full read | *verified* as what it recognized; nothing ruled out any more |
+
+`tests/comparison.rs` has a test per row (`rule_1_…` to `rule_7_…`),
+and one that publishes hand-made samples which no scan produces any more,
+a match with another Blob on an unchanged verified file and with a
+ruled-out Blob, to keep those projection rules tested. Before requested
+comparisons, the compared Blob was always the occurrence's own, so these
+rules project such evidence as before, except that a *changed* file's
+own Blob is now compared by size.
 
 ### 1.10 Extractors (§4.2) — Simplified
 

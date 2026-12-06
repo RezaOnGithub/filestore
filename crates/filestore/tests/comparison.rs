@@ -417,3 +417,197 @@ fn no_sample_match_displaces_a_verification_or_lifts_a_contradiction() {
     assert_eq!((s.content.as_str(), s.blob.as_deref()), ("changed", Some(f.as_str())));
     e.assert_rebuild_matches();
 }
+
+// ----- the rule table of IMPLEMENTATION.md 1.9, row by row ----------------
+
+/// The Blobs ruled out at the current occurrence of `path`.
+fn ruled_out(e: &Env, path: &str) -> Vec<String> {
+    let mut stmt = e
+        .cat
+        .conn
+        .prepare(
+            "SELECT b.public_id FROM occurrences o JOIN locations l ON l.id = o.location_id, json_each(o.ruled_out) j
+             JOIN blobs b ON b.id = j.value WHERE l.path = ?1 AND o.ended_seq IS NULL ORDER BY b.public_id",
+        )
+        .unwrap();
+    stmt.query_map([path.as_bytes()], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+}
+
+/// A file's (content, Blob, check).
+type State = (String, Option<String>, Option<String>);
+
+/// Check `path` against `blob`: the scan's counts, the read's source, and
+/// the file's state.
+fn check_vs(e: &Env, path: &str, blob: &str) -> (serde_json::Value, Option<String>, State) {
+    let r = e.scan(Operation::Check, vec![file_vs(path, blob)]);
+    let s = e.state(path).unwrap();
+    (r.summary["counts"].clone(), last_comparison(e, path).1, (s.content, s.blob, s.check))
+}
+
+fn st(content: &str, blob: &str, check: &str) -> State {
+    (content.into(), Some(blob.into()), Some(check.into()))
+}
+
+#[test]
+fn rule_1_a_new_or_unidentified_file_is_compared() {
+    let e = env();
+    e.write("a.bin", &big(1, BIG));
+    e.write("b.bin", &big(2, BIG));
+    e.write("p.txt", b"pear");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (a, b, p) = (blob(&e, "a.bin"), blob(&e, "b.bin"), blob(&e, "p.txt"));
+    e.write("new/g.bin", &big(1, BIG));
+    e.write("new/h.bin", &big(3, BIG));
+    e.write("new/q.txt", b"pea!");
+    e.scan(Operation::Inventory, vec![dir("new", None)]);
+
+    let (c, src, s) = check_vs(&e, "new/g.bin", &a);
+    assert_eq!((c["sample_match"].as_u64(), src.as_deref(), s), (Some(1), Some("requested"), st("plausible", &a, "sample_match")));
+    let (c, _, s) = check_vs(&e, "new/h.bin", &b);
+    assert_eq!((c["sample_mismatch"].as_u64(), s), (Some(1), st("changed", &b, "sample_mismatch")));
+    assert_eq!(ruled_out(&e, "new/h.bin"), vec![b.clone()]);
+    let (c, _, s) = check_vs(&e, "new/q.txt", &p);
+    assert_eq!(c["files_verified"], 1, "a full read up to 1 MiB");
+    assert_eq!(s.0, "verified");
+    assert_ne!(s.1.as_deref(), Some(p.as_str()));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_2_an_unchanged_verified_file_matching_its_blob_stays_verified() {
+    let e = env();
+    e.write("a.bin", &big(1, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let a = blob(&e, "a.bin");
+    let (c, src, s) = check_vs(&e, "a.bin", &a);
+    assert_eq!((c["sample_match"].as_u64(), src.as_deref(), s), (Some(1), Some("requested"), st("verified", &a, "sample_match")));
+    assert!(ruled_out(&e, "a.bin").is_empty());
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_3_another_blob_on_an_unchanged_verified_file_is_ruled_out() {
+    let e = env();
+    e.write("a.bin", &big(1, BIG));
+    e.write("b.bin", &big(2, BIG));
+    e.write("short.bin", &big(3, BIG - 1));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (a, b, short) = (blob(&e, "a.bin"), blob(&e, "b.bin"), blob(&e, "short.bin"));
+    let (c, src, s) = check_vs(&e, "a.bin", &b);
+    assert_eq!((c["no_baseline"].as_u64(), c["bytes_read"].as_u64(), src.as_deref()), (Some(1), Some(0), Some("contradicted")));
+    assert_eq!(s, st("verified", &a, "no_baseline"));
+    assert!(ruled_out(&e, "a.bin").is_empty(), "not compared, so not ruled out by a comparison");
+    let (c, src, s) = check_vs(&e, "a.bin", &short);
+    assert_eq!((c["size_mismatch"].as_u64(), src.as_deref(), s), (Some(1), Some("contradicted"), st("verified", &a, "size_mismatch")));
+    assert_eq!(ruled_out(&e, "a.bin"), vec![short]);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_4_a_changed_verified_or_plausible_file_is_compared() {
+    let e = env();
+    let data = big(1, BIG);
+    e.write("a.bin", &data);
+    e.write("b.bin", &big(2, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (a, b) = (blob(&e, "a.bin"), blob(&e, "b.bin"));
+    touch(&e, "a.bin");
+    // Verified a, changed since: a match makes it plausible.
+    let (c, _, s) = check_vs(&e, "a.bin", &a);
+    assert_eq!((c["sample_match"].as_u64(), s), (Some(1), st("plausible", &a, "sample_match")));
+    // Plausible a: a mismatch with another Blob only rules that one out.
+    let (c, src, s) = check_vs(&e, "a.bin", &b);
+    assert_eq!((c["sample_mismatch"].as_u64(), src.as_deref(), s), (Some(1), Some("requested"), st("plausible", &a, "sample_mismatch")));
+    assert_eq!(ruled_out(&e, "a.bin"), vec![b.clone()]);
+    // A mismatch with its own Blob makes it changed.
+    let mut edited = data.clone();
+    edited[0] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("a.bin"), &edited).unwrap();
+    let (c, _, s) = check_vs(&e, "a.bin", &a);
+    assert_eq!((c["sample_mismatch"].as_u64(), s), (Some(1), st("changed", &a, "sample_mismatch")));
+    let mut ruled = vec![a.clone(), b.clone()];
+    ruled.sort();
+    assert_eq!(ruled_out(&e, "a.bin"), ruled);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_5_a_changed_file_stays_changed_whatever_another_blob_shows() {
+    let e = env();
+    let data = big(1, BIG);
+    let mut edited = data.clone();
+    edited[0] ^= 1;
+    let mut lookalike = edited.clone();
+    lookalike[65536 + 10] ^= 0x55;
+    e.write("f.bin", &data);
+    e.write("x.bin", &big(2, BIG));
+    e.write("y.bin", &lookalike);
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (f, x, y) = (blob(&e, "f.bin"), blob(&e, "x.bin"), blob(&e, "y.bin"));
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("f.bin"), &edited).unwrap();
+    e.scan(Operation::Check, vec![file("f.bin")]);
+    let (c, _, s) = check_vs(&e, "f.bin", &x);
+    assert_eq!((c["sample_mismatch"].as_u64(), s), (Some(1), st("changed", &f, "sample_mismatch")));
+    let (c, _, s) = check_vs(&e, "f.bin", &y);
+    assert_eq!((c["sample_match"].as_u64(), s), (Some(1), st("changed", &f, "sample_match")));
+    let mut ruled = vec![f.clone(), x.clone()];
+    ruled.sort();
+    assert_eq!(ruled_out(&e, "f.bin"), ruled, "a match rules nothing out");
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_6_a_ruled_out_blob_is_compared_by_size_only() {
+    let e = env();
+    let data = big(1, BIG);
+    e.write("f.bin", &data);
+    e.write("p.txt", b"pear");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (f, p) = (blob(&e, "f.bin"), blob(&e, "p.txt"));
+    let mut edited = data.clone();
+    edited[0] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("f.bin"), &edited).unwrap();
+    e.scan(Operation::Check, vec![file("f.bin")]);
+    // Same size: not sampled.
+    let (c, src, s) = check_vs(&e, "f.bin", &f);
+    assert_eq!((c["no_baseline"].as_u64(), c["bytes_read"].as_u64(), src.as_deref()), (Some(1), Some(0), Some("contradicted")));
+    assert_eq!(s, st("changed", &f, "no_baseline"));
+    // Another size: a size mismatch, which refreshes the contradiction.
+    edited.push(0);
+    fs::write(e.root.join("f.bin"), &edited).unwrap();
+    let (c, src, s) = check_vs(&e, "f.bin", &f);
+    assert_eq!((c["size_mismatch"].as_u64(), src.as_deref(), s), (Some(1), Some("contradicted"), st("changed", &f, "size_mismatch")));
+    // A file up to 1 MiB is read in full.
+    e.write("p.txt", b"pears");
+    e.scan(Operation::Check, vec![file("p.txt")]);
+    assert_eq!(e.state("p.txt").unwrap().content, "changed");
+    e.write("p.txt", b"peaR");
+    let (c, src, s) = check_vs(&e, "p.txt", &p);
+    assert_eq!((c["files_verified"].as_u64(), src.as_deref(), s.0.as_str()), (Some(1), Some("requested"), "verified"));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn rule_7_a_full_read_clears_what_was_ruled_out() {
+    let e = env();
+    let data = big(1, BIG);
+    e.write("f.bin", &data);
+    e.write("x.bin", &big(2, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (f, x) = (blob(&e, "f.bin"), blob(&e, "x.bin"));
+    touch(&e, "f.bin");
+    check_vs(&e, "f.bin", &x);
+    assert_eq!(ruled_out(&e, "f.bin"), vec![x.clone()]);
+    let r = e.scan(Operation::Verify, vec![file_vs("f.bin", &x)]);
+    assert_eq!(r.summary["counts"]["files_verified"], 1);
+    let s = e.state("f.bin").unwrap();
+    assert_eq!((s.content.as_str(), s.blob.as_deref()), ("verified", Some(f.as_str())));
+    assert!(ruled_out(&e, "f.bin").is_empty());
+    touch(&e, "f.bin");
+    let (c, src, _) = check_vs(&e, "f.bin", &x);
+    assert_eq!((c["sample_mismatch"].as_u64(), src.as_deref()), (Some(1), Some("requested")), "compared again");
+    e.assert_rebuild_matches();
+}
