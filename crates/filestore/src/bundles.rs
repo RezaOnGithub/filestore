@@ -217,15 +217,19 @@ pub(crate) fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq
         .query_row(params![statement, base, seq], |r| r.get(0))?)
 }
 
-/// What a publication after `seq` saw at the bundle's paths under `base`:
-/// per path, by path, the newest such occurrence's last observation and
-/// end (`last_seq`, `ended_seq`, `end_reason`).
-pub(crate) fn newer_at(
-    conn: &Connection,
-    statement: i64,
-    base: &[u8],
-    seq: i64,
-) -> Result<Vec<(Vec<u8>, i64, Option<i64>, Option<String>)>> {
+/// What a publication after a check saw at one of its bundle's paths.
+pub(crate) struct Seen {
+    /// Root-relative.
+    pub path: Vec<u8>,
+    /// The newest such occurrence's last observation, and its end.
+    pub last_seq: i64,
+    pub ended_seq: Option<i64>,
+    pub end_reason: Option<String>,
+}
+
+/// What a publication after `seq` saw at the bundle's paths under `base`,
+/// by path.
+pub(crate) fn newer_at(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<Vec<Seen>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT l.path, o.last_seq, o.ended_seq, o.end_reason FROM {AT_PATHS}
            AND (o.last_seq > ?3 OR o.ended_seq > ?3)
@@ -233,7 +237,14 @@ pub(crate) fn newer_at(
                        AND (o2.last_seq > ?3 OR o2.ended_seq > ?3))
          ORDER BY l.path"
     ))?;
-    let rows = stmt.query_map(params![statement, base, seq], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let rows = stmt.query_map(params![statement, base, seq], |r| {
+        Ok(Seen {
+            path: r.get(0)?,
+            last_seq: r.get(1)?,
+            ended_seq: r.get(2)?,
+            end_reason: r.get(3)?,
+        })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

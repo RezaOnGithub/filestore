@@ -803,11 +803,11 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
             if newer {
                 let evidence = bundles::newer_at(conn, row, &base, since)?
                     .into_iter()
-                    .map(|(path, last, ended, reason)| Evidence {
-                        path: pathenc::encode(&path),
-                        detail: match ended.filter(|e| *e > since) {
-                            Some(e) => format!("gone since publication #{e} ({})", reason.unwrap_or_default()),
-                            None => format!("observed in publication #{last}"),
+                    .map(|seen| Evidence {
+                        path: pathenc::encode(&seen.path),
+                        detail: match seen.ended_seq.filter(|e| *e > since) {
+                            Some(e) => format!("gone since publication #{e} ({})", seen.end_reason.unwrap_or_default()),
+                            None => format!("observed in publication #{}", seen.last_seq),
                         },
                     })
                     .collect();
