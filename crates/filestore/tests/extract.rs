@@ -84,11 +84,18 @@ fn thumbnail() -> Vec<ExtractorRequest> {
 /// Returns the directory that holds them, for the files a test shares with
 /// its scripts.
 fn fake_tools(e: &mut Env, magick_body: &str) -> PathBuf {
+    fake_tool_set(e, &[("magick", magick_body)])
+}
+
+/// `fake_tools` with a body for each named tool; the others fail.
+fn fake_tool_set(e: &mut Env, bodies: &[(&str, &str)]) -> PathBuf {
     let tools = e._tmp.path().join("tools");
     fs::create_dir_all(&tools).unwrap();
-    for (name, body) in [("magick", magick_body), ("pdftoppm", "exit 1"), ("ffmpeg", "exit 1"), ("ffprobe", "exit 1")] {
+    for name in ["magick", "pdftoppm", "ffmpeg", "ffprobe"] {
+        let body = bodies.iter().find(|(n, _)| *n == name).map_or("exit 1", |(_, b)| b);
         let path = tools.join(name);
-        let script = format!("#!/bin/sh\ncase \"$1\" in -version|-v) echo '{name} version fake-1'; exit 0;; esac\n{body}\n");
+        // A version query is the only argument: `ffprobe -v error …` is not one.
+        let script = format!("#!/bin/sh\ncase \"$*\" in -version|-v) echo '{name} version fake-1'; exit 0;; esac\n{body}\n");
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -208,6 +215,58 @@ fn a_file_changed_while_the_tool_runs_is_unstable_and_keeps_no_thumbnail() {
     assert_eq!(e.count("SELECT count(*) FROM blobs"), 0);
     assert!(thumbnails(&e).is_empty());
     assert!(artifact_files(&e).is_empty(), "no artifact is written for an unstable read");
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn the_tools_read_the_opened_file_not_what_is_at_its_path_now() {
+    let mut e = env();
+    // An MP3 with a cover, so that two tools run: ffprobe, then ffmpeg.
+    let mut original = b"ID3\x03\x00\x00\x00\x00\x00\x00".to_vec();
+    original.extend(big(1, 4096));
+    e.write("d/a.mp3", &original);
+    let tools = e._tmp.path().join("tools");
+    let (probed, grabbed, out) = (tools.join("probed"), tools.join("grabbed"), tools.join("out.png"));
+    let d = e.root.join("d").display().to_string();
+    // ffprobe swaps the parent directory: the path then names other bytes,
+    // while the opened file itself is untouched, its ctime included, so the
+    // read stays stable. A tool given the path, or a handle reopened from
+    // it for the next tool, would read "other".
+    let streams = r#"{"streams": [{"index": 0, "codec_type": "audio", "disposition": {"attached_pic": 0}},
+                                  {"index": 1, "codec_type": "video", "disposition": {"attached_pic": 1}}]}"#;
+    let ffprobe = format!(
+        "mv '{d}' '{d}-moved'\nmkdir '{d}'\nprintf other > '{d}/a.mp3'\ncat /dev/fd/3 > '{}'\necho '{streams}'",
+        probed.display()
+    );
+    let ffmpeg = format!("cat /dev/fd/3 > '{}'\ncat '{}'", grabbed.display(), out.display());
+    fake_tool_set(&mut e, &[("ffprobe", &ffprobe), ("ffmpeg", &ffmpeg)]);
+    fs::write(&out, png(16, 16)).unwrap();
+
+    let r = e.verify_extracting(vec![file("d/a.mp3")], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_failures"], 0, "{:#}", r.summary);
+    assert_eq!(fs::read(&probed).unwrap(), original, "ffprobe read the opened file");
+    assert_eq!(fs::read(&grabbed).unwrap(), original, "so did ffmpeg, after the swap");
+    assert_eq!(fs::read(e.root.join("d-moved/a.mp3")).unwrap(), original);
+    assert_eq!(fs::read(e.root.join("d/a.mp3")).unwrap(), b"other");
+    let (content, location, blob): (String, String, i64) = e
+        .cat
+        .conn
+        .query_row(
+            "SELECT x.content, x.location_check, x.recognized_blob_id FROM reads r
+             JOIN read_results x ON x.read_id = r.id JOIN locations l ON l.id = r.location_id
+             WHERE l.path = CAST('d/a.mp3' AS BLOB)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((content.as_str(), location.as_str()), ("full_recognition", "contradicted"));
+    let size: i64 = e.cat.conn.query_row("SELECT size FROM blobs WHERE id = ?1", [blob], |r| r.get(0)).unwrap();
+    assert_eq!(size as usize, original.len(), "the Blob is the original content");
+    let sql = format!(
+        "SELECT count(*) FROM derived_metadata WHERE blob_id = {blob} AND extractor = 'thumbnail'
+           AND json_extract(payload, '$.source') = 'cover'"
+    );
+    assert_eq!(e.count(&sql), 1, "and the thumbnail is stored for it");
     e.assert_rebuild_matches();
 }
 
