@@ -14,10 +14,11 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::extract::{ExtractorRequest, Sniff, StreamExtractor};
 use crate::ids::{fmt_time, now_ms};
 use crate::query::{active_epoch, file_status};
 use crate::scan::{self, Operation, ScanRef, ScanRequest, Target, TargetKind};
-use crate::{Catalog, Error, Result, pathenc};
+use crate::{Catalog, Error, Result, pathenc, thumbnail};
 
 pub const ADVISOR_VERSION: u32 = 1;
 const EVIDENCE_LIMIT: usize = 200;
@@ -40,9 +41,13 @@ pub struct ProposedRevision {
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
+    /// Request a scan. `extractors` are those a Verify names besides the
+    /// default ones (`ScanRequest::extractors`), with canonical settings,
+    /// so that the suggestion's ID changes with them.
     Scan {
         operation: Operation,
         targets: Vec<Target>,
+        extractors: Vec<ExtractorRequest>,
     },
     /// Create a Lineage whose revisions form a chain in the given order.
     CreateLineage {
@@ -57,6 +62,17 @@ pub enum Action {
         parent_label: Option<String>,
         revision: ProposedRevision,
     },
+}
+
+impl Action {
+    /// A scan that names no extractors besides the default ones.
+    fn scan(operation: Operation, targets: Vec<Target>) -> Action {
+        Action::Scan {
+            operation,
+            targets,
+            extractors: Vec::new(),
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -155,14 +171,14 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
             "Nothing has been scanned yet.",
             "Inventory reads names and metadata only; no content is identified.",
             "Establishes the hierarchy so content can be verified selectively.",
-            Action::Scan {
-                operation: Operation::Inventory,
-                targets: vec![Target {
+            Action::scan(
+                Operation::Inventory,
+                vec![Target {
                     path: String::new(),
                     kind: TargetKind::Dir,
                     depth: None,
                 }],
-            },
+            ),
             Vec::new(),
             0,
         )]);
@@ -235,6 +251,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
     out.extend(unidentified(&ctx, &moved_files));
     out.extend(plausible_only(&ctx));
     out.extend(overdue(&ctx));
+    out.extend(thumbnail_backfill(cat, &ctx)?);
     out.extend(lineage_successors(&ctx)?);
     out.extend(name_sequences(&ctx)?);
     out.sort_by_key(|s| s.priority);
@@ -266,7 +283,7 @@ pub fn record_provenance(conn: &Connection, s: &Suggestion, modifications: Optio
 /// recorded in one transaction.
 pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
     let s = find(cat, id)?;
-    let Action::Scan { operation, targets } = &s.action else {
+    let Action::Scan { operation, targets, extractors } = &s.action else {
         return Err(Error::Invalid("this suggestion is a semantic change; review and accept it from its dialog".into()));
     };
     let tx = crate::catalog::atomic(&cat.conn)?;
@@ -276,7 +293,7 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
         &ScanRequest {
             operation: *operation,
             targets: targets.clone(),
-            extractors: Vec::new(),
+            extractors: extractors.clone(),
         },
         Some(prov),
     )?;
@@ -381,10 +398,7 @@ fn read_failures(ctx: &Ctx) -> Option<Suggestion> {
         "The most recent read of these files was unreadable, unstable, or could not confirm the file's location.",
         "Earlier evidence is still shown as last-known; an access failure says nothing about the content. Fix permissions first if the cause is EACCES.",
         "Re-establishes the current content and location of each file.",
-        Action::Scan {
-            operation: Operation::Verify,
-            targets: ctx.compact(&ids),
-        },
+        Action::scan(Operation::Verify, ctx.compact(&ids)),
         evidence,
         ctx.seq,
     ))
@@ -403,10 +417,7 @@ fn changed_content(ctx: &Ctx) -> Option<Suggestion> {
         "A stable, location-confirmed size or sample comparison ruled out the previously recorded content at these locations.",
         "Their current content is unidentified. The earlier Blobs keep their tags and revisions.",
         "Identifies the new content (possibly suggesting a new revision).",
-        Action::Scan {
-            operation: Operation::Verify,
-            targets: ctx.compact(&ids),
-        },
+        Action::scan(Operation::Verify, ctx.compact(&ids)),
         evidence,
         ctx.seq,
     ))
@@ -424,10 +435,7 @@ fn modified_files(ctx: &Ctx) -> Vec<Suggestion> {
             "Inventory saw a different size than the read that established their content.",
             "The size came from a directory listing, not a stable handle, so it is a strong hint rather than proof.",
             "Identifies the current content.",
-            Action::Scan {
-                operation: Operation::Verify,
-                targets: ctx.compact(&sized),
-            },
+            Action::scan(Operation::Verify, ctx.compact(&sized)),
             evidence,
             ctx.seq,
         ));
@@ -442,10 +450,7 @@ fn modified_files(ctx: &Ctx) -> Vec<Suggestion> {
             "Their modification or change time differs from the read that established their content. Metadata alone does not prove a content change.",
             "A sample match will only make the expected content plausible; changes outside the sampled blocks can be missed.",
             "Detects most content changes cheaply; mismatches lead to a Verify suggestion.",
-            Action::Scan {
-                operation: Operation::Check,
-                targets: ctx.compact(&touched),
-            },
+            Action::scan(Operation::Check, ctx.compact(&touched)),
             evidence,
             ctx.seq,
         ));
@@ -525,10 +530,7 @@ fn listing_gaps(ctx: &Ctx, epoch: i64, exclude: &HashSet<i64>) -> Result<Vec<Sug
             reason,
             "Inventory reads names and metadata only; files found there will still need Verify.",
             "Establishes complete listing coverage for these directories.",
-            Action::Scan {
-                operation: Operation::Inventory,
-                targets,
-            },
+            Action::scan(Operation::Inventory, targets),
             evidence,
             ctx.seq,
         ));
@@ -553,10 +555,7 @@ fn unidentified(ctx: &Ctx, exclude: &HashSet<i64>) -> Option<Suggestion> {
         "These files were inventoried but have never been fully read at their current location, so their content is unknown.",
         "Until verified they cannot be tagged or used as revisions. Large files take time to hash.",
         "Exact content identity (Blob) and verified presence at these locations.",
-        Action::Scan {
-            operation: Operation::Verify,
-            targets: ctx.compact(&ids),
-        },
+        Action::scan(Operation::Verify, ctx.compact(&ids)),
         evidence,
         ctx.seq,
     ))
@@ -578,10 +577,7 @@ fn plausible_only(ctx: &Ctx) -> Option<Suggestion> {
         "Their content matched the sampled blocks of previously verified content, for example after a restore, a replacement, or a metadata change, but has not been fully read since.",
         "Plausible is not verified: changes outside the sampled blocks would be missed. This is optional when that risk is acceptable.",
         "Exact verification at these locations.",
-        Action::Scan {
-            operation: Operation::Verify,
-            targets: ctx.compact(&ids),
-        },
+        Action::scan(Operation::Verify, ctx.compact(&ids)),
         evidence,
         ctx.seq,
     ))
@@ -607,13 +603,126 @@ fn overdue(ctx: &Ctx) -> Option<Suggestion> {
         "Their last verification is older than the verification horizon. Overdue does not mean absent or corrupt.",
         "Sample checks since then do not renew a verification.",
         "Renews exact verification at these locations.",
-        Action::Scan {
-            operation: Operation::Verify,
-            targets: ctx.compact(&ids),
-        },
+        Action::scan(Operation::Verify, ctx.compact(&ids)),
         evidence,
         ctx.seq,
     ))
+}
+
+/// Verified files whose content lacks a thumbnail, once thumbnails are in
+/// use: a Verify that names the thumbnail extractor. IMPLEMENTATION.md 1.11
+/// gives the rules.
+fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
+    let conn = ctx.conn;
+    // A catalog without a single thumbnail result does not use them.
+    let in_use: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM derived_metadata WHERE extractor = ?1)",
+        [thumbnail::NAME],
+        |r| r.get(0),
+    )?;
+    if !in_use {
+        return Ok(None);
+    }
+    let config = thumbnail::default_config();
+    // Content with a result under the default configuration, of any
+    // version: another build of a tool is another version, and must not
+    // make every thumbnail look missing.
+    let mut stmt = conn.prepare("SELECT DISTINCT blob_id FROM derived_metadata WHERE extractor = ?1 AND config = ?2")?;
+    let done: HashSet<i64> =
+        stmt.query_map(params![thumbnail::NAME, config], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    // The format of each Blob by the current `sniff`, and its size: what
+    // the extractor decides from. Content without such a result has no
+    // known format until it is read again.
+    let mut stmt = conn.prepare(
+        "SELECT d.blob_id, d.payload, b.size FROM derived_metadata d JOIN blobs b ON b.id = d.blob_id
+         WHERE d.extractor = 'sniff' AND d.version = ?1",
+    )?;
+    let mut applicable: HashMap<i64, String> = HashMap::new();
+    for row in stmt.query_map([Sniff::default().version()], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    })? {
+        let (blob, payload, size) = row?;
+        let format: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+        if thumbnail::applies(size.max(0) as u64, format["format"].as_str()) {
+            applicable.insert(blob, crate::query::format_label(&payload));
+        }
+    }
+    // One verified file per content that lacks a thumbnail and could have one.
+    let mut seen = HashSet::new();
+    let files = ctx.files_where(|c| {
+        file_status(&c.content, c.modified_any) == "verified"
+            && c.issue.is_none()
+            && c.blob.is_some_and(|b| !done.contains(&b) && applicable.contains_key(&b))
+    });
+    let files: Vec<i64> = files.into_iter().filter(|f| seen.insert(ctx.current[f].blob)).collect();
+    // The most recent failed attempt under the default configuration, by
+    // Blob. A failed run stores no result, so without this the same
+    // content would be proposed for ever. It is proposed again once the
+    // tools are another identity, for example when a missing one is
+    // installed.
+    let mut stmt = conn.prepare(
+        "SELECT blob_id, version, code FROM extractor_failures WHERE extractor = ?1 AND config = ?2 ORDER BY id",
+    )?;
+    let mut failed: HashMap<i64, (String, String)> = HashMap::new();
+    for row in stmt.query_map(params![thumbnail::NAME, config], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+        let (blob, last) = row?;
+        failed.insert(blob, last);
+    }
+    let blob_of = |f: &i64| ctx.current[f].blob.expect("a verified file has a Blob");
+    let mut current: Option<String> = None;
+    let mut ids = Vec::new();
+    let mut left_out = 0;
+    for f in files {
+        if let Some((version, _)) = failed.get(&blob_of(&f)) {
+            // Asked of the tools only when needed, and then reused.
+            let now = current.get_or_insert_with(|| thumbnail::current_version(&cat.extraction, &cat.thumbnail_version));
+            if version == now {
+                left_out += 1;
+                continue;
+            }
+        }
+        ids.push(f);
+    }
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let evidence = ctx.evidence(&ids, |c| {
+        let blob = c.blob.expect("a verified file has a Blob");
+        let format = &applicable[&blob];
+        match failed.get(&blob) {
+            Some((_, code)) => format!("{format}; the last attempt failed ({code}) with tools since changed"),
+            None => format!("{format}; {} has no thumbnail", ctx.blob(Some(blob))),
+        }
+    });
+    let left_out = if left_out == 0 {
+        String::new()
+    } else {
+        format!(
+            " Left out: {} whose last attempt failed with the tools installed now; they return when the tools change.",
+            plural(left_out, "file", "files")
+        )
+    };
+    let default: Value = serde_json::from_str(&config)?;
+    Ok(Some(make(
+        "thumbnail-backfill",
+        7,
+        format!("Verify {} whose content lacks a thumbnail", plural(ids.len(), "file", "files")),
+        "Thumbnails are in use in this catalog, and these verified files hold an image, a PDF, or audio or video whose content has none, for example because it was verified without asking for thumbnails.",
+        &format!(
+            "The Verify reads each file in full again; the thumbnail tools run only for content that still has none. Audio without a cover gives no image.{left_out}"
+        ),
+        "Makes a thumbnail of each file's content, stored in the catalog.",
+        Action::Scan {
+            operation: Operation::Verify,
+            targets: ctx.compact(&ids),
+            extractors: vec![ExtractorRequest {
+                name: thumbnail::NAME.into(),
+                config: default,
+            }],
+        },
+        evidence,
+        ctx.seq,
+    )))
 }
 
 /// Ended occurrences whose inode now appears at another location.
@@ -680,17 +789,16 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
             "A file disappeared from a complete listing while an object with the same native identity appeared elsewhere.",
             "A matching inode suggests a move but establishes neither content nor continuity; nothing is transferred until the new location is verified.",
             "Verification recovers the existing Blob (with its tags and revisions) if the bytes are unchanged.",
-            Action::Scan {
-                operation: Operation::Verify,
-                targets: ids
-                    .iter()
+            Action::scan(
+                Operation::Verify,
+                ids.iter()
                     .map(|id| Target {
                         path: pathenc::encode(&ctx.current[id].path),
                         kind: TargetKind::File,
                         depth: None,
                     })
                     .collect(),
-            },
+            ),
             files.into_iter().map(|f| f.1).collect(),
             ctx.seq,
         ));
@@ -703,17 +811,16 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
             "A directory disappeared from a complete listing while a directory with the same native identity appeared elsewhere.",
             "The old listing and descendants are not transplanted to the new path; it needs fresh enumeration.",
             "Establishes the contents of the new location.",
-            Action::Scan {
-                operation: Operation::Inventory,
-                targets: dirs
-                    .iter()
+            Action::scan(
+                Operation::Inventory,
+                dirs.iter()
                     .map(|d| Target {
                         path: pathenc::encode(&ctx.current[&d.0].path),
                         kind: TargetKind::Dir,
                         depth: None,
                     })
                     .collect(),
-            },
+            ),
             dirs.into_iter().map(|d| d.1).collect(),
             ctx.seq,
         ));

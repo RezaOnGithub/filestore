@@ -470,15 +470,21 @@ stands.
 
 `first-scan`, `read-failures`, `changed-content`, `modified-files`,
 `listing-gaps`, `unidentified-files`, `plausible-only`, `overdue`,
-`possible-moves` (all propose scans), `lineage-successor`, `name-sequence`
-(propose semantic changes). IMPLEMENTATION.md 1.11 describes each.
+`possible-moves`, `thumbnail-backfill` (all propose scans; the last a
+`verify` that names the `thumbnail` extractor), `lineage-successor`,
+`name-sequence` (propose semantic changes). IMPLEMENTATION.md 1.11
+describes each.
 
 ### Suggestion actions
 
 `action.type` is one of:
 
-* `scan`: `{type, operation, targets}`. Accept it with
-  `POST /api/suggestions/{id}/accept`.
+* `scan`: `{type, operation, targets, extractors}`. `extractors` are
+  those the scan names besides the default ones, as in
+  [`POST /api/scans`](#post-apiscans) but with canonical settings
+  (`{"name": "thumbnail", "config": {"size": 256}}`); `[]` for most
+  advisors. Accept it with `POST /api/suggestions/{id}/accept`, which
+  queues the scan with them.
 * `create_lineage`: `{type, title, revisions}`, where `revisions` are
   `{blob, label, path}` (`label` may be null) in chain order. Accept it by
   creating the Lineage with `POST /api/lineages` and `suggestion` set.
@@ -777,17 +783,21 @@ as if it had not been cancelled: possibly `succeeded`, with no
 #### `GET /api/suggestions`
 
 Response: [Suggestion](#suggestion)[], computed afresh from the catalog,
-by priority.
+by priority. One input is not the catalog: `thumbnail-backfill` leaves
+out content whose last thumbnail attempt failed with the tools installed
+now, and it asks the tools for their versions at most once a minute, so
+a tool installed meanwhile counts within a minute.
 
 #### `POST /api/suggestions/{id}/accept`
 
 Body: optional. Without a `Content-Type`, the body is ignored; with one,
 it must be JSON `{"request_id": "<id>"}` (`request_id` optional).
 
-Accepts a suggestion whose action is `scan`: queues the scan and records
-the suggestion as its provenance, atomically. Response: `{id, public_id}`
-of the scan. 409 if the suggestion is no longer offered (the catalog
-changed since); 400 for a suggestion of another type.
+Accepts a suggestion whose action is `scan`: queues the scan it proposes,
+with its `extractors`, and records the suggestion as its provenance,
+atomically. Response: `{id, public_id}` of the scan. 409 if the
+suggestion is no longer offered (the catalog changed since); 400 for a
+suggestion of another type.
 
 ### Tags
 

@@ -282,7 +282,7 @@ export interface ProposedRevision {
 }
 
 export type Action =
-  | { type: "scan"; operation: Operation; targets: Target[] }
+  | { type: "scan"; operation: Operation; targets: Target[]; extractors: ExtractorRequest[] }
   | { type: "create_lineage"; title: string; revisions: ProposedRevision[] }
   | {
       type: "add_revision";

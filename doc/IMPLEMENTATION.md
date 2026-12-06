@@ -485,9 +485,9 @@ post-restore Checks useful (1.3).
   thumbnail. Within the chosen configuration, the most recent result
   wins, also when it has no image: then no thumbnail is shown.
 * **Omitted:** retraction, running an extractor outside a scan (a Verify
-  that names it is the backfill), and, for thumbnails, the backfill
-  advisor and the override ([PLANS.md](PLANS.md#1-thumbnails) items 6–7).
-  The web UI shows thumbnails and asks for them (3.4).
+  that names it is the backfill, which an advisor proposes, 1.11), and,
+  for thumbnails, the override ([PLANS.md](PLANS.md#1-thumbnails)
+  item 7). The web UI shows thumbnails and asks for them (3.4).
 
 ### 1.11 Advisors and accepted-action provenance (§10, §13.5) — Simplified
 
@@ -527,6 +527,49 @@ The advisors and their heuristics:
 | `overdue` | Verify | Verification older than the horizon (default 730 days). |
 | `lineage-successor` | Create a Lineage or add a revision | A path verified as Blob A and later as Blob B, now verified as B, with no existing revision B after A. At most 50. |
 | `name-sequence` | Create a Lineage | Files in one directory whose names are equal after removing bracketed parts and replacing digit runs with `#`, the stem keeping at least 6 letters. Groups of 2–20 distinct Blobs, none already in a Lineage, ordered by natural sort. At most 100. A heuristic: it also proposes "Part 8 / Part 9"-style series. |
+| `thumbnail-backfill` | Verify, naming the `thumbnail` extractor | Verified files whose content lacks a thumbnail, once thumbnails are in use; the rules follow. The lowest priority of all. |
+
+The backfill advisor (`thumbnail-backfill`; PLANS.md section 5, step 6)
+follows rules set after the review of the thumbnail backend:
+
+* **Only where thumbnails are in use.** It proposes nothing until the
+  catalog holds a `thumbnail` result, under any settings, so a user who
+  never asks for thumbnails is never asked to.
+* **Candidates** are current files that are *verified* (not modified, no
+  failed last read) whose Blob has no `thumbnail` result under the
+  default settings (`{"size":256}`), of any version. The version includes
+  those of all four tools, so an advisor that compared versions would
+  propose re-verifying the whole archive after every tool upgrade. A Blob
+  with a result only at another size is a candidate: views prefer the
+  default size. One file per Blob is proposed, the first by path, since
+  the extractor runs once per content anyway.
+* **Only formats the extractor handles,** decided by `thumbnail::applies`,
+  the predicate the extractor itself applies to the size and the `sniff`
+  format. A Blob without a `sniff` result under the current `sniff`
+  version is no candidate: its format is unknown until it is read again.
+  A result without an image (audio without a cover) is a result, so such
+  content is not proposed again.
+* **Converging on failures.** A failed run stores no result, so its
+  content would be proposed for ever. A Blob whose most recent attempt
+  under the default settings failed (`extractor_failures`, 1.10) under
+  the current identity is left out, and the uncertainty says how many
+  were. The current identity is what the tools report now
+  (`thumbnail::current_version`), so a Blob is proposed again once a
+  tool changes, for example when a missing one is installed. The advisor
+  asks the tools for their versions as a scan does when it starts, only
+  when some candidate has a recorded failure, and reuses the answer for
+  a minute: asking all four takes about half a second, and the UI
+  computes suggestions whenever the catalog changes. A tool installed
+  meanwhile counts after that minute. This is the only advisor that runs
+  programs; their version queries read no file content and write nothing
+  to the catalog (each runs in a scratch directory under `<catalog>/tmp/`
+  that is removed afterwards).
+* **The action** is a Verify of those files, compacted to a directory at
+  depth 0 where every file in it is proposed, that names
+  `{"name": "thumbnail", "config": {"size": 256}}`. A scan action's
+  `extractors` are part of its ID. Acceptance queues the scan with them,
+  in the savepoint that records the provenance, as for any scan
+  suggestion.
 
 ### 1.12 Command acceptance (§10.1) — Simplified
 

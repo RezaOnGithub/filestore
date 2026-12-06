@@ -1,6 +1,6 @@
 //! Thumbnails through the API and the CLI: requesting them, finding them in
-//! views, and fetching them. These need ImageMagick and are skipped, saying
-//! so, without it.
+//! views, fetching them, and accepting the suggestion to make missing ones.
+//! These need ImageMagick and are skipped, saying so, without it.
 
 mod common;
 
@@ -126,4 +126,43 @@ fn the_cli_runs_a_verify_with_an_extractor() {
     assert!(err.contains("only a verify request"), "{err}");
     let err = refused(&["scan", "--catalog", catalog, "verify", "--extractor", "thumbnail=big"]);
     assert!(err.contains("not JSON"), "{err}");
+}
+
+#[test]
+fn the_backfill_suggestion_is_accepted_through_the_api() {
+    if !have_magick() {
+        return;
+    }
+    let s = scratch();
+    picture(&s.root.join("pic.png"));
+    let srv = Server::start(&s);
+    verify(&srv, json!([{"name": "thumbnail"}]));
+    let backfill = || {
+        let all = srv.get_json("/api/suggestions");
+        all.as_array().unwrap().iter().find(|x| x["advisor"] == "thumbnail-backfill").cloned()
+    };
+    assert!(backfill().is_none(), "everything that can have a thumbnail has one");
+
+    // Other content: a PNG with bytes after its end, which readers ignore.
+    picture(&s.root.join("more.png"));
+    let mut f = std::fs::OpenOptions::new().append(true).open(s.root.join("more.png")).unwrap();
+    std::io::Write::write_all(&mut f, b"more").unwrap();
+    drop(f);
+    verify(&srv, json!([]));
+    let sug = backfill().expect("more.png lacks a thumbnail");
+    assert_eq!(sug["action"]["operation"], "verify");
+    assert_eq!(sug["action"]["targets"], json!([{"path": "more.png", "kind": "file"}]));
+    assert_eq!(sug["action"]["extractors"], json!([{"name": "thumbnail", "config": {"size": 256}}]));
+    let id = sug["id"].as_str().unwrap();
+    let r = srv.authed("POST", &format!("/api/suggestions/{id}/accept")).json(&json!({"request_id": "b-1"})).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let scan = r.json()["id"].as_i64().unwrap();
+    srv.wait_idle();
+    let detail = srv.get_json(&format!("/api/scans/{scan}"));
+    assert_eq!(detail["scan"]["advisor"], "thumbnail-backfill");
+    assert_eq!(detail["scan"]["extractors"], json!([{"name": "thumbnail", "config": "{\"size\":256}"}]));
+    assert_eq!(detail["proposal"]["id"], id);
+    let more = srv.get_json("/api/location?path=more.png")["current"].clone();
+    assert!(more["thumbnail"].is_string(), "{more}");
+    assert!(backfill().is_none());
 }

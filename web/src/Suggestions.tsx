@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ApiError, api } from "./api";
 import { ReviewDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
-import type { Suggestion, Target } from "./types";
+import type { Action, Suggestion, Target } from "./types";
 import { displayPath, plural } from "./util";
 import { ErrorBox, Loading, PathLink } from "./widgets";
 
@@ -28,6 +28,11 @@ function describeTargets(t: Target[]): string {
     );
   if (files) parts.push(plural(files, "file"));
   return parts.join(" and ");
+}
+
+/** A scan action's operation, with the extractors it names: "verify + thumbnail". */
+function operationText(a: Extract<Action, { type: "scan" }>): string {
+  return [a.operation, ...a.extractors.map((x) => x.name)].join(" + ");
 }
 
 export function Suggestions() {
@@ -124,7 +129,7 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
       </p>
       {s.action.type === "scan" && (
         <p className="small">
-          <b>Action:</b> {s.action.operation} {describeTargets(s.action.targets)}
+          <b>Action:</b> {operationText(s.action)} {describeTargets(s.action.targets)}
         </p>
       )}
       {s.evidence.length > 0 && (
@@ -152,7 +157,7 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
       <div className="toolbar">
         {s.action.type === "scan" ? (
           <button className="primary" disabled={pending} onClick={accept} title={busy ? "Will be recorded when the running scan finishes" : undefined}>
-            Accept: {s.action.operation}
+            Accept: {operationText(s.action)}
           </button>
         ) : (
           <button className="primary" onClick={onReview}>
