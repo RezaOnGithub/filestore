@@ -15,6 +15,7 @@ pub mod ledger;
 pub mod pathenc;
 pub mod project;
 pub mod query;
+pub mod report;
 pub mod sample;
 pub mod scan;
 pub mod semantic;
