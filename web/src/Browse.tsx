@@ -72,6 +72,9 @@ type SortKey = "name" | "status" | "size" | "mtime" | "verified" | "check";
 
 const FILTERS: Status[] = ["verified", "plausible", "modified", "changed", "unidentified", "unlisted", "stale", "gone"];
 
+/** The narrowest Name column; below it the table scrolls sideways. */
+const NAME_MIN = 110;
+
 /** Whether Browse shows the thumbnail column (localStorage). */
 const THUMB_COLUMN = "filestore.thumbnailColumn";
 
@@ -160,6 +163,10 @@ function DirPane() {
     </th>
   );
   const allExact = selEntries.length > 0 && selEntries.every(exact);
+  // Widths of the columns other than Name. The thumbnail column takes its
+  // room from Content, which shows less once the picture is there, and from
+  // Last check.
+  const cols = thumbColumn ? [28, 52, 100, 70, 76, 150, 76, 84] : [28, 100, 70, 76, 196, 76, 92];
   const st = dir?.subtree;
 
   return (
@@ -275,17 +282,14 @@ function DirPane() {
         </div>
       )}
       <div className="table-wrap">
-        <table className="entries fixed">
+        <table className="entries fixed" style={{ minWidth: cols.reduce((a, b) => a + b, NAME_MIN) }}>
           <colgroup>
-            <col style={{ width: 28 }} />
-            {thumbColumn && <col style={{ width: 54 }} />}
+            <col style={{ width: cols[0] }} />
+            {thumbColumn && <col style={{ width: cols[1] }} />}
             <col />
-            <col style={{ width: 100 }} />
-            <col style={{ width: 70 }} />
-            <col style={{ width: 76 }} />
-            <col style={{ width: 196 }} />
-            <col style={{ width: 76 }} />
-            <col style={{ width: 92 }} />
+            {cols.slice(thumbColumn ? 2 : 1).map((w, i) => (
+              <col key={i} style={{ width: w }} />
+            ))}
           </colgroup>
           <thead>
             <tr>
