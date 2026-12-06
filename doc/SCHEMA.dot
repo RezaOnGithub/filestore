@@ -254,6 +254,7 @@ digraph filestore_schema {
     <TR><TD PORT="check_read_id" ALIGN="LEFT" CELLPADDING="3">check_read_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="check_at" ALIGN="LEFT" CELLPADDING="3">check_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="prev_blob_id" ALIGN="LEFT" CELLPADDING="3">prev_blob_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="ruled_out" ALIGN="LEFT" CELLPADDING="3">ruled_out <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="issue" ALIGN="LEFT" CELLPADDING="3">issue <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="issue_detail" ALIGN="LEFT" CELLPADDING="3">issue_detail <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="issue_at" ALIGN="LEFT" CELLPADDING="3">issue_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>

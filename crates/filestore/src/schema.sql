@@ -380,6 +380,7 @@ CREATE TABLE occurrences (
     check_read_id     INTEGER,
     check_at          INTEGER,
     prev_blob_id      INTEGER,        -- last verified Blob at this location before this occurrence
+    ruled_out         TEXT,           -- JSON: Blobs ruled out here since the last full read
     issue             TEXT,           -- latest unresolved failure
     issue_detail      TEXT,
     issue_at          INTEGER,

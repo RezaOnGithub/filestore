@@ -1955,17 +1955,18 @@ impl Run<'_> {
     /// The Blob to compare with: the one the request names for this path,
     /// else the usual target. A requested Blob replaces the usual target and
     /// asserts nothing about the file (DESIGN.md §6.1). One that a confirmed
-    /// comparison has already ruled out at this very occurrence is not
-    /// sampled again: a sample match cannot erase that, and only Verify
-    /// re-establishes the content (§6.2, §7.3).
+    /// comparison has ruled out at this very occurrence since its last full
+    /// read (the projection keeps them) is not sampled again: a sample match
+    /// cannot erase that, and only Verify re-establishes the content (§6.2,
+    /// §7.3).
     fn comparison(&self, loc: i64, rel: &[u8], opened_ino: u64) -> Result<Comparison> {
         let Some(&blob) = self.requested.get(rel) else {
             return self.comparison_target(loc, opened_ino);
         };
         let ruled_out: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM occurrences
-                            WHERE epoch_id = ?1 AND location_id = ?2 AND ended_seq IS NULL AND ino = ?3
-                              AND content = 'changed' AND content_blob_id = ?4)",
+            "SELECT EXISTS (SELECT 1 FROM occurrences o, json_each(o.ruled_out) j
+                            WHERE o.epoch_id = ?1 AND o.location_id = ?2 AND o.ended_seq IS NULL AND o.ino = ?3
+                              AND j.value = ?4)",
             params![self.epoch_id, loc, opened_ino as i64, blob],
             |r| r.get(0),
         )?;

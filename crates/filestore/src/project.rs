@@ -15,11 +15,14 @@
 //!   complete listing has a stale listing.
 //! * Only a full read with a confirmed location verifies content. Sample and
 //!   size comparisons make content plausible or rule the compared Blob out;
-//!   a sample match never upgrades or erases a contradiction. A comparison
-//!   with another Blob than the occurrence's verified or plausible one (a
-//!   requested comparison) never displaces that evidence: a match leaves an
-//!   unmodified verification in place, and a mismatch rules out only the
-//!   other Blob.
+//!   a sample match never upgrades or erases a contradiction. Each
+//!   occurrence keeps the Blobs a comparison has ruled out since its last
+//!   full read; a later match with one of them changes nothing. A `changed`
+//!   occurrence stays `changed` until a full read, whatever a comparison
+//!   with another Blob finds. A comparison with another Blob than a
+//!   verified or plausible occurrence's (a requested comparison) never
+//!   displaces that evidence: a match leaves an unmodified verification in
+//!   place, and a mismatch rules out only the other Blob.
 //! * Reads or listings whose location is unconfirmed attach nothing; they
 //!   are recorded as an unresolved issue on the current occurrence.
 //! * Failures leave earlier evidence in place as last-known, with the
@@ -97,6 +100,8 @@ struct Occ {
     listing_enum_id: Option<i64>,
     listing_mtime_ns: Option<i64>,
     listing_ctime_ns: Option<i64>,
+    /// Blobs ruled out here since the last full read (see `rule_out`).
+    ruled_out: Vec<i64>,
 }
 
 struct Projector<'a> {
@@ -277,7 +282,7 @@ pub fn snapshot(conn: &Connection) -> Result<Vec<String>> {
                 o.last_obs_id, o.last_seq, o.size, o.mtime_ns, o.ctime_ns, o.boundary, o.meta_issue,
                 o.ended_seq, o.end_reason, o.content, o.content_blob_id, o.content_read_id,
                 o.ev_size, o.verified_blob_id, o.verified_read_id, o.check_result, o.check_blob_id,
-                o.check_read_id, o.prev_blob_id, o.issue, o.issue_read_id, o.listing_enum_id,
+                o.check_read_id, o.prev_blob_id, o.ruled_out, o.issue, o.issue_read_id, o.listing_enum_id,
                 o.listing_seq, o.listing_stale, o.listing_issue
          FROM occurrences o
          JOIN locations l ON l.id = o.location_id
@@ -322,7 +327,7 @@ impl Projector<'_> {
             .conn
             .prepare_cached(
                 "SELECT id, kind, ino, content, content_blob_id, ev_size, ev_mtime_ns, ev_ctime_ns,
-                        listing_enum_id, listing_mtime_ns, listing_ctime_ns
+                        listing_enum_id, listing_mtime_ns, listing_ctime_ns, ruled_out
                  FROM occurrences WHERE epoch_id = ?1 AND location_id = ?2 AND ended_seq IS NULL",
             )?
             .query_row(params![self.epoch_id, loc], |r| {
@@ -338,6 +343,10 @@ impl Projector<'_> {
                     listing_enum_id: r.get(8)?,
                     listing_mtime_ns: r.get(9)?,
                     listing_ctime_ns: r.get(10)?,
+                    ruled_out: r
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|j| serde_json::from_str(&j).ok())
+                        .unwrap_or_default(),
                 })
             })
             .optional()?)
@@ -577,25 +586,36 @@ impl Projector<'_> {
                                 content_read_id = ?3, content_at = ?4, ev_size = ?5, ev_mtime_ns = ?6,
                                 ev_ctime_ns = ?7, verified_blob_id = ?2, verified_read_id = ?3,
                                 verified_at = ?4, issue = NULL, issue_detail = NULL, issue_at = NULL,
-                                issue_read_id = NULL
+                                issue_read_id = NULL, ruled_out = NULL
                          WHERE id = ?1",
                     )?
                     .execute(params![occ_id, r.recognized_blob_id, r.id, r.finished_at, ev.0, ev.1, ev.2])?;
             }
             "sample_match" | "sample_mismatch" | "size_mismatch" => {
                 let occ = self.current(r.location_id)?.expect("just attached");
-                // Agreement with an unmodified verified occurrence, whichever
-                // Blob a request compared it with: the verification stands.
-                let unchanged_verified = r.content == "sample_match"
-                    && occ.content == "verified"
-                    && (occ.ev_size, occ.ev_mtime_ns, occ.ev_ctime_ns) == ev;
-                // A mismatch with another Blob than the one the content
-                // evidence is about, which only a requested comparison
-                // (§6.1) produces, rules out that Blob alone.
-                let other_ruled_out = r.content != "sample_match"
-                    && (occ.content == "verified" || occ.content == "plausible")
-                    && occ.content_blob_id != r.compared_blob_id;
-                if unchanged_verified || other_ruled_out {
+                let mismatch = r.content != "sample_match";
+                let same = occ.content_blob_id == r.compared_blob_id;
+                let ruled_out = r.compared_blob_id.is_some_and(|b| occ.ruled_out.contains(&b));
+                if mismatch && let Some(b) = r.compared_blob_id {
+                    self.rule_out(occ_id, &occ.ruled_out, b)?;
+                }
+                let record_only = match occ.content.as_str() {
+                    // A contradiction stands until a full read (§7.3): only
+                    // a mismatch with the same Blob refreshes it.
+                    "changed" => !(mismatch && same),
+                    // A match never lifts a contradiction.
+                    _ if !mismatch && ruled_out => true,
+                    // Agreement with an unmodified verified occurrence,
+                    // whichever Blob a request compared it with: the
+                    // verification stands.
+                    "verified" if !mismatch => (occ.ev_size, occ.ev_mtime_ns, occ.ev_ctime_ns) == ev,
+                    // A mismatch with another Blob than the one the content
+                    // evidence is about, which only a requested comparison
+                    // (§6.1) produces, rules out that Blob alone.
+                    "verified" | "plausible" => mismatch && !same,
+                    _ => false,
+                };
+                if record_only {
                     // Record the comparison; the content evidence is unchanged.
                     self.set_check(occ_id, r)?;
                 } else {
@@ -618,6 +638,23 @@ impl Projector<'_> {
                 self.set_issue(occ_id, &r.content, r.reason.as_deref(), r)?;
             }
         }
+        Ok(())
+    }
+
+    /// Add `blob` to the Blobs a confirmed size or sample comparison has
+    /// ruled out at this occurrence since its last full read, which empties
+    /// them. None of them is sampled again (`scan::Run::comparison`), and a
+    /// match with one would change nothing.
+    fn rule_out(&self, occ_id: i64, before: &[i64], blob: i64) -> Result<()> {
+        if before.contains(&blob) {
+            return Ok(());
+        }
+        let mut all = before.to_vec();
+        all.push(blob);
+        all.sort_unstable();
+        self.conn
+            .prepare_cached("UPDATE occurrences SET ruled_out = ?2 WHERE id = ?1")?
+            .execute(params![occ_id, serde_json::to_string(&all)?])?;
         Ok(())
     }
 

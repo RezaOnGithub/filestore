@@ -266,10 +266,13 @@ nothing about the file:
   in full, and a `verify` reads every file in full: the read recognizes
   what the file holds, whichever Blob was named.
 * A comparison never displaces a file's evidence about another Blob: a
-  match leaves an unmodified `verified` file verified, and a mismatch is
-  only recorded as the file's `check` while its `blob` and `status` stay.
-* A Blob already ruled out at the same occurrence is not sampled again:
-  the result is `no_baseline`, and only a `verify` re-establishes it.
+  match leaves an unmodified `verified` file verified, a mismatch is only
+  recorded as the file's `check` while its `blob` and `status` stay, and
+  a `changed` file stays `changed`, with the Blob it ruled out, until a
+  `verify`, whatever a comparison with another Blob finds.
+* No Blob that a comparison has ruled out at the file since its last full
+  read is sampled there again: the result is `no_baseline`, and only a
+  `verify` re-establishes it.
 * The read records the Blob and that it was requested; the events of
   [`GET /api/location`](#get-apilocation) say so ("against the requested
   `blob_…`", or for a full read whether it is "the requested" Blob).

@@ -364,17 +364,22 @@ the Blob is recorded, and what the file holds is what the read
 recognizes. Two rules keep a requested comparison from asserting more
 than it tested:
 
-* A Blob that a confirmed comparison has already ruled out at the same
-  occurrence (same inode, content *changed* to that Blob) is not compared
-  again: the read is `no_baseline`, "ruled out the requested content;
-  Verify", as for the usual target after a contradiction (2.3).
+* Each occurrence keeps the Blobs that a confirmed size or sample
+  comparison has ruled out there since its last full read
+  (`occurrences.ruled_out`; a full read empties it). None of them is
+  compared again by a sample: the read is `no_baseline`, "ruled out the
+  requested content; Verify", as for the usual target after a
+  contradiction (2.3).
 * In the projection, a comparison with another Blob than the occurrence's
-  verified or plausible one never displaces that evidence: a sample match
-  leaves an unmodified verification in place, whichever Blob it matched,
-  and a sample or size mismatch only records the check (the file's
-  `check`) and rules out the other Blob. Before requested comparisons the
-  compared Blob was always the occurrence's own, so neither rule changes
-  how existing evidence projects.
+  never displaces its evidence: a sample match leaves an unmodified
+  verification in place, whichever Blob it matched; a sample or size
+  mismatch with another Blob than a verified or plausible occurrence's
+  only records the check (the file's `check`) and rules that Blob out;
+  and a *changed* occurrence stays *changed*, with the Blob it ruled out,
+  until a full read, whatever a comparison with another Blob finds. A
+  match with a ruled-out Blob changes nothing. Before requested
+  comparisons the compared Blob was always the occurrence's own, so these
+  rules project existing evidence as before.
 
 ### 1.10 Extractors (§4.2) — Simplified
 
