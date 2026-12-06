@@ -185,3 +185,45 @@ fn a_bundle_check_request_is_validated() {
     post(json!({"operation": "check", "targets": [{"path": "docs/b.txt", "kind": "file", "compare_blob": "blob_nope"}]}))
         .assert_error(StatusCode::NOT_FOUND);
 }
+
+/// Run `filestore link` with `statement` on standard input.
+fn cli_link(catalog: &std::path::Path, statement: &str) -> std::process::Output {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_filestore"))
+        .arg("link")
+        .arg("--catalog")
+        .arg(catalog)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(statement.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn the_cli_submits_a_statement_from_standard_input() {
+    let s = scratch();
+    let catalog = s.catalog.to_str().unwrap();
+    common::cli(&["init", "--catalog", catalog, "--root", s.root.to_str().unwrap()]);
+    common::cli(&["scan", "--catalog", catalog, "verify", "docs"]);
+
+    let out = cli_link(&s.catalog, &jsonl(&[header("docs"), json!({"path": "a.txt"}), json!({"path": "gone.txt"})]));
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rejected and nothing was recorded"), "{err}");
+    assert!(err.contains("line 3: location_unknown: there is no current occurrence at docs/gone.txt"), "{err}");
+    assert!(out.stdout.is_empty());
+
+    let out = cli_link(&s.catalog, &jsonl(&[header("docs"), json!({"path": "a.txt"}), json!({"path": "b.txt"})]));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let accepted: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((accepted["bundle"].as_bool(), accepted["links"].as_i64()), (Some(true), Some(2)), "{accepted}");
+
+    let srv = Server::start(&s);
+    let list = srv.get_json("/api/link-statements?history=true");
+    assert_eq!(list.as_array().unwrap().len(), 1, "only the accepted statement: {list}");
+    assert_eq!(list[0]["id"], accepted["id"]);
+}

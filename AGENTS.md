@@ -31,6 +31,7 @@ cargo clippy --all-targets       # keep warning-free
 target/release/filestore serve --catalog .local/cat --root <dir>   # http://127.0.0.1:7878/
 target/release/filestore rebuild --catalog .local/cat              # projection must come out identical
 target/release/filestore scan --catalog .local/cat verify --extractor thumbnail   # also make thumbnails
+target/release/filestore link --catalog .local/cat < statement.jsonl # submit a link statement
 python3 doc/schema_dot.py > doc/SCHEMA.dot                         # after any schema change
 ```
 

@@ -81,7 +81,12 @@ filestore init    --catalog DIR --root DIR
 filestore scan    --catalog DIR inventory|verify|check [PATH ...] [--depth N] [--extractor NAME[=SETTINGS]]
 filestore suggest --catalog DIR      # print the advisors' suggestions
 filestore rebuild --catalog DIR      # recompute the projection, compare with the incremental one
+filestore link    --catalog DIR < STATEMENT.jsonl   # submit a link statement, e.g. declare a bundle
 ```
+
+`filestore link` reads a link statement (doc/API.md, "Link statements")
+on standard input. An accepted statement is printed as JSON; a rejected
+one records nothing, and every failing line is listed, with exit status 1.
 
 `--extractor thumbnail` (Verify only) also makes a thumbnail of every image,
 PDF, and audio or video file read, if it has none yet;

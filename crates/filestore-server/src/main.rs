@@ -5,6 +5,7 @@ mod auth;
 mod web;
 mod worker;
 
+use std::io::Read;
 use std::net::SocketAddr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use filestore::scan::{self, Hooks, Operation, Progress, ScanRequest, Target, TargetKind};
 use filestore::extract::ExtractorRequest;
+use filestore::links::{self, Submission};
 use filestore::{Catalog, advise, pathenc, project};
 
 #[derive(Parser)]
@@ -62,6 +64,12 @@ enum Cmd {
         #[arg(long = "extractor", value_name = "NAME[=SETTINGS]")]
         extractors: Vec<String>,
     },
+    /// Submit a link statement (JSON Lines) from standard input; it is
+    /// accepted or rejected whole (doc/API.md, "Link statements").
+    Link {
+        #[arg(long)]
+        catalog: PathBuf,
+    },
     /// Rebuild the occurrence projection from published scans.
     Rebuild {
         #[arg(long)]
@@ -95,6 +103,7 @@ fn main() -> Result<()> {
             depth,
             extractors,
         } => cli_scan(&catalog, &operation, &paths, depth, &extractors),
+        Cmd::Link { catalog } => cli_link(&catalog),
         Cmd::Rebuild { catalog } => {
             let cat = open_catalog(&catalog)?;
             let before = project::snapshot(&cat.conn)?;
@@ -221,6 +230,27 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
         println!("gaps: {}", out.summary["gaps_by_code"]);
     }
     Ok(())
+}
+
+/// Submit the statement on standard input. Prints the accepted statement
+/// as JSON; a rejection lists every failing line and exits with status 1.
+fn cli_link(catalog: &Path) -> Result<()> {
+    let cat = open_catalog(catalog)?;
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .context("reading the statement from standard input")?;
+    match links::submit(&cat.conn, &text)? {
+        Submission::Accepted(a) => {
+            println!("{}", serde_json::to_string_pretty(&a)?);
+            Ok(())
+        }
+        Submission::Rejected(failures) => {
+            let lines: Vec<String> =
+                failures.iter().map(|f| format!("  line {}: {}: {}", f.line, f.reason, f.message)).collect();
+            bail!("the statement was rejected and nothing was recorded:\n{}", lines.join("\n"))
+        }
+    }
 }
 
 fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Option<PathBuf>) -> Result<()> {
