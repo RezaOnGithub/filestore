@@ -1,6 +1,7 @@
 import type {
   BlobDetail,
   BlobRow,
+  BundleCheckDetail,
   DirView,
   Entry,
   ExtractorRequest,
@@ -13,6 +14,8 @@ import type {
   ScanDetail,
   ScanView,
   ServerStatus,
+  Statement,
+  StatementDetail,
   Suggestion,
   TagTargets,
   Target,
@@ -165,12 +168,13 @@ export const api = {
   clearThumbnailOverride: (blob: string) => request<object>("DELETE", `/api/blobs/${encodeURIComponent(blob)}/thumbnail-override`),
   scans: () => request<ScanView[]>("GET", "/api/scans"),
   scan: (id: number) => request<ScanDetail>("GET", `/api/scans/${id}`),
-  /** `extractors` only for a Verify; Inventory and Check never send any. */
-  submitScan: (operation: Operation, targets: Target[], extractors?: ExtractorRequest[]) =>
+  /** `extractors` only for a Verify; Inventory and Check never send any. `bundle`: check that bundle at the one target. */
+  submitScan: (operation: Operation, targets: Target[], extractors?: ExtractorRequest[], bundle?: string) =>
     request<{ id: number; public_id: string }>("POST", "/api/scans", {
       operation,
       targets,
       extractors: operation === "verify" && extractors?.length ? extractors : undefined,
+      bundle,
       request_id: rid(),
     }),
   cancelScan: (id: number) => request<{ cancelled: string }>("POST", `/api/scans/${id}/cancel`),
@@ -208,6 +212,10 @@ export const api = {
     request<object>("PATCH", `/api/revisions/${id}`, patch),
   removeRevision: (id: string) => request<object>("DELETE", `/api/revisions/${id}`),
   history: () => request<OpView[]>("GET", "/api/history"),
+  statements: (history: boolean) => request<Statement[]>("GET", `/api/link-statements?${q({ history })}`),
+  statement: (id: string) => request<StatementDetail>("GET", `/api/link-statements/${encodeURIComponent(id)}`),
+  withdrawStatement: (id: string) => request<object>("POST", `/api/link-statements/${encodeURIComponent(id)}/withdraw`),
+  bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),
   setHorizon: (days: number) => request<object>("PUT", "/api/settings", { verify_horizon_days: days }),
 };

@@ -1,4 +1,4 @@
-import type { Entry, Status } from "./types";
+import type { BundleState, Entry, ReportOutcome, Status } from "./types";
 
 export function fmtBytes(n: number | null | undefined): string {
   if (n == null) return "";
@@ -187,3 +187,25 @@ export function saveFlag(key: string, on: boolean) {
     // Remembered for this page only.
   }
 }
+
+export const BUNDLE_STATE_LABEL: Record<BundleState, string> = {
+  intact: "intact",
+  plausibly_intact: "plausibly intact",
+  damaged: "damaged",
+  unresolved: "unresolved",
+};
+
+export const BUNDLE_STATE_HELP: Record<BundleState, string> = {
+  intact: "Every expected path held the bundle's Blob, verified by a full read.",
+  plausibly_intact: "Every expected path matched, some of them only by sample.",
+  damaged: "At least one expected path was changed or missing.",
+  unresolved: "Nothing was found changed or missing, but some paths could not be decided.",
+};
+
+export const OUTCOME_LABEL: Record<ReportOutcome, string> = {
+  verified_match: "verified match",
+  sample_match: "sample match",
+  changed: "changed",
+  missing: "missing",
+  unresolved: "unresolved",
+};

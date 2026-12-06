@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "./api";
 import { Blobs } from "./Blobs";
 import { Browse } from "./Browse";
+import { Bundles, damagedBundles } from "./Bundles";
 import { Lineages } from "./Lineages";
 import { History, Settings } from "./Misc";
 import { Scans } from "./Scans";
@@ -25,6 +26,7 @@ const TABS: [Tab, string][] = [
   ["suggestions", "Suggestions"],
   ["scans", "Scans"],
   ["blobs", "Blobs"],
+  ["bundles", "Bundles"],
   ["lineages", "Lineages"],
   ["tags", "Tags"],
   ["history", "History"],
@@ -36,6 +38,8 @@ function Shell() {
   const sugg = useApi(() => api.suggestions(), []);
   const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
   const semCount = (sugg.data?.length ?? 0) - scanCount;
+  const statements = useApi(() => api.statements(false), []);
+  const damaged = damagedBundles(statements.data).length;
   if (unauthorized) return <Unauthorized />;
   return (
     <div className="app">
@@ -63,6 +67,11 @@ function Shell() {
                 {semCount}
               </span>
             )}
+            {t === "bundles" && damaged > 0 && (
+              <span className="count damaged" title="Bundles damaged where they were last checked">
+                {damaged} damaged
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -72,6 +81,7 @@ function Shell() {
         {nav.tab === "suggestions" && <Suggestions />}
         {nav.tab === "scans" && <Scans />}
         {nav.tab === "blobs" && <Blobs />}
+        {nav.tab === "bundles" && <Bundles />}
         {nav.tab === "lineages" && <Lineages />}
         {nav.tab === "tags" && <Tags />}
         {nav.tab === "history" && <History />}

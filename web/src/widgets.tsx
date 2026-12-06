@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useApp } from "./state";
-import type { Assignment, Status } from "./types";
-import { STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtTime, parentPath, shortId } from "./util";
+import type { Assignment, BundleCheck, Status } from "./types";
+import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtTime, parentPath, shortId } from "./util";
 
 export function Badge({ status, issue }: { status: Status; issue?: boolean }) {
   return (
@@ -129,4 +129,63 @@ export function ThumbnailToggle() {
 export function Outcome({ outcome, state }: { outcome: string | null; state?: string }) {
   const label = outcome ?? state ?? "";
   return <span className={`outcome oc-${label}`}>{label.replaceAll("_", " ")}</span>;
+}
+
+/** A bundle, by the short form of its statement ID; opens it in Bundles. */
+export function StatementLink({ id }: { id: string }) {
+  const { go } = useApp();
+  return (
+    <a
+      className="mono blob-link"
+      href="#"
+      title={id}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        go({ tab: "bundles", bundle: id });
+      }}
+    >
+      {shortId(id)}
+    </a>
+  );
+}
+
+/** A bundle's state at a base, from its latest check there; "not checked" without one. */
+export function BundleStateBadge({ check }: { check: BundleCheck | null | undefined }) {
+  if (!check) return <span className="bstate bs-none" title="The bundle was declared here and never checked here: no state is claimed">not checked</span>;
+  return (
+    <span className={`bstate bs-${check.state}`} title={BUNDLE_STATE_HELP[check.state]}>
+      {BUNDLE_STATE_LABEL[check.state]}
+    </span>
+  );
+}
+
+/** Marks a check that later scans have seen the bundle's files since. */
+export function NewerEvidence() {
+  return (
+    <span className="newer" title="A scan published after this check observed or ended a file at one of the bundle's paths here. The check may be out of date: check the bundle again.">
+      newer evidence since
+    </span>
+  );
+}
+
+/** A bundle's latest check at a base: state, when, and whether newer evidence exists. */
+export function CheckState({ check }: { check: BundleCheck | null | undefined }) {
+  return (
+    <span className="check-state">
+      <BundleStateBadge check={check} />
+      {check && (
+        <span className="small muted">
+          {" "}
+          by {check.operation === "verify" ? "Verify" : "Check"} <Ago ms={check.checked_at} />
+        </span>
+      )}
+      {check?.newer_evidence && (
+        <>
+          {" "}
+          <NewerEvidence />
+        </>
+      )}
+    </span>
+  );
 }

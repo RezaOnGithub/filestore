@@ -377,3 +377,88 @@ export interface OpView {
   created_at: number;
   advisor: string | null;
 }
+
+// ----- link statements and bundles (doc/API.md, "Link statements") -----
+
+/** The program that produced a statement, or the frontend that submitted it. */
+export interface Submitter {
+  name: string;
+  version: string;
+  configuration: string;
+}
+
+export type BundleState = "intact" | "plausibly_intact" | "damaged" | "unresolved";
+
+export interface BundleCounts {
+  expected: number;
+  verified_match: number;
+  sample_match: number;
+  changed: number;
+  missing: number;
+  unresolved: number;
+  added: number;
+}
+
+/** A bundle's state at a base directory, as one scan found it. */
+export interface BundleCheck {
+  scan: number;
+  operation: "check" | "verify";
+  base: string;
+  publication_seq: number;
+  checked_at: number | null;
+  state: BundleState;
+  counts: BundleCounts;
+  /** A later publication observed or ended an occurrence at one of the bundle's paths under `base`. */
+  newer_evidence: boolean;
+}
+
+export interface Statement {
+  id: string;
+  bundle: boolean;
+  manifest: string | null;
+  submitter: Submitter;
+  base: string | null;
+  observed_since: number | null;
+  evaluated_seq: number | null;
+  replaces: string | null;
+  replaced_by: string | null;
+  status: "current" | "superseded" | "withdrawn";
+  created_at: number;
+  withdrawn_at: number | null;
+  links: number;
+  op: string;
+  /** The latest check at each base where it was checked, by base. */
+  checks: BundleCheck[];
+}
+
+export interface StatementLine {
+  ordinal: number;
+  blob: string;
+  path: string | null;
+  role: string | null;
+  record: number | null;
+  entry: string | null;
+  verified_in_scan: number | null;
+  observed_in_scan: number | null;
+  /** Current files at this path under the bundle's bases that hold `blob`. */
+  files: string[];
+}
+
+export interface StatementDetail extends Statement {
+  lines: StatementLine[];
+}
+
+export type ReportOutcome = "verified_match" | "sample_match" | "changed" | "missing" | "unresolved";
+
+export interface BundleReport {
+  counts: BundleCounts;
+  paths: { path: string; expected: string; outcome: ReportOutcome; found: string | null; kind: string | null; reason: string | null }[];
+  added: string[];
+  structure: { path: string; kind: string | null; expected: "dir" | null }[];
+  unlisted: string[];
+}
+
+export interface BundleCheckDetail extends BundleCheck {
+  statement: string;
+  report: BundleReport;
+}

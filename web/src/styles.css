@@ -1193,3 +1193,109 @@ table.entries td.wrap {
   white-space: normal;
   word-break: break-word;
 }
+
+/* Bundles */
+
+.bstate {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #eef0f3;
+  color: var(--unidentified);
+}
+
+.bs-intact {
+  background: #e2f4ea;
+  color: var(--verified);
+}
+
+.bs-plausibly_intact {
+  background: #e5f3ee;
+  color: var(--plausible);
+  border: 1px dashed #8fc5ae;
+}
+
+.bs-damaged {
+  background: var(--changed);
+  color: #fff;
+}
+
+.bs-unresolved {
+  background: #fff1cc;
+  color: #8a6100;
+}
+
+.bs-none {
+  background: #f3f3f3;
+  color: var(--muted);
+  font-weight: normal;
+  font-style: italic;
+}
+
+.newer {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--modified);
+  color: #8a6100;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.count.damaged {
+  background: var(--changed);
+}
+
+.oc-verified_match {
+  color: var(--verified);
+}
+
+.oc-sample_match {
+  color: var(--plausible);
+}
+
+.oc-changed,
+.oc-missing {
+  color: var(--changed);
+  font-weight: 600;
+}
+
+.oc-unresolved {
+  color: #8a6100;
+}
+
+.split.bundles {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+}
+
+.base-row {
+  padding: 5px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.base-row:last-child {
+  border-bottom: none;
+}
+
+.scroll-box {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.picker-tree {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin: 6px 0;
+  background: #fff;
+}
+
+.toolbar.inline {
+  display: inline-flex;
+  margin: 0 0 0 8px;
+  gap: 4px;
+}

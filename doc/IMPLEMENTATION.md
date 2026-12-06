@@ -1124,6 +1124,23 @@ not replace the status, so last-known evidence stays visible.
   for the rows on screen (an `IntersectionObserver`) and are let go when
   their rows scroll away, so a directory of 20,000 images holds only what
   is shown.
+* **Bundles tab** (`web/src/Bundles.tsx`). A bundle has no name: it is
+  shown by its base paths, the short form of its statement ID, and its
+  submitter. The list gives each current bundle its bases (where it was
+  declared and where it was checked), its number of files, submitter,
+  age, and the latest check at each base: state, age, and "newer
+  evidence since" when `newer_evidence` is set; "not checked" at a
+  declared base never checked. A toggle adds withdrawn and superseded
+  statements. The tab counts the current bundles that are damaged where
+  last checked, and the list says so in a banner: no scan repairs them,
+  so no advisor proposes one. Selecting a bundle shows its lines (path,
+  Blob, role, and the files at its bases that hold the Blob), and per
+  base the latest check's report: every path's outcome and reason, those
+  not matching first, the added files, structural differences, and the
+  directories not listed. Actions: Check and Verify at each base,
+  *Check at…* a directory picked from a tree (how a moved bundle is
+  checked), and Withdraw, whose confirmation says that the statement
+  stays in history. Bundle scans never name extractors.
 * **Thumbnail override.** The Blob panel's Thumbnail card offers "Use
   another Blob's thumbnail…" and "Clear". The dialog takes the Blob of a
   verified file found by the path search that adding a revision uses

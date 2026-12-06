@@ -4,7 +4,7 @@ import { adoptToken, api, onUnauthorized, takeTokenFromUrl } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
 import { loadFlag, plural, saveFlag } from "./util";
 
-export type Tab = "browse" | "suggestions" | "scans" | "blobs" | "lineages" | "tags" | "history" | "settings";
+export type Tab = "browse" | "suggestions" | "scans" | "blobs" | "bundles" | "lineages" | "tags" | "history" | "settings";
 
 export interface Nav {
   tab: Tab;
@@ -16,9 +16,11 @@ export interface Nav {
   lineage: string | null;
   scan: number | null;
   tag: string | null;
+  /** Selected bundle (its statement) in Bundles. */
+  bundle: string | null;
 }
 
-const DEFAULT_NAV: Nav = { tab: "browse", path: "", sel: null, blob: null, lineage: null, scan: null, tag: null };
+const DEFAULT_NAV: Nav = { tab: "browse", path: "", sel: null, blob: null, lineage: null, scan: null, tag: null, bundle: null };
 
 function readHash(): Nav {
   const p = new URLSearchParams(location.hash.slice(1));
@@ -30,6 +32,7 @@ function readHash(): Nav {
   nav.blob = p.get("blob");
   nav.lineage = p.get("lineage");
   nav.tag = p.get("tag");
+  nav.bundle = p.get("bundle");
   const scan = p.get("scan");
   nav.scan = scan ? Number(scan) : null;
   return nav;
@@ -43,6 +46,7 @@ function writeHash(nav: Nav) {
   if (nav.blob) p.set("blob", nav.blob);
   if (nav.lineage) p.set("lineage", nav.lineage);
   if (nav.tag) p.set("tag", nav.tag);
+  if (nav.bundle) p.set("bundle", nav.bundle);
   if (nav.scan != null) p.set("scan", String(nav.scan));
   const h = `#${p.toString()}`;
   if (location.hash !== h) history.pushState(null, "", h);
@@ -67,8 +71,11 @@ interface AppCtx {
   go(n: Partial<Nav>): void;
   toast(text: string, kind?: "info" | "error"): void;
   pollNow(): void;
-  /** Start a scan; a Verify also asks for thumbnails when `withThumbnails` is set. */
-  runScan(operation: Operation, targets: Target[]): Promise<void>;
+  /**
+   * Start a scan; a Verify also asks for thumbnails when `withThumbnails` is
+   * set, unless it checks `bundle` at its one target, which never does.
+   */
+  runScan(operation: Operation, targets: Target[], bundle?: string): Promise<number | null>;
   withThumbnails: boolean;
   setWithThumbnails(on: boolean): void;
   toasts: Toast[];
@@ -143,19 +150,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const runScan = useCallback(
-    async (operation: Operation, targets: Target[]) => {
-      if (targets.length === 0) return;
-      const thumbs = operation === "verify" && withThumbnails;
-      const what = thumbs ? `${operation} with thumbnails` : operation;
+    async (operation: Operation, targets: Target[], bundle?: string) => {
+      if (targets.length === 0) return null;
+      const thumbs = operation === "verify" && withThumbnails && !bundle;
+      const what = bundle ? `bundle ${operation}` : thumbs ? `${operation} with thumbnails` : operation;
       const waiting = status?.busy ? ` (waits for scan #${status.busy.scan_id})` : "";
       toast(`Requesting ${what} of ${plural(targets.length, "target")}${waiting}…`);
+      let id: number | null = null;
       try {
-        const r = await api.submitScan(operation, targets, thumbs ? [{ name: "thumbnail" }] : undefined);
+        const r = await api.submitScan(operation, targets, thumbs ? [{ name: "thumbnail" }] : undefined, bundle);
+        id = r.id;
         toast(`Scan #${r.id} (${what}) queued`);
       } catch (e) {
         toast(`Could not queue the scan: ${(e as Error).message}`, "error");
       }
       poll();
+      return id;
     },
     [status, toast, poll, withThumbnails],
   );
