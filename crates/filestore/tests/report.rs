@@ -228,3 +228,46 @@ fn only_a_stable_confirmed_listing_establishes_absence() {
     assert_eq!(p.outcome, Outcome::Unresolved, "{p:?}");
     assert!(p.reason.as_deref().unwrap().contains("could not be confirmed"), "{p:?}");
 }
+
+#[test]
+fn a_read_whose_location_is_not_confirmed_is_unresolved() {
+    let e = env();
+    e.write("b/x.txt", b"xray");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let expected = mapping(&e);
+    // A full read that recognized the expected Blob, whose location check
+    // then found another object at the path: recorded by hand, as the
+    // scanner would record such a race.
+    let c = &e.cat.conn;
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state) VALUES ('scan_by_hand', 'check', '[]', 0, 'running')",
+        [],
+    )
+    .unwrap();
+    let scan = c.last_insert_rowid();
+    let x: i64 = c.query_row("SELECT id FROM locations WHERE path = CAST('b/x.txt' AS BLOB)", [], |r| r.get(0)).unwrap();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, role, kind, ino, size, observed_at, event_order)
+         VALUES (?1, ?2, 'opened', 'file', 1, 4, 0, 1)",
+        [scan, x],
+    )
+    .unwrap();
+    let obs = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO reads (scan_id, location_id, opened_obs_id, attempt, method, started_at, start_order)
+         VALUES (?1, ?2, ?3, 1, 'full', 0, 2)",
+        [scan, x, obs],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO read_results (read_id, content, bytes_read, recognized_blob_id, location_check, location_reason,
+                                   location_checked_at, finished_at, end_order)
+         VALUES (?1, 'full_recognition', 4, ?2, 'contradicted', 'a different object is at this path', 0, 0, 3)",
+        [c.last_insert_rowid(), expected[0].blob],
+    )
+    .unwrap();
+    let rep = report::expected_tree(c, scan, b"b", &expected).unwrap();
+    let p = &rep.paths[0];
+    assert_eq!(p.outcome, Outcome::Unresolved, "{p:?}");
+    assert!(p.reason.as_deref().unwrap().contains("could not be confirmed at this path (contradicted"), "{p:?}");
+}

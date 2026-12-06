@@ -444,3 +444,99 @@ fn two_unrelated_statements_linking_one_blob_both_stay_current() {
     assert_eq!(got, vec![(one.id.as_str(), Some("a.txt")), (two.id.as_str(), Some("copy.txt"))]);
     assert_eq!(links::list(&e.cat.conn, false).unwrap().len(), 2);
 }
+
+#[test]
+fn a_change_of_timestamps_alone_or_unreadable_metadata_rejects_a_path() {
+    let e = env();
+    e.write("d/m.txt", b"mike");
+    e.write("d/c.txt", b"charlie");
+    e.write("d/r/n.txt", b"november");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let one = |path: &str| -> Failure {
+        let f = reject(&e, &jsonl(&[bundle_header("d", json!({})), json!({"path": path})]));
+        assert_eq!(f.len(), 1, "{f:#?}");
+        f[0].clone()
+    };
+
+    // Q13: the timestamps differ, the size does not.
+    let m = e.root.join("d/m.txt");
+    let f = fs::File::options().write(true).open(&m).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    drop(f);
+    fs::set_permissions(e.root.join("d/c.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+    e.scan(Operation::Inventory, vec![dir("d", Some(0))]);
+    let f = one("m.txt");
+    assert_eq!(f.reason, "modified_since_verification");
+    assert!(f.message.contains("modification time"), "{f:?}");
+    let f = one("c.txt");
+    assert_eq!(f.reason, "modified_since_verification", "a chmod changes only the change time");
+    assert!(f.message.contains("change time"), "{f:?}");
+
+    // The name is listed, but its metadata cannot be read: a listing that
+    // records the entry with an error, published by hand as the scanner
+    // records one whose `statx` failed (a race, or a filesystem error).
+    let c = &e.cat.conn;
+    let (dir_loc, entry_loc, epoch, ino): (i64, i64, i64, i64) = c
+        .query_row(
+            "SELECT d.location_id, l.id, d.epoch_id, d.ino FROM occurrences d JOIN locations l ON l.parent_id = d.location_id
+             WHERE l.path = CAST('d/r/n.txt' AS BLOB) AND d.ended_seq IS NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state, epoch_id)
+         VALUES ('scan_by_hand', 'inventory', '[]', 0, 'running', ?1)",
+        [epoch],
+    )
+    .unwrap();
+    let scan = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, role, kind, ino, observed_at, event_order)
+         VALUES (?1, ?2, 'opened', 'dir', ?3, 0, 1)",
+        [scan, dir_loc, ino],
+    )
+    .unwrap();
+    let dir_obs = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO enumerations (scan_id, location_id, dir_obs_id, attempt, started_at, start_order)
+         VALUES (?1, ?2, ?3, 1, 0, 1)",
+        [scan, dir_loc, dir_obs],
+    )
+    .unwrap();
+    let enumeration = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, parent_obs_id, role, enumeration_id, error, observed_at, event_order)
+         VALUES (?1, ?2, ?3, 'entry', ?4, 'EIO', 0, 2)",
+        [scan, entry_loc, dir_obs, enumeration],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO enumeration_results (enumeration_id, listing, stability, entries, location_check, finished_at, end_order)
+         VALUES (?1, 'complete', 'stable', 1, 'confirmed', 0, 3)",
+        [enumeration],
+    )
+    .unwrap();
+    let seq = e.cat.publication_seq().unwrap() + 1;
+    c.execute(
+        "UPDATE scans SET state = 'closed', outcome = 'succeeded', finished_at = 0, publication_seq = ?2 WHERE id = ?1",
+        [scan, seq],
+    )
+    .unwrap();
+    filestore::project::apply_scan(c, scan, seq).unwrap();
+    let st = e.state("d/r/n.txt").unwrap();
+    assert!(!st.modified && st.issue.is_none(), "{st:?}");
+    let meta_issue: Option<String> = c
+        .query_row(
+            "SELECT o.meta_issue FROM occurrences o JOIN locations l ON l.id = o.location_id
+             WHERE l.path = CAST('d/r/n.txt' AS BLOB) AND o.ended_seq IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(meta_issue.as_deref(), Some("EIO"));
+    let f = one("r/n.txt");
+    assert_eq!(f.reason, "evidence_unresolved");
+    assert!(f.message.contains("EIO"), "{f:?}");
+    e.assert_rebuild_matches();
+}
