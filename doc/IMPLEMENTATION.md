@@ -928,21 +928,27 @@ not replace the status, so last-known evidence stays visible.
   simplification described in 1.2.
 * **Extractors.** `tests/extract.rs` covers extractor selection and the
   thumbnail extractor with shell scripts standing in for its tools (call
-  site, stability, skipping, deadline, conflicts, a missing tool, the
-  sweep). `tests/thumbnails.rs` runs ImageMagick, `pdftoppm`, and `ffmpeg`
-  on samples they make, and skips a test, saying so, when its tool is
-  missing.
+  site, stability, skipping, deadline, conflicts, a missing tool, failed
+  runs, the sweep). `tests/thumbnails.rs` runs ImageMagick, `pdftoppm`, and
+  `ffmpeg` on samples they make, and skips a test, saying so, when its
+  tool is missing. `tests/backfill.rs` covers the backfill advisor rule by
+  rule, and `tests/overrides.rs` the thumbnail override, both with the
+  scripts.
 * **Server.** `crates/filestore-server/tests` start the real binary on an
   ephemeral port against a scratch catalog and talk to it over HTTP
   (`ureq`); `tests/common/mod.rs` there starts and stops the servers.
   `auth.rs` covers the access token, `errors.rs` the error shape,
   `routes.rs` the behaviour of single routes, `artifacts.rs` thumbnails
-  through the API and the CLI (with ImageMagick), and `web.rs` serving the
-  UI with `--web`.
+  through the API and the CLI (with ImageMagick: views, the artifact
+  route, the backfill suggestion, and the override routes), and `web.rs`
+  serving the UI with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
-  suggestions, Lineage review, tagging, and root adoption. Those scripts are
-  scratch and not part of the repository.
+  suggestions, Lineage review, tagging, and root adoption; then thumbnails:
+  a Verify with thumbnails, the detail pane, the Blob panel, the column
+  and its loading of visible rows only, a lost artifact, the backfill
+  suggestion, and overrides through the picker. Those scripts are scratch
+  and not part of the repository.
 
 ---
 

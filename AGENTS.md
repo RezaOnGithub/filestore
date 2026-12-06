@@ -77,7 +77,10 @@ scenarios.
 8. **Advisors read the catalog only.** They read no file content and write
    nothing (`generating_suggestions_writes_nothing`). Accepting a suggestion
    records its provenance atomically with the resulting scan request or
-   semantic operation.
+   semantic operation. The one exception to "the catalog only": the
+   thumbnail backfill advisor asks the thumbnail tools for their versions
+   (`thumbnail::current_version`), as a scan does, to tell the current
+   extractor identity.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
    revisions, or thumbnail overrides writes a `semantic_ops` row with
    before/after values in the same atomic section. Revisions' content
@@ -136,7 +139,9 @@ scenarios.
   in a scratch directory under `<catalog>/tmp/` that it removes afterwards,
   and stops them, with whatever they started, at a deadline, when they
   exit, and if the scanner dies; its version includes the versions the
-  tools report.
+  tools report. A run that fails records a diagnostic and an
+  `extractor_failures` row (Blob and identity), which the backfill advisor
+  reads.
   Large outputs are files under `<catalog>/artifacts/<blob id>/`
   (`artifacts.rs`), written before the row that refers to them commits;
   opening a catalog removes files no row refers to. Tests substitute
@@ -149,7 +154,8 @@ scenarios.
 * **UI.** Mouse-driven and utilitarian; no component library. Fetch with
   `useApi` (it defers background refreshes while a scan holds the catalog).
   Send a `request_id` with mutations that go through the ledger (`api.ts`
-  does).
+  does). Show artifacts with `thumbs.tsx`, which fetches them with the
+  token: an `<img src="/api/…">` cannot authenticate.
 
 ## Workspace hygiene
 

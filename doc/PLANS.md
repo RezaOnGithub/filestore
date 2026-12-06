@@ -25,9 +25,8 @@ The prototype has these limits by intent. They are not gaps to close:
 
 0. **Housekeeping** (done): an embedded web UI, an access token for the
    API, one error shape, and an API reference.
-1. **Thumbnails** (DESIGN.md §4.2 and §11; Q17, Q18). Items 1–4 (the
-   backend) are built; the UI, the backfill advisor, and the override
-   remain.
+1. **Thumbnails** (done; DESIGN.md §4.2 and §11; Q17, Q18): the extractor,
+   the UI, the backfill advisor, and the thumbnail override.
 2. **Bundles** (§12.2, §12.3; Q13, Q14), with the link statements they are
    declared by. A bundle's manifest is optional, so bundles come before
    manifests.
@@ -62,60 +61,16 @@ it prints (IMPLEMENTATION.md 2.4 and 3.3). Every API error has the shape
 
 ## 1. Thumbnails
 
-DESIGN.md §4.2 and Q18 define thumbnails, §11 the override, and Q17 the
-rules for external tools. Apart from one open detail of the override, this
-step raises no new design questions. It builds, in order:
-
-1. **Request-level extractor selection** (built). Add
-   `extractors: Vec<ExtractorRequest>` to `ScanRequest` (Verify only):
-
-   ```rust
-   pub struct ExtractorRequest { pub name: String, pub config: String }
-   ```
-
-   * **Registry.** `extract::registry()` maps names to constructors.
-     `sniff` stays in the default set.
-   * **Recording.** `scans.policy` records what actually ran (name,
-     version, config). That is the prototype's equivalent of
-     `scan_extractions` and `extractor_runs`.
-   * **Check stays extractor-free.** Check rejects extractor requests,
-     per §4.2.
-
-   As built, `config` is a JSON object in the request, stored in
-   canonical form; the CLI takes `--extractor NAME[=SETTINGS]`.
-2. **The seeking-extractor hook** (built) at the attachment point marked in
-   `Run::stream`, as the recipe in section 5 describes.
-3. **The thumbnail extractor** (built). Request-only, never in the default set.
-   An image is scaled; a PDF gives its first page through `pdftoppm`; a
-   media file gives its embedded cover image when it has one and otherwise
-   a frame grab, both through `ffmpeg`. Section 5 lists the commands. A
-   missing tool records a diagnostic and produces no output.
-4. **Artifact storage and the artifact endpoint** (built), as section 5
-   describes. Entries and Blob detail name a Blob's current thumbnail
-   (`thumbnail`), so the UI needs no probing.
-5. **UI.** The Blob panel and the Browse detail pane show the thumbnail. An
-   optional thumbnail column in Browse loads images lazily.
-6. **The backfill advisor.** It proposes "Verify N files whose content
-   lacks a thumbnail" (section 5, step 6).
-7. **The override.** A semantic operation sets or clears "the thumbnail
-   shown for Blob X comes from Blob Y", with before and after values in
-   `semantic_ops`. A `thumbnail_overrides` table, keyed by `blob_id` and
-   holding `thumbnail_blob_id`, keeps the current overrides; it is the
-   prototype's form of §13.6's `blob_thumbnail_overrides`.
-   * **Display.** Every view of a Blob resolves the override first (Y's
-     thumbnail artifact) and otherwise shows X's own thumbnail.
-   * **UI.** The Blob panel offers "Use another Blob's thumbnail…", which
-     takes a Blob ID, and "Clear".
-   * **Open.** What happens when Y has no thumbnail yet (Q18) must be
-     decided before this item is built.
-   * An advisor that proposes an override from a link's `role` needs link
-     statements, so it belongs to step 2.
-
-**Tests.** Section 5 lists the extractor tests. For the override: every
-occurrence of X shows Y's thumbnail; it keeps working after Y's file is
-deleted and the tree is inventoried again; clearing restores X's own
-thumbnail; both operations appear in History with before and after
-values.
+Done. DESIGN.md §4.2 and §11, Q17, and Q18 define them, and
+IMPLEMENTATION.md describes what was built: the `thumbnail` extractor
+named in a Verify request, its tools, and its artifacts (1.10); the
+record of failed runs and the backfill advisor that proposes a Verify for
+content without a thumbnail (1.10, 1.11); the thumbnail override, a
+semantic record (1.13); and the UI (3.4). [API.md](API.md) documents
+them. One detail of the override is open: the prototype refuses an
+override to a Blob without a thumbnail until the owner decides (Q18).
+The advisor that proposes an override from a link's `role` needs link
+statements, so it belongs to step 2.
 
 ---
 
@@ -453,8 +408,8 @@ that is not yet active.
   diagnostic is recorded.
 * **Display.** The Blob panel in the UI shows every output's JSON.
   `query::format_label` turns `sniff` output into the *Content* column's
-  format text; `thumbnail` in entries and Blob detail names the current
-  thumbnail artifact.
+  format text; `thumbnail` in entries and Blob detail names the thumbnail
+  shown, the Blob's own or the one its thumbnail override names.
 
 ### Rules every extractor must follow
 
@@ -554,7 +509,9 @@ commands are those of the table in IMPLEMENTATION.md 1.10 (`pdftoppm`
 writes to standard output only without an output prefix, and `ffprobe`
 chooses between cover and frame); and an artifact's name hashes the
 version with the configuration, because a version that includes tool
-versions is long and may hold any character.
+versions is long and may hold any character. The UI of step 5
+(IMPLEMENTATION.md 3.4) and the advisor of step 6 (`thumbnail-backfill`,
+1.11) are built too.
 
 **1. Trait.**
 
