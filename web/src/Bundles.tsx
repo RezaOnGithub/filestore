@@ -313,7 +313,7 @@ function ReportBody({ report, all, setAll }: { report: BundleReport; all: boolea
           {shown.map((p) => (
             <tr key={p.path}>
               <td>{p.path}</td>
-              <td className={`oc-${p.outcome}`}>{OUTCOME_LABEL[p.outcome]}</td>
+              <td className={`nowrap oc-${p.outcome}`}>{OUTCOME_LABEL[p.outcome]}</td>
               <td className="muted">
                 {p.reason ?? ""}
                 {p.found && (
