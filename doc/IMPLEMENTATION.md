@@ -633,10 +633,10 @@ ID suffices.
     override (409), with a message that names the remedy: Verify a file
     that holds Y with the thumbnail extractor, or, when Y's content gave
     no image or is of a format the extractor does not handle, choose
-    another Blob. "Has a thumbnail" means what views
-    would show as Y's own. The choice is one constant,
-    `ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL`; accepting instead would show X's
-    own thumbnail until Y has one.
+    another Blob. "Has a thumbnail" means what views would show as Y's
+    own. The choice is one constant, `ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL`.
+    The alternative is to accept, and show X's own thumbnail until Y has
+    one, which is what the display rule below does with such an override.
   * **Display.** Every view of X resolves the override first: Y's own
     thumbnail, chosen by the rule for a Blob's own (1.10, Display), and
     X's own while Y has none, as when Y's newest result has no image.

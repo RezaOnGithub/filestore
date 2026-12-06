@@ -992,10 +992,10 @@ pub fn revisions_of_blob(conn: &Connection, blob: i64) -> Result<Vec<RevisionRef
 // ----- thumbnail overrides -----------------------------------------------
 
 /// Q18 leaves open what happens when the Blob whose thumbnail is to be
-/// shown has none yet. Until the owner decides, the prototype refuses such
-/// an override, naming the remedy (`set_thumbnail_override`). Set this to
-/// `true` to accept it instead: views then show the Blob's own thumbnail
-/// until the other has one.
+/// shown (Y) has none yet. Until the owner decides, the prototype refuses
+/// such an override, naming the remedy (`set_thumbnail_override`). Set
+/// this to `true` to accept it instead, and show X's own thumbnail until Y
+/// has one: views fall back to X's own whenever Y has none.
 const ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL: bool = false;
 
 /// The Blob whose thumbnail an override shows for `blob` (a row ID), as a

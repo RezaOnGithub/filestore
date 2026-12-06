@@ -993,14 +993,16 @@ separate cover image, and the user had no way to choose a better one.
   linked with the role `thumbnail`.
 
 **Open:** What happens when Y has no thumbnail yet: reject the override with a
-remedy, or accept it and show nothing until Y is verified with the thumbnail
-extractor.
+remedy, or accept it, and show X's own thumbnail until Y has one. (Display
+shows X's own thumbnail whenever Y has none, so an accepted override shows
+nothing of Y until a Verify with the thumbnail extractor has made Y's.)
 
 Pending the owner's decision, the prototype rejects such an override, with a
 message that names the remedy (Verify a file holding Y with the thumbnail
 extractor; for content that gave no image, or that the extractor does not
 handle, choose another Blob). IMPLEMENTATION.md 1.13 says where the choice is
-made: one constant, so that accepting instead is a one-line change.
+made: one constant, so that accepting instead, and showing X's own thumbnail
+until Y has one, is a one-line change.
 
 **Implementation consequence:** `blob_thumbnail_overrides` joins the semantic
 tables, with at most one row per Blob. DESIGN.md section 4.2 now specifies the
