@@ -106,6 +106,8 @@ const COUNT_LABELS: Record<string, string> = {
   boundaries: "mount boundaries",
   symlinks: "symlinks",
   other_types: "special files",
+  extractor_runs: "extractor runs (requested extractors, such as thumbnail)",
+  extractor_failures: "extractor runs that produced nothing (see the diagnostics)",
 };
 
 function ScanPanel({ id }: { id: number }) {
