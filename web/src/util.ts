@@ -128,7 +128,7 @@ export function explain(e: Entry, now = Date.now()): string {
     case "verified":
       parts.push(`Verified as ${b(e.blob)} by a full read ${ago(e.verified_at, now)}; metadata unchanged since.`);
       if (e.check && e.check.at > (e.verified_at ?? 0)) {
-        if (e.check.blob === e.blob) parts.push(`Last sample check ${ago(e.check.at, now)}: ${e.check.result.replace("_", " ")}.`);
+        if (!e.check.blob || e.check.blob === e.blob) parts.push(`Last sample check ${ago(e.check.at, now)}: ${e.check.result.replace("_", " ")}.`);
         else
           parts.push(
             `The latest check, ${ago(e.check.at, now)}, compared it with another Blob, ${b(e.check.blob)}, which a request or a bundle named: ${CHECK_RESULT[e.check.result] ?? e.check.result}. That is about ${b(e.check.blob)}, not about what this file holds.`,
@@ -155,7 +155,8 @@ export function explain(e: Entry, now = Date.now()): string {
       const how = c && checkRuledOut(e) ? (c.result === "size_mismatch" ? "A size comparison" : "A sample comparison") : "A comparison";
       parts.push(`${how} ${ago(e.content_at, now)} ruled out ${b(e.blob)} at this location. The current content is unidentified until Verify.`);
       if (c && !checkRuledOut(e)) {
-        if (c.blob === e.blob)
+        if (!c.blob) parts.push(`The latest check, ${ago(c.at, now)}, had nothing to compare it with.`);
+        else if (c.blob === e.blob)
           parts.push(`The latest check, ${ago(c.at, now)}, did not compare it again: ${b(e.blob)} is already ruled out here, and only a full read changes that.`);
         else
           parts.push(
