@@ -298,6 +298,7 @@ async fn create_scan(State(h): State<Handle>, ApiJson(b): ApiJson<ScanBody>) -> 
                 operation: b.operation,
                 targets: b.targets,
                 extractors: b.extractors,
+                bundle: None,
             };
             let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "submit_scan", &payload, |cat| {
                 scan::submit(&cat.conn, &req, None)

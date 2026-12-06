@@ -6,6 +6,7 @@
 
 pub mod advise;
 pub mod artifacts;
+pub mod bundles;
 pub mod catalog;
 pub mod error;
 pub mod extract;

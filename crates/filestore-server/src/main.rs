@@ -101,9 +101,13 @@ fn main() -> Result<()> {
             let t = Instant::now();
             project::rebuild(&cat.conn)?;
             let after = project::snapshot(&cat.conn)?;
+            let count = |table: &str| -> Result<i64> {
+                Ok(cat.conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?)
+            };
             println!(
-                "rebuilt {} occurrences in {:.2?}; {}",
-                after.len(),
+                "rebuilt {} occurrences and {} bundle checks in {:.2?}; {}",
+                count("occurrences")?,
+                count("bundle_checks")?,
                 t.elapsed(),
                 if before == after { "identical to the incremental projection" } else { "DIFFERS from the incremental projection" }
             );
@@ -201,7 +205,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             compare_blob: None,
         });
     }
-    let r = scan::submit(&cat.conn, &ScanRequest { operation, targets, extractors }, None)?;
+    let r = scan::submit(&cat.conn, &ScanRequest { operation, targets, extractors, bundle: None }, None)?;
     let t = Instant::now();
     let out = scan::run(&cat, r.id, &CliHooks(std::cell::Cell::new(Instant::now())))?;
     println!(

@@ -46,7 +46,7 @@ pub fn file_vs(path: &str, blob: &str) -> Target {
 
 impl Env {
     pub fn scan_with(&self, operation: Operation, targets: Vec<Target>, hooks: &dyn Hooks) -> RunOutcome {
-        let r = scan::submit(&self.cat.conn, &ScanRequest { operation, targets, extractors: Vec::new() }, None).unwrap();
+        let r = scan::submit(&self.cat.conn, &ScanRequest { operation, targets, extractors: Vec::new(), bundle: None }, None).unwrap();
         scan::run(&self.cat, r.id, hooks).unwrap()
     }
 
@@ -56,7 +56,7 @@ impl Env {
 
     /// A Verify that also runs the named extractors.
     pub fn verify_extracting(&self, targets: Vec<Target>, extractors: Vec<ExtractorRequest>) -> RunOutcome {
-        let req = ScanRequest { operation: Operation::Verify, targets, extractors };
+        let req = ScanRequest { operation: Operation::Verify, targets, extractors, bundle: None };
         let r = scan::submit(&self.cat.conn, &req, None).unwrap();
         scan::run(&self.cat, r.id, &NoHooks).unwrap()
     }

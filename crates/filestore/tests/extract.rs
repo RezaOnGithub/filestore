@@ -22,7 +22,7 @@ fn only_verify_names_extractors_and_only_known_ones() {
     let e = env();
     e.write("a.txt", b"a");
     let submit = |operation, extractors| {
-        scan::submit(&e.cat.conn, &ScanRequest { operation, targets: vec![dir("", None)], extractors }, None)
+        scan::submit(&e.cat.conn, &ScanRequest { operation, targets: vec![dir("", None)], extractors, bundle: None }, None)
     };
     for op in [Operation::Check, Operation::Inventory] {
         let err = submit(op, vec![request("thumbnail", json!({}))]).unwrap_err();

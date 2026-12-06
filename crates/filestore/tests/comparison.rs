@@ -212,7 +212,7 @@ fn invalid_comparison_requests_are_refused() {
     e.scan(Operation::Verify, vec![dir("", None)]);
     let (a, b) = (blob(&e, "a.txt"), blob(&e, "b.txt"));
     let submit = |operation, targets| {
-        scan::submit(&e.cat.conn, &ScanRequest { operation, targets, extractors: vec![] }, None)
+        scan::submit(&e.cat.conn, &ScanRequest { operation, targets, extractors: vec![], bundle: None }, None)
     };
     let scans = e.count("SELECT count(*) FROM scans");
 

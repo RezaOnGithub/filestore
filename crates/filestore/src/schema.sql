@@ -3,7 +3,7 @@
 -- Groups:
 --   plumbing   scans, observations, enumerations, reads, blobs, baselines
 --   metadata   derived_metadata (extractor output), extractor_failures
---   projection occurrences (rebuildable from published plumbing)
+--   projection occurrences, bundle_checks (rebuildable from published plumbing)
 --   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops,
 --              link_statements, manifest_links
 --   app        action_provenance, command_ledger, meta
@@ -68,9 +68,12 @@ CREATE TABLE scans (
     summary         TEXT,                  -- JSON counts, target results, gaps
     error           TEXT,
     publication_seq INTEGER UNIQUE,
+    -- A bundle the request compares its one directory target with (§12.3).
+    bundle_statement_id INTEGER REFERENCES link_statements(id),
     CHECK ((state = 'closed') = (outcome IS NOT NULL)),
     CHECK (publication_seq IS NULL OR outcome IN ('succeeded', 'finished_with_gaps')),
-    CHECK (extractors = '[]' OR operation = 'verify')   -- DESIGN.md §4.2
+    CHECK (extractors = '[]' OR operation = 'verify'),   -- DESIGN.md §4.2
+    CHECK (bundle_statement_id IS NULL OR operation IN ('check', 'verify'))
 ) STRICT;
 
 CREATE TRIGGER scans_closed_immutable BEFORE UPDATE ON scans
@@ -399,6 +402,21 @@ CREATE INDEX occurrences_location ON occurrences(location_id);
 CREATE INDEX occurrences_ino ON occurrences(epoch_id, ino);
 CREATE INDEX occurrences_content_blob ON occurrences(content_blob_id);
 CREATE INDEX occurrences_verified_blob ON occurrences(verified_blob_id);
+
+-- Bundle checks (DESIGN.md §12.3): what a published Check or Verify that
+-- named a bundle found at its base directory, the bundle's state there and
+-- the report (report.rs). A rebuildable view, like occurrences: computed in
+-- the publication transaction from the scan's own evidence and the
+-- immutable statement, and recomputed by project::rebuild.
+CREATE TABLE bundle_checks (
+    scan_id         INTEGER PRIMARY KEY REFERENCES scans(id),
+    statement_id    INTEGER NOT NULL REFERENCES link_statements(id),
+    base            BLOB NOT NULL,     -- root-relative
+    publication_seq INTEGER NOT NULL,
+    state           TEXT NOT NULL CHECK (state IN ('intact', 'plausibly_intact', 'damaged', 'unresolved')),
+    report          TEXT NOT NULL      -- JSON
+) STRICT;
+CREATE INDEX bundle_checks_statement ON bundle_checks(statement_id, base, publication_seq);
 
 -- Semantic records. Current projections plus an append-only operation log.
 CREATE TABLE semantic_ops (

@@ -295,6 +295,7 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
             operation: *operation,
             targets: targets.clone(),
             extractors: extractors.clone(),
+            bundle: None,
         },
         Some(prov),
     )?;

@@ -243,13 +243,17 @@ pub fn apply_scan(conn: &Connection, scan_id: i64, seq: i64) -> Result<()> {
         }
     }
     catalog::set_meta(conn, "projection_seq", &seq.to_string())?;
+    // A scan that named a bundle: its check, another rebuildable view.
+    crate::bundles::record_check(conn, scan_id, seq)?;
     Ok(())
 }
 
-/// Discard and recompute the projection from all published scans.
+/// Discard and recompute the projection from all published scans: the
+/// occurrences and the bundle checks.
 pub fn rebuild(conn: &Connection) -> Result<()> {
     let tx = crate::catalog::atomic(conn)?;
     tx.execute("DELETE FROM occurrences", [])?;
+    tx.execute("DELETE FROM bundle_checks", [])?;
     let scans: Vec<(i64, i64)> = {
         let mut stmt = tx.prepare(
             "SELECT id, publication_seq FROM scans WHERE publication_seq IS NOT NULL
@@ -265,7 +269,8 @@ pub fn rebuild(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Every occurrence rendered without row IDs, for comparing projections.
+/// Every occurrence rendered without row IDs, then every bundle check, for
+/// comparing projections.
 pub fn snapshot(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT o.epoch_id, l.path, pl.path, o.kind, o.ino, o.first_obs_id, o.first_seq,
@@ -289,7 +294,26 @@ pub fn snapshot(conn: &Connection) -> Result<Vec<String>> {
         }
         Ok(parts.join("|"))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<String> = rows.collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT c.scan_id, l.public_id, c.base, c.publication_seq, c.state, c.report
+         FROM bundle_checks c JOIN link_statements l ON l.id = c.statement_id ORDER BY c.scan_id",
+    )?;
+    let checks = stmt.query_map([], |r| {
+        Ok(format!(
+            "bundle_check|{}|{}|{:?}|{}|{}|{}",
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Vec<u8>>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?
+        ))
+    })?;
+    for c in checks {
+        out.push(c?);
+    }
+    Ok(out)
 }
 
 impl Projector<'_> {

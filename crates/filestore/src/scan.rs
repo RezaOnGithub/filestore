@@ -98,6 +98,10 @@ pub struct ScanRequest {
     /// Extractors to run besides the default ones; Verify only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extractors: Vec<ExtractorRequest>,
+    /// A bundle (its statement's public ID) to compare the one directory
+    /// target with, its base (DESIGN.md §12.3); Check or Verify only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -219,17 +223,23 @@ pub fn submit(conn: &Connection, req: &ScanRequest, provenance_id: Option<i64>) 
         crate::semantic::blob_id(conn, blob)?;
     }
     let extractors = extract::select(&req.extractors)?;
+    let bundle = match &req.bundle {
+        Some(id) => Some(crate::bundles::validate_request(conn, id, req.operation, &targets)?),
+        None => None,
+    };
     let public_id = new_public_id("scan");
     conn.execute(
-        "INSERT INTO scans (public_id, operation, targets, extractors, requested_at, provenance_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO scans (public_id, operation, targets, extractors, requested_at, provenance_id,
+                            bundle_statement_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             public_id,
             req.operation.as_str(),
             serde_json::to_string(&targets)?,
             serde_json::to_string(&extractors)?,
             now_ms(),
-            provenance_id
+            provenance_id,
+            bundle
         ],
     )?;
     Ok(ScanRef {
@@ -491,11 +501,11 @@ impl Extractors {
 /// Execute a queued scan of `cat` to completion.
 pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome> {
     let (conn, root_path) = (&cat.conn, cat.root());
-    let (op, targets_json, selected_json, state): (String, String, String, String) = conn
+    let (op, targets_json, selected_json, state, bundle): (String, String, String, String, Option<i64>) = conn
         .query_row(
-            "SELECT operation, targets, extractors, state FROM scans WHERE id = ?1",
+            "SELECT operation, targets, extractors, state, bundle_statement_id FROM scans WHERE id = ?1",
             [scan_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("scan {scan_id}")))?;
@@ -533,7 +543,7 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         Ok(x) => x,
         Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot run the requested extractors: {e}")),
     };
-    let requested = match requested_comparisons(conn, &targets) {
+    let requested = match requested_comparisons(conn, &targets, bundle) {
         Ok(r) => r,
         Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested comparisons: {e}")),
     };
@@ -649,12 +659,19 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
 }
 
 /// The comparison Blob of each file the request names one for, by
-/// root-relative path.
-fn requested_comparisons(conn: &Connection, targets: &[Target]) -> Result<HashMap<Vec<u8>, i64>> {
+/// root-relative path: those of file targets, and with a bundle, the
+/// bundle's Blob for each of its paths under the base, the one target.
+fn requested_comparisons(conn: &Connection, targets: &[Target], bundle: Option<i64>) -> Result<HashMap<Vec<u8>, i64>> {
     let mut out = HashMap::new();
     for t in targets {
         if let Some(blob) = &t.compare_blob {
             out.insert(pathenc::decode_relative(&t.path)?, crate::semantic::blob_id(conn, blob)?);
+        }
+    }
+    if let (Some(statement), [base]) = (bundle, targets) {
+        let base = pathenc::decode_relative(&base.path)?;
+        for x in crate::bundles::expected(conn, statement)? {
+            out.insert(pathenc::join(&base, &x.path), x.blob);
         }
     }
     Ok(out)

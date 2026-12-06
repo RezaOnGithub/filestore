@@ -53,6 +53,7 @@ digraph filestore_schema {
     <TR><TD PORT="summary" ALIGN="LEFT" CELLPADDING="3">summary <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="error" ALIGN="LEFT" CELLPADDING="3">error <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="publication_seq" ALIGN="LEFT" CELLPADDING="3">publication_seq <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#7C3AED">UQ</FONT></TD></TR>
+    <TR><TD PORT="bundle_statement_id" ALIGN="LEFT" CELLPADDING="3">bundle_statement_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
   </TABLE>>];
   diagnostics [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
     <TR><TD BGCOLOR="#1E40AF" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>diagnostics</B></FONT><BR/><FONT COLOR="#DBEAFE" POINT-SIZE="8">append-only while the scan runs</FONT></TD></TR>
@@ -267,6 +268,15 @@ digraph filestore_schema {
     <TR><TD PORT="listing_issue" ALIGN="LEFT" CELLPADDING="3">listing_issue <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="listing_issue_at" ALIGN="LEFT" CELLPADDING="3">listing_issue_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
   </TABLE>>];
+  bundle_checks [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
+    <TR><TD BGCOLOR="#0E7490" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>bundle_checks</B></FONT><BR/><FONT COLOR="#CFFAFE" POINT-SIZE="8">a published scan's check of a bundle at its base · recomputed by rebuild</FONT></TD></TR>
+    <TR><TD PORT="scan_id" ALIGN="LEFT" CELLPADDING="3"><B>scan_id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="statement_id" ALIGN="LEFT" CELLPADDING="3">statement_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="base" ALIGN="LEFT" CELLPADDING="3">base <FONT COLOR="#94A3B8" POINT-SIZE="8">blob</FONT></TD></TR>
+    <TR><TD PORT="publication_seq" ALIGN="LEFT" CELLPADDING="3">publication_seq <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
+    <TR><TD PORT="state" ALIGN="LEFT" CELLPADDING="3">state <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="report" ALIGN="LEFT" CELLPADDING="3">report <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+  </TABLE>>];
 
   // semantic records
   semantic_ops [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
@@ -365,6 +375,7 @@ digraph filestore_schema {
 
   // Foreign keys
   locations:parent_id -> locations:id [color="#1E40AF80"];
+  scans:bundle_statement_id -> link_statements:id [color="#1E40AF80"];
   scans:epoch_id -> epochs:id [color="#1E40AF80"];
   scans:provenance_id -> action_provenance:id [color="#1E40AF80"];
   diagnostics:location_id -> locations:id [color="#1E40AF80"];
@@ -401,6 +412,8 @@ digraph filestore_schema {
   occurrences:parent_occ_id -> occurrences:id [color="#0E749080"];
   occurrences:location_id -> locations:id [color="#0E749080"];
   occurrences:epoch_id -> epochs:id [color="#0E749080"];
+  bundle_checks:statement_id -> link_statements:id [color="#0E749080"];
+  bundle_checks:scan_id -> scans:id [color="#0E749080"];
   semantic_ops:provenance_id -> action_provenance:id [color="#7C3AED80"];
   tags:parent_id -> tags:id [color="#7C3AED80"];
   tags:hierarchy_id -> tag_hierarchies:id [color="#7C3AED80"];

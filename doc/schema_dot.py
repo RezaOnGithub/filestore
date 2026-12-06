@@ -46,6 +46,7 @@ GROUPS = [
     ]),
     ("proj", "#0E7490", "#CFFAFE", "projection (rebuildable)", [
         ("occurrences", "derived per location · UNIQUE(epoch, location) while current"),
+        ("bundle_checks", "a published scan's check of a bundle at its base · recomputed by rebuild"),
     ]),
     ("sem", "#7C3AED", "#EDE9FE", "semantic records", [
         ("semantic_ops", "append-only operation log · changes as JSON"),
