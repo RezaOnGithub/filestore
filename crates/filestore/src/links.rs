@@ -853,6 +853,8 @@ pub struct StatementView {
     pub links: i64,
     /// The semantic operation that accepted it.
     pub op: String,
+    /// A bundle's latest check at each base where it was checked, by base.
+    pub checks: Vec<crate::bundles::CheckSummary>,
 }
 
 /// One link of a statement.
@@ -869,6 +871,10 @@ pub struct LineView {
     /// its Blob, and of the observation that showed the file unchanged.
     pub verified_in_scan: Option<i64>,
     pub observed_in_scan: Option<i64>,
+    /// Root-relative paths of the current files, at the line's path under
+    /// each base where the bundle was declared or checked, whose content
+    /// evidence is the line's Blob, verified or plausible.
+    pub files: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -876,8 +882,6 @@ pub struct StatementDetail {
     #[serde(flatten)]
     pub statement: StatementView,
     pub lines: Vec<LineView>,
-    /// A bundle's latest check at each base where it was checked, by base.
-    pub checks: Vec<crate::bundles::CheckSummary>,
 }
 
 const STATEMENT_SELECT: &str = "SELECT s.id, s.public_id, s.is_bundle, s.submitter_name, s.submitter_version,
@@ -917,6 +921,7 @@ fn statement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StatementView)> {
             withdrawn_at,
             links: r.get(13)?,
             op: r.get(14)?,
+            checks: Vec::new(),
         },
     ))
 }
@@ -925,12 +930,18 @@ fn statement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StatementView)> {
 const CURRENT: &str = "s.withdrawn_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)";
 
-/// Current statements, or with `history` every statement, newest first.
+/// Current statements, or with `history` every statement, newest first,
+/// each with its latest check at each base.
 pub fn list(conn: &Connection, history: bool) -> Result<Vec<StatementView>> {
     let cond = if history { "1" } else { CURRENT };
     let mut stmt = conn.prepare(&format!("{STATEMENT_SELECT} WHERE {cond} ORDER BY s.id DESC"))?;
-    let rows = stmt.query_map([], statement_row)?;
-    Ok(rows.map(|r| r.map(|(_, v)| v)).collect::<rusqlite::Result<_>>()?)
+    let rows: Vec<(i64, StatementView)> = stmt.query_map([], statement_row)?.collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(row, mut v)| {
+            v.checks = crate::bundles::latest_checks(conn, row)?;
+            Ok(v)
+        })
+        .collect()
 }
 
 /// The row ID and view of a statement.
@@ -940,16 +951,16 @@ pub(crate) fn statement(conn: &Connection, id: &str) -> Result<(i64, StatementVi
         .ok_or_else(|| Error::NotFound(id.to_string()))
 }
 
-/// A statement with its links, in line order.
+/// A statement with its links, in line order, and its latest checks.
 pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
-    let (row, statement) = statement(conn, id)?;
+    let (row, mut statement) = statement(conn, id)?;
     let mut stmt = conn.prepare(
         "SELECT k.ordinal, b.public_id, k.relative_path, k.role, k.record_ordinal, k.entry_path, r.scan_id, o.scan_id
          FROM manifest_links k JOIN blobs b ON b.id = k.blob_id
          LEFT JOIN reads r ON r.id = k.verified_by_read_id LEFT JOIN observations o ON o.id = k.resolved_obs_id
          WHERE k.statement_id = ?1 ORDER BY k.ordinal",
     )?;
-    let lines = stmt
+    let mut lines: Vec<LineView> = stmt
         .query_map([row], |r| {
             Ok(LineView {
                 ordinal: r.get(0)?,
@@ -960,11 +971,38 @@ pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
                 entry: r.get(5)?,
                 verified_in_scan: r.get(6)?,
                 observed_in_scan: r.get(7)?,
+                files: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let checks = crate::bundles::latest_checks(conn, row)?;
-    Ok(StatementDetail { statement, lines, checks })
+    statement.checks = crate::bundles::latest_checks(conn, row)?;
+    // The files that hold each line's Blob where the bundle occurs: at the
+    // line's path under its declared base and every base it was checked at.
+    let mut bases: Vec<Vec<u8>> = statement.checks.iter().map(|c| pathenc::decode_relative(&c.base)).collect::<Result<_>>()?;
+    if let Some(b) = &statement.base {
+        bases.push(pathenc::decode_relative(b)?);
+    }
+    bases.sort();
+    bases.dedup();
+    let epoch: Option<i64> = conn.query_row("SELECT max(id) FROM epochs", [], |r| r.get(0))?;
+    let mut held = conn.prepare_cached(
+        "SELECT k.ordinal, l.path FROM manifest_links k
+         JOIN locations l ON l.path = CAST(CASE WHEN length(?2) = 0 THEN k.relative_path
+                                               ELSE ?2 || X'2F' || k.relative_path END AS BLOB)
+         JOIN occurrences o ON o.location_id = l.id
+         WHERE k.statement_id = ?1 AND k.relative_path IS NOT NULL AND o.epoch_id = ?3 AND o.ended_seq IS NULL
+           AND o.content_blob_id = k.blob_id AND o.content IN ('verified', 'plausible')",
+    )?;
+    for base in &bases {
+        let rows = held.query_map(params![row, base, epoch], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for found in rows {
+            let (ordinal, path) = found?;
+            if let Some(line) = lines.get_mut(ordinal as usize).filter(|l| l.ordinal == ordinal) {
+                line.files.push(pathenc::encode(&path));
+            }
+        }
+    }
+    Ok(StatementDetail { statement, lines })
 }
 
 /// A current link of a Blob, with its statement (§12.2, "Scope").

@@ -468,6 +468,7 @@ A [link statement](#link-statements), as listed.
 | `withdrawn_at` | integer \| null | |
 | `links` | integer | Number of links, one per line after the header. |
 | `op` | string | The `submit_link_statement` operation that accepted it, in the [history](#get-apihistory). |
+| `checks` | [Bundle check](#bundle-check)[] | A bundle's latest check at each base where it was checked, by base; `[]` for a bundle never checked and for a statement that is not a bundle. |
 
 ### Link
 
@@ -1309,13 +1310,12 @@ every statement, newest first.
 
 #### `GET /api/link-statements/{id}`
 
-A [Statement](#statement) of any status, with two more fields. 404 if
+A [Statement](#statement) of any status, with one more field. 404 if
 unknown.
 
 | Field | Type | |
 | --- | --- | --- |
-| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. |
-| `checks` | [Bundle check](#bundle-check)[] | A bundle's latest check at each base where it was checked, by base. |
+| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan, files}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. `files` are the current files that hold the line's Blob where the bundle occurs: at the line's `path` under the statement's `base` and under every base of `checks`, those whose content evidence is that Blob, verified or plausible (`modified` included, as in [Blobs](#get-apiblobs)); root-relative, by base. |
 
 #### `POST /api/link-statements/{id}/withdraw`
 

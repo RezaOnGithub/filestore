@@ -488,3 +488,35 @@ fn newer_evidence_finds_names_that_are_not_utf8_and_bundles_at_the_root() {
     }
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn a_statement_lists_its_checks_and_the_files_that_hold_its_blobs() {
+    let e = env();
+    crab(&e, "one");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "one", &CRAB);
+    let files = |e: &Env| -> Vec<Vec<String>> {
+        links::detail(&e.cat.conn, &stmt).unwrap().lines.into_iter().map(|l| l.files).collect()
+    };
+    assert_eq!(files(&e), CRAB.map(|p| vec![format!("one/{p}")]), "where it was declared");
+    assert!(links::list(&e.cat.conn, false).unwrap()[0].checks.is_empty());
+
+    // A copy, checked: the bundle occurs at both bases.
+    crab(&e, "two");
+    check(&e, Operation::Verify, &stmt, "two");
+    assert_eq!(files(&e), CRAB.map(|p| vec![format!("one/{p}"), format!("two/{p}")]));
+    let listed = links::list(&e.cat.conn, false).unwrap();
+    let checks: Vec<(&str, &str)> = listed[0].checks.iter().map(|c| (c.base.as_str(), c.state.as_str())).collect();
+    assert_eq!(checks, vec![("two", "intact")]);
+    assert_eq!(links::detail(&e.cat.conn, &stmt).unwrap().statement.checks.len(), 1);
+
+    // A file that holds other content now holds the Blob no more.
+    e.write("one/crab_meta.xml", b"<edited/>");
+    e.scan(Operation::Check, vec![file("one/crab_meta.xml")]);
+    assert_eq!(files(&e)[2], vec!["two/crab_meta.xml"]);
+    // Withdrawn, it keeps its checks.
+    links::withdraw(&e.cat.conn, &stmt).unwrap();
+    assert!(links::list(&e.cat.conn, false).unwrap().is_empty());
+    assert_eq!(links::list(&e.cat.conn, true).unwrap()[0].checks.len(), 1);
+    e.assert_rebuild_matches();
+}
