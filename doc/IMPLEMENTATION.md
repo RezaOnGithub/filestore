@@ -612,6 +612,7 @@ The advisors and their heuristics:
 | `lineage-successor` | Create a Lineage or add a revision | A path verified as Blob A and later as Blob B, now verified as B, with no existing revision B after A. At most 50. |
 | `name-sequence` | Create a Lineage | Files in one directory whose names are equal after removing bracketed parts and replacing digit runs with `#`, the stem keeping at least 6 letters. Groups of 2–20 distinct Blobs, none already in a Lineage, ordered by natural sort. At most 100. A heuristic: it also proposes "Part 8 / Part 9"-style series. |
 | `thumbnail-backfill` | Verify, naming the `thumbnail` extractor | Verified files whose content lacks a thumbnail, once thumbnails are in use; the rules follow. The lowest priority of all. |
+| `bundle-checks` | Check or Verify that names a bundle, of one base | A base of a current bundle with newer evidence, or whose latest check is unresolved; the rules follow. After every advisor about files whose content is in doubt, before the thumbnail backfill. |
 
 The backfill advisor (`thumbnail-backfill`; PLANS.md section 5, step 6)
 follows rules set after the review of the thumbnail backend:
@@ -653,6 +654,48 @@ follows rules set after the review of the thumbnail backend:
   `extractors` are part of its ID. Acceptance queues the scan with them,
   in the savepoint that records the provenance, as for any scan
   suggestion.
+
+The bundle advisor (`bundle-checks`; PLANS.md section 2) keeps bundle
+checks current, under rules the coordinator set:
+
+* **Where.** For each current bundle, each base where it was declared
+  (its `base`) or has been checked.
+* **A Check where newer evidence exists.** When a publication after the
+  bundle's latest check at the base, or at a declared base never
+  checked, after its declaration, observed or ended a file at one of its
+  paths under the base (`newer_evidence`, 1.17), it proposes a bundle
+  Check of the base. The declaration's publication is the statement's
+  `evaluated_seq`, or, for a statement that named every Blob and so
+  resolved nothing, the last publication of a scan that finished before
+  it was accepted.
+* **Else a Verify where the latest check is unresolved.** Some path
+  could not be decided: a read failed or was unstable, a location could
+  not be confirmed, a directory was not listed usably. A Verify reads
+  every file in full and lists every directory. Like a retried read
+  failure, it is proposed again while the cause persists.
+* **Else nothing.** In particular a `damaged` bundle with no newer
+  evidence gets nothing: no scan repairs it. The Bundles tab counts such
+  bundles on its tab instead (3.4).
+* **A base the bundle left.** Where nothing of the bundle is at a base
+  any more (no current occurrence at any of its paths under it), the
+  Check above is proposed once, after its files there ended, and records
+  what is left. No Verify follows: a check at a base that no longer
+  exists finds every path unresolved, since absence needs a listing
+  (1.17), and every later one would too; one at an emptied directory
+  finds them missing, which is damaged. The coordinator's rule named the
+  declared base, and a check that found every path missing; a removed
+  base gives unresolved instead, and a base where the bundle was checked
+  and which it then left is the same case, so the rule covers every base
+  where nothing of the bundle is.
+* **The suggestion.** One per bundle and base. Its evidence is, for a
+  Check, the paths seen since with the publication that observed them or
+  ended their file, and for a Verify, the unresolved paths with the
+  report's reasons. Priority 5: after the advisors about files whose
+  content is in doubt (1 to 4), before the thumbnail backfill (7). Its
+  action is a scan whose `bundle` names the statement, with the base as
+  its one directory target of unlimited depth; `bundle` is part of the
+  action and so of the ID, as `extractors` are, and acceptance queues
+  the scan with it, in the savepoint that records the provenance.
 
 ### 1.12 Command acceptance (§10.1) — Simplified
 
@@ -914,10 +957,11 @@ ID suffices.
 
 **Impact.** A user can freeze a verified directory as a bundle, check it
 wherever it is, and see a change, a deletion, or a file that cannot be
-read as `damaged` or `unresolved`, with the paths and reasons. Without
-manifests, statements cannot yet describe what files are, and without
-advisors (PLANS.md section 2, item 7), nothing yet proposes checking a
-bundle whose files changed.
+read as `damaged` or `unresolved`, with the paths and reasons. The
+`bundle-checks` advisor proposes checking a bundle again where later
+scans have seen its files, and a Verify where its latest check is
+unresolved (1.11). Without manifests, statements cannot yet describe
+what files are.
 
 ---
 

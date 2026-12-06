@@ -605,8 +605,9 @@ stands.
 
 `first-scan`, `read-failures`, `changed-content`, `modified-files`,
 `listing-gaps`, `unidentified-files`, `plausible-only`, `overdue`,
-`possible-moves`, `thumbnail-backfill` (all propose scans; the last a
-`verify` that names the `thumbnail` extractor), `lineage-successor`,
+`possible-moves`, `thumbnail-backfill` (a `verify` that names the
+`thumbnail` extractor), `bundle-checks` (a `check` or `verify` that
+names a bundle; these all propose scans), `lineage-successor`,
 `name-sequence` (propose semantic changes). IMPLEMENTATION.md 1.11
 describes each.
 

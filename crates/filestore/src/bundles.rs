@@ -196,24 +196,68 @@ fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
     })
 }
 
+/// The occurrences at the paths of bundle `?1` under base `?2`, any epoch:
+/// each link's location is found through the unique index on paths, the
+/// base and the relative path joined in SQL (`||` copies the bytes, and the
+/// cast keeps them a BLOB, so names that are not UTF-8 match too).
+const AT_PATHS: &str = "manifest_links k
+    JOIN locations l ON l.path = CAST(CASE WHEN length(?2) = 0 THEN k.relative_path
+                                          ELSE ?2 || X'2F' || k.relative_path END AS BLOB)
+    JOIN occurrences o ON o.location_id = l.id
+    WHERE k.statement_id = ?1 AND k.relative_path IS NOT NULL";
+
 /// Whether a publication after `seq` observed, or ended, an occurrence at
 /// one of the bundle's paths under `base`, in any epoch. The bundle check
-/// at `seq` may then be out of date; nothing says how. One query: each
-/// link's location is found through the unique index on paths, the base
-/// and the relative path joined in SQL (`||` copies the bytes, and the
-/// cast keeps them a BLOB, so names that are not UTF-8 match too).
-fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<bool> {
+/// at `seq` may then be out of date; nothing says how. One query.
+pub(crate) fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<bool> {
     Ok(conn
-        .prepare_cached(
-            "SELECT EXISTS (
-                 SELECT 1 FROM manifest_links k
-                 JOIN locations l ON l.path = CAST(CASE WHEN length(?2) = 0 THEN k.relative_path
-                                                       ELSE ?2 || X'2F' || k.relative_path END AS BLOB)
-                 JOIN occurrences o ON o.location_id = l.id
-                 WHERE k.statement_id = ?1 AND k.relative_path IS NOT NULL
-                   AND (o.last_seq > ?3 OR o.ended_seq > ?3))",
-        )?
+        .prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM {AT_PATHS} AND (o.last_seq > ?3 OR o.ended_seq > ?3))"
+        ))?
         .query_row(params![statement, base, seq], |r| r.get(0))?)
+}
+
+/// What a publication after `seq` saw at the bundle's paths under `base`:
+/// per path, by path, the newest such occurrence's last observation and
+/// end (`last_seq`, `ended_seq`, `end_reason`).
+pub(crate) fn newer_at(
+    conn: &Connection,
+    statement: i64,
+    base: &[u8],
+    seq: i64,
+) -> Result<Vec<(Vec<u8>, i64, Option<i64>, Option<String>)>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT l.path, o.last_seq, o.ended_seq, o.end_reason FROM {AT_PATHS}
+           AND (o.last_seq > ?3 OR o.ended_seq > ?3)
+           AND o.id = (SELECT max(o2.id) FROM occurrences o2 WHERE o2.location_id = l.id
+                       AND (o2.last_seq > ?3 OR o2.ended_seq > ?3))
+         ORDER BY l.path"
+    ))?;
+    let rows = stmt.query_map(params![statement, base, seq], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether anything of the bundle is at `base` now: a current occurrence,
+/// in epoch `epoch`, at one of its paths.
+pub(crate) fn occurs_at(conn: &Connection, statement: i64, base: &[u8], epoch: i64) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM {AT_PATHS} AND o.epoch_id = ?3 AND o.ended_seq IS NULL)"
+        ))?
+        .query_row(params![statement, base, epoch], |r| r.get(0))?)
+}
+
+/// The paths a stored check left unresolved, relative to its base, with
+/// the reason for each, by path.
+pub(crate) fn unresolved_paths(conn: &Connection, scan_id: i64) -> Result<Vec<(String, Option<String>)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT json_extract(p.value, '$.path'), json_extract(p.value, '$.reason')
+         FROM bundle_checks c, json_each(c.report, '$.paths') p
+         WHERE c.scan_id = ?1 AND json_extract(p.value, '$.outcome') = 'unresolved'
+         ORDER BY 1",
+    )?;
+    let rows = stmt.query_map([scan_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn complete(conn: &Connection, s: Stored) -> Result<CheckDetail> {

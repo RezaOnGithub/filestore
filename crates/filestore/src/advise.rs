@@ -18,7 +18,7 @@ use crate::extract::{ExtractorRequest, Sniff, StreamExtractor};
 use crate::ids::{fmt_time, now_ms};
 use crate::query::{active_epoch, file_status};
 use crate::scan::{self, Operation, ScanRef, ScanRequest, Target, TargetKind};
-use crate::{Catalog, Error, Result, pathenc, thumbnail};
+use crate::{Catalog, Error, Result, bundles, pathenc, thumbnail};
 
 pub const ADVISOR_VERSION: u32 = 1;
 const EVIDENCE_LIMIT: usize = 200;
@@ -258,6 +258,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
     out.extend(plausible_only(&ctx));
     out.extend(overdue(&ctx));
     out.extend(thumbnail_backfill(&ctx)?);
+    out.extend(bundle_checks(&ctx, epoch)?);
     out.extend(lineage_successors(&ctx)?);
     out.extend(name_sequences(&ctx)?);
     out.sort_by_key(|s| s.priority);
@@ -745,6 +746,133 @@ fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
         evidence,
         ctx.seq,
     )))
+}
+
+/// Keeps bundle checks current. For each current bundle and each base where
+/// it was declared or checked: a bundle Check where a publication after
+/// its latest check there (or, without one, after its declaration)
+/// observed or ended a file at its paths; else a bundle Verify where that
+/// check is unresolved, unless nothing of the bundle is at the base any
+/// more. IMPLEMENTATION.md 1.11 gives the rules.
+fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
+    let conn = ctx.conn;
+    // Current bundles, each with the publication its declaration follows:
+    // the one its paths were resolved against, or for a statement that
+    // named every Blob, the last one before it was accepted.
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.public_id, s.base, s.submitter_name,
+                coalesce(s.evaluated_seq, (SELECT max(c.publication_seq) FROM scans c
+                                           WHERE c.publication_seq IS NOT NULL AND c.finished_at <= s.created_at), 0)
+         FROM link_statements s
+         WHERE s.is_bundle AND s.withdrawn_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)
+         ORDER BY s.id",
+    )?;
+    #[allow(clippy::type_complexity)]
+    let current: Vec<(i64, String, Option<Vec<u8>>, String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for (row, id, declared, submitter, declared_seq) in current {
+        let checks = bundles::latest_checks(conn, row)?;
+        let mut bases: Vec<(Vec<u8>, Option<&bundles::CheckSummary>)> = Vec::new();
+        if let Some(b) = &declared {
+            bases.push((b.clone(), checks.iter().find(|c| c.base == pathenc::encode(b))));
+        }
+        for c in &checks {
+            let b = pathenc::decode_relative(&c.base)?;
+            if declared.as_ref() != Some(&b) {
+                bases.push((b, Some(c)));
+            }
+        }
+        let short = &id[..id.len().min(13)];
+        for (base, check) in bases {
+            let shown = pathenc::encode(&base);
+            let at = format!("/{shown}");
+            let target = vec![Target {
+                path: shown.clone(),
+                kind: TargetKind::Dir,
+                depth: None,
+                compare_blob: None,
+            }];
+            let since = check.map_or(declared_seq, |c| c.publication_seq);
+            let newer = match check {
+                Some(c) => c.newer_evidence,
+                None => bundles::newer_evidence(conn, row, &base, since)?,
+            };
+            if newer {
+                let evidence = bundles::newer_at(conn, row, &base, since)?
+                    .into_iter()
+                    .map(|(path, last, ended, reason)| Evidence {
+                        path: pathenc::encode(&path),
+                        detail: match ended.filter(|e| *e > since) {
+                            Some(e) => format!("gone since publication #{e} ({})", reason.unwrap_or_default()),
+                            None => format!("observed in publication #{last}"),
+                        },
+                    })
+                    .collect();
+                let reason = match check {
+                    Some(_) => format!(
+                        "Scans published after the latest check of this bundle at {at} (publication #{since}) observed or ended files at its paths there, so that check may be out of date. Bundle by {submitter}."
+                    ),
+                    None => format!(
+                        "Scans published after this bundle was declared (publication #{since}) observed or ended files at its paths under {at}, where it was declared and never checked. Bundle by {submitter}."
+                    ),
+                };
+                out.push(make(
+                    "bundle-checks",
+                    5,
+                    format!("Check the bundle {short} at {at}: newer evidence since its {}", if check.is_some() { "latest check" } else { "declaration" }),
+                    &reason,
+                    "Newer evidence says only that a later scan saw the bundle's files there, not that anything changed: an Inventory that found everything as before counts too. A Check samples files over 1 MiB, which then match only plausibly.",
+                    &format!("Records the bundle's state at {at} as of now, with the paths that changed or are missing and the files it does not list."),
+                    Action::Scan {
+                        operation: Operation::Check,
+                        targets: target,
+                        extractors: Vec::new(),
+                        bundle: Some(id.clone()),
+                    },
+                    evidence,
+                    ctx.seq,
+                ));
+                continue;
+            }
+            let Some(c) = check.filter(|c| c.state == "unresolved") else { continue };
+            // Nothing of the bundle is here any more, and a check since has
+            // found nothing (a base that is gone cannot be listed, so its
+            // paths are unresolved, not missing): no scan can decide more.
+            if !bundles::occurs_at(conn, row, &base, epoch)? {
+                continue;
+            }
+            let evidence = bundles::unresolved_paths(conn, c.scan)?
+                .into_iter()
+                .map(|(rel, reason)| Evidence {
+                    path: if shown.is_empty() { rel } else { format!("{shown}/{rel}") },
+                    detail: reason.unwrap_or_else(|| "unresolved".into()),
+                })
+                .collect();
+            out.push(make(
+                "bundle-checks",
+                5,
+                format!("Verify the bundle {short} at {at}: its latest check is unresolved"),
+                &format!(
+                    "The latest check of this bundle at {at} (scan #{}) could not decide every path: a read failed or was unstable, a location could not be confirmed, or a directory was not listed usably. Nothing was found changed or missing. Bundle by {submitter}.",
+                    c.scan
+                ),
+                "A Verify reads every file of the bundle in full. A file that cannot be read, for lack of access for example, stays unresolved until that is fixed.",
+                &format!("Establishes the bundle's state at {at}: intact, or damaged with the paths that changed or are missing."),
+                Action::Scan {
+                    operation: Operation::Verify,
+                    targets: target,
+                    extractors: Vec::new(),
+                    bundle: Some(id.clone()),
+                },
+                evidence,
+                ctx.seq,
+            ));
+        }
+    }
+    Ok(out)
 }
 
 /// Ended occurrences whose inode now appears at another location.
