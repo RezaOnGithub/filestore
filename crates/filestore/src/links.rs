@@ -51,6 +51,8 @@ pub struct Failure {
     /// `modified_since_verification`, `content_contradicted`,
     /// `evidence_unresolved`, `observation_too_old`.
     pub reason: String,
+    /// The line's `path` as it was given, when it gives one as a string.
+    pub path: Option<String>,
     pub message: String,
 }
 
@@ -133,6 +135,7 @@ impl Failures {
         self.0.push(Failure {
             line,
             reason: reason.into(),
+            path: None,
             message: message.into(),
         });
     }
@@ -246,7 +249,10 @@ fn parse_header(text: &str, f: &mut Failures) -> Header {
     h
 }
 
-fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures) -> Option<(Line, Value)> {
+/// Each line's `path` as given, for its failures.
+type GivenPaths = HashMap<usize, String>;
+
+fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures, given: &mut GivenPaths) -> Option<(Line, Value)> {
     let before = f.0.len();
     let value: Value = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -263,6 +269,9 @@ fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures) -> Option
         f.add(number, "invalid", "the line is not a JSON object");
         return None;
     };
+    if let Some(p) = obj.get("path").and_then(Value::as_str) {
+        given.insert(number, p.to_string());
+    }
     let unknown = unknown_members(obj, &LINE_MEMBERS);
     if !unknown.is_empty() {
         f.add(number, "invalid", format!("unknown members: {}", unknown.join(", ")));
@@ -471,9 +480,10 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     let mut parsed: Vec<Line> = Vec::new();
     let mut seen_lines: HashMap<String, usize> = HashMap::new();
     let mut seen_paths: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut given = GivenPaths::new();
     for (i, text) in lines.iter().enumerate().skip(1) {
         let number = i + 1;
-        let Some((line, value)) = parse_line(number, text, &h, &mut f) else { continue };
+        let Some((line, value)) = parse_line(number, text, &h, &mut f, &mut given) else { continue };
         if let Some(first) = seen_lines.insert(value.to_string(), number) {
             f.add(number, "invalid", format!("a duplicate of line {first}"));
             seen_lines.insert(value.to_string(), first);
@@ -577,6 +587,9 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     }
     if !f.0.is_empty() {
         f.0.sort_by_key(|x| x.line);
+        for x in f.0.iter_mut() {
+            x.path = given.get(&x.line).cloned();
+        }
         return Ok(Submission::Rejected(f.0));
     }
 

@@ -3,8 +3,9 @@
 //!
 //! Every response that is not 2xx has the body `{"error": "<message>"}`:
 //! handler errors, input the extractors reject, unknown routes, wrong
-//! methods, and (from `auth.rs`) a missing token. doc/API.md lists the
-//! status codes.
+//! methods, and (from `auth.rs`) a missing token. The one extension is a
+//! rejected link statement, whose 400 also lists its `failures`.
+//! doc/API.md lists the status codes.
 
 use axum::Router;
 use axum::body::Bytes;
@@ -28,6 +29,8 @@ use crate::worker::Handle;
 pub struct ApiError {
     status: StatusCode,
     message: String,
+    /// A rejected link statement's failing lines, beside the message.
+    failures: Option<Value>,
 }
 
 impl ApiError {
@@ -35,6 +38,7 @@ impl ApiError {
         ApiError {
             status,
             message: message.into(),
+            failures: None,
         }
     }
 }
@@ -42,12 +46,19 @@ impl ApiError {
 impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
         let status = match &e {
-            Error::Invalid(_) => StatusCode::BAD_REQUEST,
+            Error::Invalid(_) | Error::Rejected(_) => StatusCode::BAD_REQUEST,
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        ApiError::new(status, e.to_string())
+        let failures = match &e {
+            Error::Rejected(f) => serde_json::to_value(f).ok(),
+            _ => None,
+        };
+        ApiError {
+            failures,
+            ..ApiError::new(status, e.to_string())
+        }
     }
 }
 
@@ -78,7 +89,11 @@ impl From<PathRejection> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({"error": self.message}))).into_response()
+        let body = match self.failures {
+            None => json!({"error": self.message}),
+            Some(failures) => json!({"error": self.message, "failures": failures}),
+        };
+        (self.status, Json(body)).into_response()
     }
 }
 
@@ -629,7 +644,7 @@ async fn submit_statement(
             let (v, fresh) = ledger::run(&w.cat, q.request_id.as_deref(), "submit_link_statement", &payload, |cat| {
                 match links::submit(&cat.conn, &text)? {
                     Submission::Accepted(a) => Ok(a),
-                    Submission::Rejected(f) => Err(Error::Invalid(links::rejection_message(&f))),
+                    Submission::Rejected(f) => Err(Error::Rejected(f)),
                 }
             })?;
             if fresh {

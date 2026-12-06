@@ -26,6 +26,17 @@ fn submit(srv: &Server, path: &str, body: &str) -> common::Resp {
     srv.authed("POST", path).header("content-type", "application/jsonl").body(body).send()
 }
 
+/// A rejected statement's 400: the error shape with `failures` beside
+/// `error`, and nothing else. Returns both.
+fn rejection(r: common::Resp) -> (String, Value) {
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    let v = r.json();
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys, vec!["error", "failures"], "{v}");
+    (v["error"].as_str().unwrap().to_owned(), v["failures"].clone())
+}
+
 fn declare(srv: &Server) -> Value {
     let r = submit(srv, "/api/link-statements", &jsonl(&[header("docs"), json!({"path": "a.txt", "role": "first"}), json!({"path": "b.txt"})]));
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -96,15 +107,32 @@ fn a_rejected_statement_is_an_error_and_records_nothing() {
     let srv = Server::start(&s);
     scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
     scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}]}));
-    let body = jsonl(&[header("docs"), json!({"path": "a.txt"}), json!({"path": "missing.txt"}), json!({"path": "b.txt", "size": 6})]);
-    let msg = submit(&srv, "/api/link-statements", &body).assert_error(StatusCode::BAD_REQUEST);
+    let body = jsonl(&[
+        header("docs"),
+        json!({"path": "a.txt"}),
+        json!({"path": "missing; line 9: x.txt"}),
+        json!({"path": "b.txt", "size": 6}),
+    ]);
+    let (msg, failures) = rejection(submit(&srv, "/api/link-statements", &body));
     assert!(msg.starts_with("the statement was rejected and nothing was recorded; 2 lines failed:"), "{msg}");
-    assert!(msg.contains("line 3: location_unknown: there is no current occurrence at docs/missing.txt"), "{msg}");
     assert!(msg.contains("line 4: invalid: unknown members: size"), "{msg}");
-    // c.txt was never verified.
-    let body = jsonl(&[header(""), json!({"path": "c.txt"})]);
-    let msg = submit(&srv, "/api/link-statements", &body).assert_error(StatusCode::BAD_REQUEST);
+    // A path may hold `; ` and `: `: `failures` keeps every line apart.
+    assert_eq!(
+        failures,
+        json!([
+            {"line": 3, "reason": "location_unknown", "path": "missing; line 9: x.txt",
+             "message": "there is no current occurrence at docs/missing; line 9: x.txt"},
+            {"line": 4, "reason": "invalid", "path": "b.txt", "message": "unknown members: size"},
+        ])
+    );
+    // c.txt was never verified; a header failure has no path.
+    let mut bad_header = header("");
+    bad_header["colour"] = json!("red");
+    let body = jsonl(&[bad_header, json!({"path": "c.txt"})]);
+    let (msg, failures) = rejection(submit(&srv, "/api/link-statements", &body));
     assert!(msg.contains("line 2: occurrence_unidentified"), "{msg}");
+    assert_eq!(failures[0], json!({"line": 1, "reason": "invalid", "path": null, "message": "unknown header members: colour"}));
+    assert_eq!((failures[1]["line"].as_i64(), failures[1]["path"].as_str()), (Some(2), Some("c.txt")));
     assert_eq!(srv.get_json("/api/link-statements?history=true"), json!([]));
     assert_eq!(srv.get_json("/api/history"), json!([]));
 
@@ -153,7 +181,7 @@ fn a_retried_statement_returns_the_stored_result() {
     assert!(msg.contains("already used"), "{msg}");
     // A rejected statement records no result: its retry runs anew.
     let bad = jsonl(&[header("docs"), json!({"path": "nope.txt"})]);
-    submit(&srv, "/api/link-statements?request_id=r-2", &bad).assert_error(StatusCode::BAD_REQUEST);
+    rejection(submit(&srv, "/api/link-statements?request_id=r-2", &bad));
     let r = submit(&srv, "/api/link-statements?request_id=r-2", &other);
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }

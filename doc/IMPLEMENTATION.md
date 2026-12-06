@@ -791,8 +791,10 @@ ID suffices.
   every rule of §12.2 and §12.3, looks up the Blobs and the replaced
   statement, and resolves paths, collecting every failure with its line;
   any failure rejects the statement before anything is written. The core
-  returns the failures structured, as the CLI prints them; the API, whose
-  error shape is a message, lists them in it, on one line. Duplicate
+  returns the failures structured, as the CLI prints them; the API's 400
+  lists them in its message, on one line, and as data in `failures`
+  beside it (each with its line, reason, the line's `path` as given, and
+  the explanation), since a path can hold the separators of the message. Duplicate
   lines are lines equal as JSON objects. A statement needs at least one
   line after its header, and in a bundle a path names a file, so it is
   not empty and no other line's path lies below it: such a bundle could
@@ -1006,8 +1008,9 @@ not replace the status, so last-known evidence stays visible.
   best-effort, and 2.4 lists where the token can be read and the known
   limit of a stable token.
 * **Errors.** Every non-2xx response under `/api` has the body
-  `{"error": "<message>"}` and `content-type: application/json`. Handler
-  errors map `Invalid` → 400, `NotFound` → 404, `Conflict` → 409
+  `{"error": "<message>"}` and `content-type: application/json`; the one
+  extension is a rejected link statement's 400, which adds `failures`
+  (1.17). Handler errors map `Invalid` and `Rejected` → 400, `NotFound` → 404, `Conflict` → 409
   (including stale suggestions and reused request IDs), everything else →
   500. Input that Axum's extractors reject keeps Axum's message: a body,
   query string, or path parameter that cannot be parsed or has the wrong

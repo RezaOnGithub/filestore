@@ -106,7 +106,10 @@ Every response under `/api` that is not 2xx has
 {"error": "<message>"}
 ```
 
-The message is meant for people; do not parse it.
+The message is meant for people; do not parse it. The one extension of
+this shape: the 400 of a rejected
+[link statement](#post-apilink-statements) also has `failures`, the
+failing lines as data.
 
 | Status | When |
 | --- | --- |
@@ -1239,12 +1242,22 @@ Response for an accepted statement:
 | `evaluated_seq` | integer \| null | The publication its paths were resolved against; null when no line was resolved. |
 | `replaces` | string \| null | |
 
-A rejected statement is 400, with a message that lists every failing
-line, one after another: `the statement was rejected and nothing was
-recorded; N line(s) failed: line L: <reason>: <explanation>; …`, where
-`L` counts from 1, the header, and `<reason>` is a
-[failure reason](#statement-failure-reasons). 415 for another content
-type, 413 for a larger body.
+A rejected statement is 400, and its body extends the
+[error shape](#errors) with `failures`:
+
+```json
+{"error": "the statement was rejected and nothing was recorded; N line(s) failed: line L: <reason>: <explanation>; …",
+ "failures": [{"line": L, "reason": "<reason>", "path": "<path>" | null, "message": "<explanation>"}, …]}
+```
+
+`error` lists every failing line for people. `failures` lists them for
+programs, in line order, one object per failure (a line can fail for
+more than one reason): `line` counts from 1, the header; `reason` is a
+[failure reason](#statement-failure-reasons); `path` is the line's `path`
+as it was given, or null when the line gives none as a string (the
+header never does); `message` explains it. Use `failures`, not `error`:
+a path can hold `; ` or `: `. 415 for another content type, 413 for a
+larger body.
 
 #### `GET /api/link-statements`
 
