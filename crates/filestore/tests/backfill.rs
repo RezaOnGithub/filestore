@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use common::{Env, dir, env, fake_tool_set, fake_tools, fake_tools_in, file, image, png, thumbnail};
 use filestore::advise::{self, Action, Suggestion};
@@ -266,6 +267,30 @@ fn the_most_recent_attempt_decides() {
     (x.magick, x.pdftoppm, x.ffmpeg, x.ffprobe) = (one.join("magick"), one.join("pdftoppm"), one.join("ffmpeg"), one.join("ffprobe"));
     e.verify_extracting(vec![file("b.png")], thumbnail());
     assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["a.png"]);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_file_whose_last_read_failed_is_not_proposed() {
+    let mut e = env();
+    working_tools(&mut e);
+    e.write("ok.png", &image(1));
+    e.write("d/a.png", &image(2));
+    e.verify_extracting(vec![file("ok.png")], thumbnail());
+    e.scan(Operation::Verify, vec![file("d/a.png")]);
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["d/a.png"]);
+
+    // The next Verify cannot open it: its directory cannot be searched.
+    let d = e.root.join("d");
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o600)).unwrap();
+    e.scan(Operation::Verify, vec![file("d/a.png")]);
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+    let s = e.state("d/a.png").unwrap();
+    assert_eq!((s.content.as_str(), s.modified, s.issue.as_deref()), ("verified", false, Some("open_failed")), "{s:?}");
+    assert!(backfill(&e).is_none(), "its last read failed");
+
+    e.scan(Operation::Verify, vec![file("d/a.png")]);
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["d/a.png"]);
     e.assert_rebuild_matches();
 }
 
