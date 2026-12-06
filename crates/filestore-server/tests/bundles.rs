@@ -354,6 +354,8 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     ] {
         srv.authed("GET", &format!("/api/files?{q}")).send().assert_error(status);
     }
+    let msg = srv.authed("GET", "/api/files?path=nowhere").send().assert_error(StatusCode::NOT_FOUND);
+    assert_eq!(msg, "not found: current directory \"nowhere\"");
     srv.request("GET", "/api/files?path=docs").send().assert_error(StatusCode::UNAUTHORIZED);
 }
 

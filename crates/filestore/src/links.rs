@@ -1211,7 +1211,7 @@ pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesB
         .optional()?;
     let shown = pathenc::encode(&base);
     let Some((kind, boundary, unlisted, stale)) = dir else {
-        return Err(Error::NotFound(format!("no current directory at {shown:?}")));
+        return Err(Error::NotFound(format!("current directory {shown:?}")));
     };
     if kind.as_deref() != Some("dir") {
         return Err(Error::Invalid(format!("{shown} is not a directory")));
