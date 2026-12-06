@@ -1254,9 +1254,10 @@ field was added.
 * **Statements and bundles.** `tests/comparison.rs` covers a requested
   comparison Blob, `tests/report.rs` the expected-tree report outcome by
   outcome, `tests/links.rs` statement validation, path resolution,
-  replacement, withdrawal, and immutability, and `tests/bundles.rs`
-  bundle checks and their states, Q13's and Q14's acceptance cases that
-  need no manifest among them.
+  replacement, withdrawal, and immutability, `tests/bundles.rs` bundle
+  checks and their states, Q13's and Q14's acceptance cases that need no
+  manifest among them, and `tests/bundle_advisor.rs` the bundle advisor
+  rule by rule.
 * **Extractors.** `tests/extract.rs` covers extractor selection and the
   thumbnail extractor with shell scripts standing in for its tools (call
   site, stability, skipping, deadline, conflicts, a missing tool, failed
@@ -1272,8 +1273,9 @@ field was added.
   `routes.rs` the behaviour of single routes, `artifacts.rs` thumbnails
   through the API and the CLI (with ImageMagick: views, the artifact
   route, the backfill suggestion, and the override routes), `bundles.rs`
-  statements, bundle checks, and links through the API and `filestore
-  link`, and `web.rs` serving the UI with `--web`.
+  statements, bundle checks, links, the files below a directory, and
+  the bundle advisor's suggestion through the API and `filestore link`,
+  and `web.rs` serving the UI with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption; then thumbnails:
