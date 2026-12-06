@@ -866,7 +866,11 @@ ID suffices.
   publication transaction by `project::apply_scan`, has no triggers, and
   is deleted and recomputed by `project::rebuild` (1.8). A scan that is
   not published has none. Views show the latest check at each base, by
-  publication sequence.
+  publication sequence. Scans that do not name the bundle never update
+  it, so every view of a check adds `newer_evidence`, computed when read
+  and never stored: whether a later publication observed, or ended, an
+  occurrence at one of the bundle's paths under the base. It says that
+  the check may be out of date, not what changed.
 * **Where a bundle occurs.** §12.2 marks the links of "a bundle that
   occurs at the file's Location" without saying when a bundle occurs at a
   directory. The location view marks a bundle's link when the file sits

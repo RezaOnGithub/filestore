@@ -143,6 +143,10 @@ pub struct CheckSummary {
     /// `intact`, `plausibly_intact`, `damaged`, or `unresolved`.
     pub state: String,
     pub counts: Value,
+    /// Computed when read, not stored: a publication after this check's
+    /// observed, or ended, an occurrence at one of the bundle's paths under
+    /// the base, so the check may be out of date (`newer_evidence`).
+    pub newer_evidence: bool,
 }
 
 /// A check with its report.
@@ -157,63 +161,102 @@ pub struct CheckDetail {
 }
 
 const CHECK_SELECT: &str = "SELECT c.scan_id, s.operation, c.base, c.publication_seq, s.finished_at, c.state, c.report,
-        l.public_id
+        l.public_id, c.statement_id
     FROM bundle_checks c JOIN scans s ON s.id = c.scan_id JOIN link_statements l ON l.id = c.statement_id";
 
-fn check_row(r: &rusqlite::Row) -> rusqlite::Result<CheckDetail> {
+/// A check as stored, with what `newer_evidence` needs.
+struct Stored {
+    detail: CheckDetail,
+    statement: i64,
+    base: Vec<u8>,
+}
+
+fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
     let report: Value = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null);
-    Ok(CheckDetail {
-        statement: r.get(7)?,
-        summary: CheckSummary {
-            scan: r.get(0)?,
-            operation: r.get(1)?,
-            base: pathenc::encode(&r.get::<_, Vec<u8>>(2)?),
-            publication_seq: r.get(3)?,
-            checked_at: r.get(4)?,
-            state: r.get(5)?,
-            counts: report["counts"].clone(),
+    let base: Vec<u8> = r.get(2)?;
+    Ok(Stored {
+        detail: CheckDetail {
+            statement: r.get(7)?,
+            summary: CheckSummary {
+                scan: r.get(0)?,
+                operation: r.get(1)?,
+                base: pathenc::encode(&base),
+                publication_seq: r.get(3)?,
+                checked_at: r.get(4)?,
+                state: r.get(5)?,
+                counts: report["counts"].clone(),
+                newer_evidence: false,
+            },
+            report,
         },
-        report,
+        statement: r.get(8)?,
+        base,
     })
+}
+
+/// Whether a publication after `seq` observed, or ended, an occurrence at
+/// one of the bundle's paths under `base`, in any epoch. The bundle check
+/// at `seq` may then be out of date; nothing says how.
+fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<bool> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
+                        WHERE l.path = ?1 AND (o.last_seq > ?2 OR o.ended_seq > ?2))",
+    )?;
+    for x in expected(conn, statement)? {
+        if stmt.query_row(params![pathenc::join(base, &x.path), seq], |r| r.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn complete(conn: &Connection, s: Stored) -> Result<CheckDetail> {
+    let mut d = s.detail;
+    d.summary.newer_evidence = newer_evidence(conn, s.statement, &s.base, d.summary.publication_seq)?;
+    Ok(d)
 }
 
 /// The latest check of a bundle (a statement row ID) at each base where it
 /// was checked, by base.
 pub fn latest_checks(conn: &Connection, statement: i64) -> Result<Vec<CheckSummary>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "{CHECK_SELECT} WHERE c.statement_id = ?1
-           AND c.publication_seq = (SELECT max(d.publication_seq) FROM bundle_checks d
-                                    WHERE d.statement_id = c.statement_id AND d.base = c.base)
-         ORDER BY c.base"
-    ))?;
-    let rows = stmt.query_map([statement], check_row)?;
-    Ok(rows.map(|r| r.map(|c| c.summary)).collect::<rusqlite::Result<_>>()?)
+    let stored: Vec<Stored> = conn
+        .prepare_cached(&format!(
+            "{CHECK_SELECT} WHERE c.statement_id = ?1
+               AND c.publication_seq = (SELECT max(d.publication_seq) FROM bundle_checks d
+                                        WHERE d.statement_id = c.statement_id AND d.base = c.base)
+             ORDER BY c.base"
+        ))?
+        .query_map([statement], check_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    stored.into_iter().map(|s| Ok(complete(conn, s)?.summary)).collect()
 }
 
 /// The latest check of a bundle at one base, if any.
 pub fn latest_check_at(conn: &Connection, statement: i64, base: &[u8]) -> Result<Option<CheckSummary>> {
-    Ok(conn
+    let stored = conn
         .prepare_cached(&format!(
             "{CHECK_SELECT} WHERE c.statement_id = ?1 AND c.base = ?2 ORDER BY c.publication_seq DESC LIMIT 1"
         ))?
         .query_row(params![statement, base], check_row)
-        .optional()?
-        .map(|c| c.summary))
+        .optional()?;
+    stored.map(|s| Ok(complete(conn, s)?.summary)).transpose()
 }
 
 /// The bundle check of scan `scan_id`, with its report.
 pub fn check_detail(conn: &Connection, scan_id: i64) -> Result<CheckDetail> {
-    conn.query_row(&format!("{CHECK_SELECT} WHERE c.scan_id = ?1"), [scan_id], check_row)
+    let stored = conn
+        .query_row(&format!("{CHECK_SELECT} WHERE c.scan_id = ?1"), [scan_id], check_row)
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("bundle check of scan #{scan_id}")))
+        .ok_or_else(|| Error::NotFound(format!("bundle check of scan #{scan_id}")))?;
+    complete(conn, stored)
 }
 
 /// The bundle check of scan `scan_id`, without its report; none for a scan
 /// that named no bundle or was not published.
 pub fn check_of_scan(conn: &Connection, scan_id: i64) -> Result<Option<CheckSummary>> {
-    Ok(conn
+    let stored = conn
         .prepare_cached(&format!("{CHECK_SELECT} WHERE c.scan_id = ?1"))?
         .query_row([scan_id], check_row)
-        .optional()?
-        .map(|c| c.summary))
+        .optional()?;
+    stored.map(|s| Ok(complete(conn, s)?.summary)).transpose()
 }

@@ -375,3 +375,52 @@ fn a_bundle_found_damaged_by_a_full_read_is_not_made_plausible_by_a_sample() {
     assert!(p["reason"].as_str().unwrap().contains("verified as other content and has not changed since"), "{p}");
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn a_check_says_when_newer_evidence_exists_at_its_paths() {
+    let e = env();
+    crab(&e, "c");
+    e.write("elsewhere/x.txt", b"x");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "c", &CRAB);
+    let row = statement_row(&e, &stmt);
+    let newer = |e: &Env| -> bool {
+        let latest = bundles::latest_checks(&e.cat.conn, row).unwrap();
+        let at = bundles::latest_check_at(&e.cat.conn, row, b"c").unwrap().unwrap();
+        let by_scan = bundles::check_of_scan(&e.cat.conn, at.scan).unwrap().unwrap();
+        assert_eq!((latest[0].newer_evidence, by_scan.newer_evidence), (at.newer_evidence, at.newer_evidence));
+        at.newer_evidence
+    };
+    let (_, c) = check(&e, Operation::Verify, &stmt, "c");
+    assert!(!c.summary.newer_evidence);
+    assert!(!newer(&e), "nothing after the check");
+    e.scan(Operation::Inventory, vec![dir("elsewhere", None)]);
+    assert!(!newer(&e), "a scan that observed none of the bundle's paths");
+
+    // A plain Inventory of the base observes its files again.
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert!(newer(&e));
+    assert_eq!(bundles::latest_checks(&e.cat.conn, row).unwrap()[0].state, "intact", "what is stored is unchanged");
+    // A new bundle check is the latest again.
+    let (_, c) = check(&e, Operation::Check, &stmt, "c");
+    assert!(!c.summary.newer_evidence && !newer(&e));
+    // A plain Check of one listed file, which finds it changed.
+    let mut mp4 = big(1, BIG);
+    mp4[0] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("c/crab.mp4"), &mp4).unwrap();
+    e.scan(Operation::Check, vec![file("c/crab.mp4")]);
+    assert!(newer(&e));
+    let at = bundles::latest_check_at(&e.cat.conn, row, b"c").unwrap().unwrap();
+    assert_eq!(at.state, "plausibly_intact", "the stored check is what it was");
+    // The location view gives the same check, flag included.
+    let loc = filestore::query::location_detail(&e.cat, "c/crab_meta.xml").unwrap();
+    assert!(loc.links[0].check.as_ref().unwrap().newer_evidence);
+    // A file that ends counts too: after a new check, delete one.
+    check(&e, Operation::Check, &stmt, "c");
+    assert!(!newer(&e));
+    fs::remove_file(e.root.join("c/__ia_thumb.jpg")).unwrap();
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert!(newer(&e), "an occurrence ended after the check");
+    e.assert_rebuild_matches();
+}

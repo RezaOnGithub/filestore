@@ -488,6 +488,7 @@ A bundle's state at a base directory, as one scan found it (see
 | `checked_at` | integer \| null | When the scan finished. |
 | `state` | string | A [bundle state](#bundle-states). |
 | `counts` | object | Integers: `expected`, `verified_match`, `sample_match`, `changed`, `missing`, `unresolved` (the expected paths by [outcome](#report-outcomes)), and `added`. |
+| `newer_evidence` | boolean | Computed when the check is read, never stored: true when a publication after `publication_seq` observed an occurrence at one of the bundle's paths under `base`, or ended one there, in any epoch. A later scan has then seen something at the bundle's files, so the check may be out of date; it does not say what changed, or whether anything did (an Inventory that found everything as before sets it too). It does not count a read that failed before it observed the file, or what a later scan saw at paths the bundle does not list, such as an added file. A newer bundle check at the base is the remedy, and its own `newer_evidence` starts false. |
 
 ## Enumerations
 
@@ -814,7 +815,7 @@ recorded nothing at that path.
 | `events` | object[] | Evidence about this path, newest first: `{at, order, scan, operation, published, outcome, kind, summary, ok}`. `kind` is `observation`, `listing`, or `read`; `scan` the scan ID; `order` the event order within it; `published` whether that scan was published; `outcome` its outcome (null while it runs); `summary` a sentence; `ok` whether the evidence is good (null for a comparison without a baseline). |
 | `same_inode` | object[] | Other paths with the same inode and kind in the active epoch, "not proof" of identity: `{path, status, present, ended_at}`, `status` being the content state (`verified`, `plausible`, `changed`, `unidentified`) or `gone`. |
 | `revisions` | RevisionRef[] | Revisions of the current Blob, when `current.status` is `verified`. |
-| `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"). |
+| `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null when there is none, in particular when the link applies only because the bundle was declared there and was never checked there: no state is claimed then. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"). |
 
 #### `GET /api/search`
 
@@ -1309,6 +1310,9 @@ published (failed, cancelled before it started) has no check.
 
 `GET /api/scans/{id}` gives a scan's `bundle_check`; the latest check of
 a bundle at each base is in [its statement](#get-apilink-statementsid).
+A scan that does not name the bundle never changes a stored check, even
+when it finds one of its files changed; a check's `newer_evidence` says
+that a later scan has seen the bundle's files since.
 
 #### `GET /api/bundle-checks/{scan}`
 
