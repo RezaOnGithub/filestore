@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "./api";
+import { DeclareBundleDialog } from "./bundleDialogs";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
@@ -10,7 +11,7 @@ import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips, ThumbnailT
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
   const loc = useApi(() => api.location(path), [path]);
-  const [dialog, setDialog] = useState<null | "tag" | "lineage">(null);
+  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle">(null);
   if (!loc.data) return loc.error ? <ErrorBox error={loc.error} /> : <Loading what="evidence" />;
   const d = loc.data;
   const e: Entry | undefined = d.current ?? d.occurrences[0];
@@ -48,6 +49,11 @@ export function Detail({ path }: { path: string }) {
         <button onClick={() => runScan("check", [isDir ? { ...target, depth: null } : target])} title="Sampled comparison against known content">
           Check
         </button>
+        {isDir && e.present && (
+          <button onClick={() => setDialog("bundle")} title="Declare this directory a bundle: fix every file below it with the content verified there">
+            Declare bundle…
+          </button>
+        )}
       </div>
 
       <table className="facts">
@@ -258,6 +264,7 @@ export function Detail({ path }: { path: string }) {
       </div>
       {dialog === "tag" && <TagDialog targets={[{ kind: "blob", id: e.blob!, label: e.name }]} onClose={() => setDialog(null)} />}
       {dialog === "lineage" && <LineageDialog items={[{ blob: e.blob!, path, name: e.name }]} onClose={() => setDialog(null)} />}
+      {dialog === "bundle" && <DeclareBundleDialog path={path} onClose={() => setDialog(null)} />}
     </div>
   );
 }

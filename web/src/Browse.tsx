@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "./api";
+import { DeclareBundleDialog } from "./bundleDialogs";
 import { Detail } from "./Detail";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
@@ -88,7 +89,7 @@ function DirPane() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [scope, setScope] = useState<"tree" | "dir">("tree");
-  const [dialog, setDialog] = useState<null | "tag" | "lineage">(null);
+  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle">(null);
   const [thumbColumn, setThumbColumn] = useState(() => loadFlag(THUMB_COLUMN));
 
   const all = useMemo(() => [...(view.data?.entries ?? []), ...(view.data?.history ?? [])], [view.data]);
@@ -221,6 +222,11 @@ function DirPane() {
             <option value="tree">this directory and below</option>
             <option value="dir">this directory only</option>
           </select>
+          {d.dir && (
+            <button onClick={() => setDialog("bundle")} title="Declare this directory a bundle: fix every file below it with the content verified there">
+              Declare bundle…
+            </button>
+          )}
         </span>
         <span className="group">
           <input placeholder="Filter names…" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -367,6 +373,7 @@ function DirPane() {
       {dialog === "lineage" && (
         <LineageDialog items={selEntries.map((e) => ({ blob: e.blob!, path: e.path, name: e.name }))} onClose={() => setDialog(null)} />
       )}
+      {dialog === "bundle" && <DeclareBundleDialog path={nav.path} onClose={() => setDialog(null)} />}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import type {
   DirView,
   Entry,
   ExtractorRequest,
+  FilesBelow,
   Hierarchy,
   LineageSummary,
   LineageView,
@@ -16,6 +17,7 @@ import type {
   ServerStatus,
   Statement,
   StatementDetail,
+  StatementFailure,
   Suggestion,
   TagTargets,
   Target,
@@ -24,9 +26,18 @@ import type {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The error body, `{"error": …}`, with any extension (a rejected statement's `failures`). */
+  data: Record<string, unknown> | null;
+  constructor(status: number, message: string, data: Record<string, unknown> | null = null) {
     super(message);
     this.status = status;
+    this.data = data;
+  }
+
+  /** A rejected link statement's failing lines (the first 1,000) and their total. */
+  get failures(): { failures: StatementFailure[]; total: number } | null {
+    const f = this.data?.failures;
+    return Array.isArray(f) ? { failures: f as StatementFailure[], total: Number(this.data?.failures_total ?? f.length) } : null;
   }
 }
 
@@ -98,8 +109,14 @@ export function onUnauthorized(f: () => void) {
   unauthorized = f;
 }
 
+/** A body that is not JSON: its bytes and media type. */
+interface RawBody {
+  body: Blob;
+  type: string;
+}
+
 /** Send a request with the stored token. */
-async function send(method: string, url: string, body?: unknown): Promise<Response> {
+async function send(method: string, url: string, body?: unknown, raw?: RawBody): Promise<Response> {
   let headers: Headers;
   try {
     headers = authHeaders(token());
@@ -109,7 +126,10 @@ async function send(method: string, url: string, body?: unknown): Promise<Respon
     throw new ApiError(401, "the stored access token cannot be used");
   }
   const init: RequestInit = { method, headers };
-  if (body !== undefined) {
+  if (raw) {
+    init.body = raw.body;
+    headers.set("content-type", raw.type);
+  } else if (body !== undefined) {
     init.body = JSON.stringify(body);
     headers.set("content-type", "application/json");
   }
@@ -125,11 +145,11 @@ async function send(method: string, url: string, body?: unknown): Promise<Respon
   return res;
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await send(method, url, body);
+async function request<T>(method: string, url: string, body?: unknown, raw?: RawBody): Promise<T> {
+  const res = await send(method, url, body, raw);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data);
   return data as T;
 }
 
@@ -212,8 +232,26 @@ export const api = {
     request<object>("PATCH", `/api/revisions/${id}`, patch),
   removeRevision: (id: string) => request<object>("DELETE", `/api/revisions/${id}`),
   history: () => request<OpView[]>("GET", "/api/history"),
+  /** Every current file below directory `path`, and whether a statement could name it by path. */
+  files: (path: string) => request<FilesBelow>("GET", `/api/files?${q({ path })}`),
   statements: (history: boolean) => request<Statement[]>("GET", `/api/link-statements?${q({ history })}`),
   statement: (id: string) => request<StatementDetail>("GET", `/api/link-statements/${encodeURIComponent(id)}`),
+  /**
+   * Submit a link statement: the header, then one line per link, as JSON
+   * Lines. The body is built from one part per line, never one long string.
+   * A rejection is an ApiError whose `failures` lists the failing lines.
+   */
+  submitStatement: (header: object, lines: object[]) => {
+    const parts = [`${JSON.stringify(header)}\n`];
+    for (const l of lines) parts.push(`${JSON.stringify(l)}\n`);
+    const body = new Blob(parts, { type: "application/jsonl" });
+    return request<{ id: string; op: string; bundle: boolean; links: number; evaluated_seq: number | null; replaces: string | null }>(
+      "POST",
+      `/api/link-statements?${q({ request_id: rid() })}`,
+      undefined,
+      { body, type: "application/jsonl" },
+    );
+  },
   withdrawStatement: (id: string) => request<object>("POST", `/api/link-statements/${encodeURIComponent(id)}/withdraw`),
   bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),

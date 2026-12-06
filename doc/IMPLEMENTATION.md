@@ -1124,6 +1124,24 @@ not replace the status, so last-known evidence stays visible.
   for the rows on screen (an `IntersectionObserver`) and are let go when
   their rows scroll away, so a directory of 20,000 images holds only what
   is shown.
+* **Declaring a bundle** (`web/src/bundleDialogs.tsx`). *Declare
+  bundle…*, on the directory shown in Browse and on a directory in the
+  detail pane, asks `GET /api/files` for every file below it and says how
+  many the bundle will hold and how many would not resolve, by reason,
+  with the paths; also the directories below whose contents are not
+  established, and the entries that are not regular files. While any
+  file would not resolve, or a directory below is unlisted or stale, it
+  offers a Verify of the directory (unlimited depth) and does not
+  submit; the list follows the catalog, so it shows the result once the
+  Verify is published. Otherwise it submits a statement with
+  `bundle: true`, the directory as `base`, and one `path` line per file,
+  as a `Blob` built from one part per line. The UI names itself as the
+  submitter: `filestore-web`, the version of `web/package.json`, and the
+  configuration "declare a directory: every current file below base, by
+  path". The server decides: a rejection (evidence changed since the
+  list) shows the failing lines from `failures`, with the same remedy.
+  More than 100,000 files is more than the route lists, and the dialog
+  refers to `filestore link`.
 * **Bundles tab** (`web/src/Bundles.tsx`). A bundle has no name: it is
   shown by its base paths, the short form of its statement ID, and its
   submitter. The list gives each current bundle its bases (where it was

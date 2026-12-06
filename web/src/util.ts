@@ -209,3 +209,15 @@ export const OUTCOME_LABEL: Record<ReportOutcome, string> = {
   missing: "missing",
   unresolved: "unresolved",
 };
+
+/** Why a path line of a statement does not resolve (DESIGN.md §12.2). */
+export const FAILURE_REASON: Record<string, string> = {
+  location_unknown: "no current regular file there",
+  occurrence_unidentified: "never verified, or replaced since",
+  modified_since_verification: "may have been modified since it was verified",
+  content_contradicted: "a later comparison ruled out the verified content",
+  evidence_unresolved: "a later read or observation failed",
+  observation_too_old: "not observed recently enough",
+  invalid: "not a valid line",
+  unknown_blob: "names an unknown Blob",
+};

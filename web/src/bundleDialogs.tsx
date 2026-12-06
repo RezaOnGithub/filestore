@@ -1,12 +1,190 @@
-// Dialogs for bundles (DESIGN.md §12.3): checking a bundle at a directory
-// of the user's choice.
+// Dialogs for bundles (DESIGN.md §12.3): declaring a directory a bundle,
+// and checking a bundle at a directory of the user's choice.
 
 import { useState } from "react";
-import { api } from "./api";
+import { version } from "../package.json";
+import { ApiError, api } from "./api";
 import { useApi, useApp } from "./state";
-import type { TreeNode } from "./types";
-import { displayPath } from "./util";
-import { Modal } from "./widgets";
+import type { StatementFailure, TreeNode } from "./types";
+import { FAILURE_REASON, displayPath, plural, shortId } from "./util";
+import { ErrorBox, Loading, Modal } from "./widgets";
+
+/**
+ * How the UI identifies itself as the submitter of the statements it makes
+ * for the user (DESIGN.md §12.2): name, version, and configuration.
+ */
+const SUBMITTER = {
+  name: "filestore-web",
+  version,
+  configuration: "declare a directory: every current file below base, by path",
+};
+
+/** Failing lines shown at most; the rest are counted. */
+const SHOWN = 300;
+
+/**
+ * Declare directory `path` a bundle: one `path` line for every file below
+ * it. Before submitting, says how many files the bundle will hold and which
+ * would not resolve, and why; then it offers a Verify of the directory and
+ * does not submit. The server decides: a rejection lists its failing lines,
+ * with the same remedy.
+ */
+export function DeclareBundleDialog({ path, onClose }: { path: string; onClose(): void }) {
+  const { runScan, toast, go, pollNow } = useApp();
+  const files = useApi(() => api.files(path), [path]);
+  const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const d = files.data;
+  const unlisted = d?.incomplete.filter((x) => x.status !== "boundary") ?? [];
+  const boundaries = d?.incomplete.filter((x) => x.status === "boundary") ?? [];
+  const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0 || unlisted.length > 0;
+  const needsVerify = !!d && (d.unresolved > 0 || unlisted.length > 0 || !!rejected);
+
+  const verify = async () => {
+    setRejected(null);
+    setError(null);
+    await runScan("verify", [{ path, kind: "dir", depth: null }]);
+  };
+  const declare = async () => {
+    if (!d || blocked) return;
+    setPending(true);
+    setError(null);
+    try {
+      const r = await api.submitStatement(
+        { filestore_links: 1, submitter: SUBMITTER, base: path, bundle: true },
+        d.files.map((f) => ({ path: f.path })),
+      );
+      toast(`Declared bundle ${shortId(r.id)} of ${plural(r.links, "file")} at ${displayPath(path)}`);
+      pollNow();
+      onClose();
+      go({ tab: "bundles", bundle: r.id });
+    } catch (e) {
+      const f = e instanceof ApiError ? e.failures : null;
+      if (f) setRejected(f);
+      else setError((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const byReason = new Map<string, number>();
+  for (const f of d?.files ?? []) if (f.reason) byReason.set(f.reason, (byReason.get(f.reason) ?? 0) + 1);
+  const failing = d?.files.filter((f) => f.reason) ?? [];
+
+  return (
+    <Modal title={`Declare ${displayPath(path)} a bundle`} onClose={onClose} wide>
+      <p className="muted small">
+        A bundle fixes the layout of these files: each path below the directory with the content verified there now. It can be checked later wherever the directory is, and is damaged
+        when a file changes or goes missing. Declaring records a link statement in the catalog and changes no file; it can be withdrawn, and stays in history.
+      </p>
+      <ErrorBox error={error ?? files.error} />
+      {!d ? (
+        <Loading what="the files below" />
+      ) : d.total === 0 ? (
+        <p>There are no files below {displayPath(path)} as far as the catalog knows: nothing to declare.</p>
+      ) : (
+        <>
+          <p>
+            The bundle will hold <b>{plural(d.total, "file")}</b>
+            {d.unresolved > 0 ? (
+              <>
+                , and <b className="warn">{d.unresolved} would not resolve</b>: a statement names a file by path only where a full read verified it and nothing since has qualified that.
+              </>
+            ) : (
+              <>, every one verified and unchanged since.</>
+            )}
+          </p>
+          {d.truncated && <p className="note">That is more than the UI can declare at once ({d.files.length.toLocaleString()} are listed). Use <span className="mono">filestore link</span> for a directory this large.</p>}
+          {byReason.size > 0 && (
+            <table className="mini">
+              <tbody>
+                {[...byReason].map(([reason, n]) => (
+                  <tr key={reason}>
+                    <td className="num">{n}</td>
+                    <td className="mono small">{reason}</td>
+                    <td className="small">{FAILURE_REASON[reason] ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {failing.length > 0 && (
+            <div className="scroll-box">
+              <table className="mini wide">
+                <tbody>
+                  {failing.slice(0, SHOWN).map((f) => (
+                    <tr key={f.path}>
+                      <td className="small">{f.path}</td>
+                      <td className="small muted">{f.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {failing.length > SHOWN && <div className="muted small">… and {failing.length - SHOWN} more</div>}
+            </div>
+          )}
+          {unlisted.length > 0 && (
+            <p className="note">
+              {plural(d.incomplete_total - boundaries.length, "directory", "directories")} at or below it {d.incomplete_total - boundaries.length === 1 ? "is" : "are"} not completely listed, so files there may
+              be missing from the bundle:{" "}
+              {unlisted
+                .slice(0, 10)
+                .map((x) => `${x.path === "" ? "the directory itself" : x.path} (${x.status})`)
+                .join(", ")}
+              {unlisted.length > 10 ? ", …" : ""}.
+            </p>
+          )}
+          {boundaries.length > 0 && (
+            <p className="muted small">
+              {plural(boundaries.length, "directory", "directories")} on another filesystem {boundaries.length === 1 ? "is" : "are"} not entered; the bundle cannot hold their files:{" "}
+              {boundaries.map((x) => x.path).join(", ")}.
+            </p>
+          )}
+          {d.others > 0 && <p className="muted small">{plural(d.others, "entry", "entries")} below that {d.others === 1 ? "is" : "are"} not a regular file (symlinks, special files) will not be part of it.</p>}
+        </>
+      )}
+      {rejected && (
+        <div className="error-box">
+          <p>
+            The server rejected the statement, and nothing was recorded: the evidence changed since this list was made. {plural(rejected.total, "failure")}
+            {rejected.total > rejected.failures.length ? ` (the first ${rejected.failures.length} listed)` : ""}:
+          </p>
+          <div className="scroll-box">
+            <table className="mini wide">
+              <tbody>
+                {rejected.failures.slice(0, SHOWN).map((f, i) => (
+                  <tr key={i}>
+                    <td className="num small">line {f.line}</td>
+                    <td className="small">{f.path ?? ""}</td>
+                    <td className="mono small">{f.reason}</td>
+                    <td className="small">{f.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {needsVerify && (
+        <p className="note">
+          Verify the directory to read every file below it in full and list every directory, then declare again. Nothing is declared until every file resolves.
+        </p>
+      )}
+      <div className="modal-foot">
+        <button onClick={onClose}>Cancel</button>
+        {needsVerify && (
+          <button className="primary" onClick={verify} title="Full read of every file below, and a listing of every directory">
+            Verify {displayPath(path)}
+          </button>
+        )}
+        <button className={needsVerify ? "" : "primary"} disabled={blocked || pending || !!rejected} onClick={declare}>
+          Declare bundle
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 /** A directory tree to pick one directory from: current directories only. */
 function PickerNode({ node, depth, picked, onPick }: { node: { name: string; path: string; has_subdirs: boolean }; depth: number; picked: string | null; onPick(p: string): void }) {

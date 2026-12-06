@@ -462,3 +462,23 @@ export interface BundleCheckDetail extends BundleCheck {
   statement: string;
   report: BundleReport;
 }
+
+/** A line of a rejected statement. */
+export interface StatementFailure {
+  line: number;
+  reason: string;
+  path: string | null;
+  message: string;
+}
+
+/** The current files below a directory, and whether a statement could name each by path. */
+export interface FilesBelow {
+  path: string;
+  files: { path: string; reason: string | null; message: string | null }[];
+  total: number;
+  unresolved: number;
+  truncated: boolean;
+  others: number;
+  incomplete: { path: string; status: "unlisted" | "stale" | "boundary" }[];
+  incomplete_total: number;
+}
