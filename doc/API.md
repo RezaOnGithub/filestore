@@ -1174,8 +1174,10 @@ Every later line links one Blob:
 The rules: unknown members and duplicate lines (equal objects) are
 rejected; a line gives `blob`, `path`, or, only in a bundle, both. In a
 bundle every line gives `path`, the file's path in the bundle, which is
-not empty, has no `.`, `..`, or empty components, and is unique in the
-statement; a line that also gives `blob` records the path as layout
+not empty, has no `.`, `..`, or empty components, is unique in the
+statement, and does not lie below another line's path (a file of the
+bundle cannot hold another; the later of the two lines fails, naming
+both); a line that also gives `blob` records the path as layout
 without resolving it, and `base` is required whenever a line gives no
 `blob`. A statement has at least one line after the header.
 

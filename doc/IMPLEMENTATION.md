@@ -795,7 +795,9 @@ ID suffices.
   error shape is a message, lists them in it, on one line. Duplicate
   lines are lines equal as JSON objects. A statement needs at least one
   line after its header, and in a bundle a path names a file, so it is
-  not empty. Where the header is not a JSON object, the lines are checked
+  not empty and no other line's path lies below it: such a bundle could
+  never be intact, so the later of the two lines is rejected, naming
+  both. Where the header is not a JSON object, the lines are checked
   only for what does not depend on it.
 * **Path resolution** reads the occurrence projection only, never the
   filesystem, and never starts a scan. In the active epoch, the path's

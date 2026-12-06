@@ -489,6 +489,34 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
         }
         parsed.push(line);
     }
+    // A bundle's files are files: none lies below another one.
+    if h.bundle {
+        let mut nested = Vec::new();
+        for line in &parsed {
+            let Some(p) = &line.path else { continue };
+            let mut below = p.as_slice();
+            while let Some(parent) = pathenc::parent(below).filter(|x| !x.is_empty()) {
+                if let Some(&other) = seen_paths.get(parent) {
+                    let later = line.number.max(other);
+                    f.add(
+                        later,
+                        "invalid",
+                        format!(
+                            "the path {} on line {} lies below the path {} on line {}, a file of the bundle",
+                            pathenc::encode(p),
+                            line.number,
+                            pathenc::encode(parent),
+                            other
+                        ),
+                    );
+                    nested.push(later);
+                    break;
+                }
+                below = parent;
+            }
+        }
+        parsed.retain(|l| !nested.contains(&l.number));
+    }
     let unresolved_paths: Vec<usize> = parsed.iter().filter(|l| l.blob.is_none()).map(|l| l.number).collect();
     if h.bundle && h.base.is_none() && h.base_valid && !unresolved_paths.is_empty() {
         let shown: Vec<String> = unresolved_paths.iter().map(|n| n.to_string()).collect();

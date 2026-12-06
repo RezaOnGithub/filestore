@@ -225,6 +225,11 @@ fn every_rule_of_the_format_is_enforced() {
     line_failure(&line(json!({"path": "c.bin", "record": 0})), "the statement names none");
     line_failure(&line(json!({"role": "x", "path": "a.txt"})), "also on line 2");
     line_failure(&line(json!({"path": "a.txt"})), "a duplicate of line 2");
+    // A file of a bundle cannot hold another, whichever line comes first.
+    line_failure(&line(json!({"path": "a.txt/x"})), "the path a.txt/x on line 3 lies below the path a.txt on line 2");
+    let f = reject(&e, &format!("{}\n{}\n{}\n", h(json!({})), line(json!({"path": "sub/b.txt"})), line(json!({"path": "sub"}))));
+    assert_eq!(only(&f), (3, "invalid"));
+    assert!(f[0].message.contains("the path sub/b.txt on line 2 lies below the path sub on line 3"), "{f:?}");
     let r = line_failure(&line(json!({"path": "c.bin", "blob": "blob_aaaaaaaaaaaaaaaaaaaaaaaaaa"})), "blob_aaaa");
     assert_eq!(r, "unknown_blob");
     // Outside a bundle a line gives one of `blob` and `path`; this statement
@@ -248,10 +253,10 @@ fn a_rejection_lists_every_failing_line_and_records_nothing() {
         bundle_header("d", json!({"colour": 1})),
         json!({"path": "a.txt"}),
         json!({"path": "missing.txt"}),
-        json!({"path": "sub/b.txt"}),
+        json!({"path": "c.bin"}),
         json!({"path": "sub", "role": "dir"}),
         json!({"blob": "blob_aaaaaaaaaaaaaaaaaaaaaaaaaa", "path": "z"}),
-        json!({"path": "c.bin", "oops": true}),
+        json!({"path": "sub/b.txt", "oops": true}),
     ]);
     let f = reject(&e, &text);
     let got: Vec<(usize, &str)> = f.iter().map(|f| (f.line, f.reason.as_str())).collect();
