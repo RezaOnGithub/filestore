@@ -2,7 +2,7 @@
 --
 -- Groups:
 --   plumbing   scans, observations, enumerations, reads, blobs, baselines
---   metadata   derived_metadata (extractor output)
+--   metadata   derived_metadata (extractor output), extractor_failures
 --   projection occurrences (rebuildable from published plumbing)
 --   semantic   tags, lineages, revisions, semantic_ops
 --   app        action_provenance, command_ledger, meta
@@ -220,6 +220,23 @@ CREATE TABLE derived_metadata (
     UNIQUE (blob_id, extractor, version, config)
 ) STRICT;
 
+-- A seeking extractor's run that produced nothing (a missing tool, a
+-- timeout, another failure): the Blob of the accepted read whose bytes it
+-- ran on, and the identity that failed. Written with the read's result and
+-- the diagnostic that says it in words.
+CREATE TABLE extractor_failures (
+    id         INTEGER PRIMARY KEY,
+    blob_id    INTEGER NOT NULL REFERENCES blobs(id),
+    extractor  TEXT NOT NULL,
+    version    TEXT NOT NULL,
+    config     TEXT NOT NULL,
+    code       TEXT NOT NULL CHECK (code IN ('extractor_tool_missing', 'extractor_timeout', 'extractor_failed')),
+    scan_id    INTEGER NOT NULL REFERENCES scans(id),
+    read_id    INTEGER NOT NULL REFERENCES reads(id),
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX extractor_failures_blob ON extractor_failures(blob_id, extractor);
+
 -- Evidence closure: rows owned by a scan may only be added while it runs.
 CREATE TRIGGER observations_open BEFORE INSERT ON observations
 WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
@@ -253,6 +270,10 @@ WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
 BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
 
 CREATE TRIGGER derived_metadata_open BEFORE INSERT ON derived_metadata
+WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
+BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
+
+CREATE TRIGGER extractor_failures_open BEFORE INSERT ON extractor_failures
 WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
 BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
 
@@ -293,6 +314,10 @@ CREATE TRIGGER derived_metadata_immutable BEFORE UPDATE ON derived_metadata
 BEGIN SELECT RAISE(ABORT, 'derived metadata is immutable'); END;
 CREATE TRIGGER derived_metadata_no_delete BEFORE DELETE ON derived_metadata
 BEGIN SELECT RAISE(ABORT, 'derived metadata is retained'); END;
+CREATE TRIGGER extractor_failures_immutable BEFORE UPDATE ON extractor_failures
+BEGIN SELECT RAISE(ABORT, 'extractor failures are immutable'); END;
+CREATE TRIGGER extractor_failures_no_delete BEFORE DELETE ON extractor_failures
+BEGIN SELECT RAISE(ABORT, 'extractor failures are retained'); END;
 -- Locations, epochs, and policies are referenced by evidence: rewriting a
 -- location's path would re-attribute everything observed there.
 CREATE TRIGGER locations_immutable BEFORE UPDATE ON locations

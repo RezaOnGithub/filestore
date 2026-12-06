@@ -321,7 +321,15 @@ struct Stream {
     after: Option<Meta>,
     outputs: Vec<Output>,
     /// Seeking extractors that ran and produced nothing.
-    failures: Vec<(&'static str, SeekError)>,
+    failures: Vec<Failure>,
+}
+
+/// A seeking extractor's run that produced nothing, under its identity.
+struct Failure {
+    name: &'static str,
+    version: String,
+    config: String,
+    error: SeekError,
 }
 
 /// One extractor's result for a read, admitted only with the content.
@@ -1611,7 +1619,7 @@ impl Run<'_> {
         size: u64,
         digest: &[u8; 32],
         outputs: &mut Vec<Output>,
-        failures: &mut Vec<(&'static str, SeekError)>,
+        failures: &mut Vec<Failure>,
     ) -> Result<()> {
         let streamed: Vec<(&'static str, Value)> = outputs.iter().map(|o| (o.name, o.payload.clone())).collect();
         let streamed: Vec<(&str, &Value)> = streamed.iter().map(|(n, v)| (*n, v)).collect();
@@ -1639,7 +1647,12 @@ impl Run<'_> {
                     payload: out.payload,
                     artifact: out.artifact,
                 }),
-                Err(e) => failures.push((x.name(), e)),
+                Err(error) => failures.push(Failure {
+                    name: x.name(),
+                    version: x.version().to_string(),
+                    config: x.config().to_string(),
+                    error,
+                }),
             }
         }
         Ok(())
@@ -1779,9 +1792,14 @@ impl Run<'_> {
                 }
             }
         }
-        for (name, e) in &s.failures {
+        // A failed run is recorded under its identity, for the Blob whose
+        // bytes it ran on, beside its diagnostic: the backfill advisor
+        // leaves content alone once the tools installed now have failed
+        // on it (advise.rs).
+        for f in &s.failures {
+            let name = f.name;
             self.counts.extractor_failures += 1;
-            let (code, msg) = match e {
+            let (code, msg) = match &f.error {
                 SeekError::Missing(tool) => ("extractor_tool_missing", format!("{name}: {tool} is not installed")),
                 SeekError::Timeout(tool) => (
                     "extractor_timeout",
@@ -1790,6 +1808,12 @@ impl Run<'_> {
                 SeekError::Failed(m) => ("extractor_failed", format!("{name}: {m}")),
             };
             self.diag(Some(loc), "warning", code, &msg)?;
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO extractor_failures (blob_id, extractor, version, config, code, scan_id, read_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )?
+                .execute(params![blob_id, name, f.version, f.config, code, self.scan_id, read_id, now_ms()])?;
         }
         Ok((Content::FullRecognition, None, Some(blob_id)))
     }

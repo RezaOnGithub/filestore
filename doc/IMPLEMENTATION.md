@@ -366,7 +366,8 @@ post-restore Checks useful (1.3).
   is `scans.policy.extractors`. An output row in `derived_metadata` records
   its scan and read. The identity `(blob, extractor, version, config)` is
   unique, and a differing re-run records an `extractor_output_conflict`
-  diagnostic and keeps the first result.
+  diagnostic and keeps the first result. A run that failed is a row in
+  `extractor_failures` (below); a run that succeeded is its output.
 * **Seeking extractors** (`Run::stream`, `Run::seek`) run after a complete
   read without I/O error has been hashed, on the same handle, before the
   final handle comparison, so a file that changes while one runs makes the
@@ -378,6 +379,16 @@ post-restore Checks useful (1.3).
   (`extractor_tool_missing`, `extractor_timeout`, `extractor_failed`) and
   no output; it is not a gap, and the content result stands. The scan
   summary counts `extractor_runs` and `extractor_failures`.
+  * The failure is also a row in `extractor_failures`, evidence like the
+    diagnostic and written with it, in the read's savepoint: the Blob the
+    read recognized, the identity that failed (name, version, config),
+    the code, the scan, and the read. A diagnostic names the extractor
+    only in the text of its message, and its version and configuration
+    not at all; the Blob could be found only through the read whose
+    savepoint wrote it. The backfill advisor (1.11) needs both, to leave
+    alone content that the tools installed now have failed on. A failure to store or restore an output (an I/O error in
+    the catalog directory) is only a diagnostic: the run itself
+    succeeded, and a later Verify should try again.
   * Because a result that exists is never recomputed, and the one
     connection sees results of its own unpublished batch, conflict
     detection is not reached for a seeking extractor in practice. It stays

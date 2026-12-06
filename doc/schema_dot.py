@@ -40,6 +40,7 @@ GROUPS = [
     ]),
     ("meta", "#B45309", "#FEF3C7", "derived metadata and command acceptance", [
         ("derived_metadata", "extractor output · UNIQUE(blob, extractor, version, config)"),
+        ("extractor_failures", "a seeking extractor's failed run · append-only while the scan runs"),
         ("action_provenance", "reviewed advisor proposal behind an action"),
         ("command_ledger", "idempotent request IDs · result replayed on retry"),
     ]),

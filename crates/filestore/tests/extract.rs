@@ -473,6 +473,63 @@ fn a_missing_tool_is_a_diagnostic_and_the_content_stands() {
 }
 
 #[test]
+fn a_failed_run_is_recorded_for_its_blob_under_its_identity() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    e.write("b.png", &image(2));
+    e.write("notes.txt", b"not an image");
+    let tools = fake_tools(&mut e, "echo broken >&2\nexit 3");
+
+    let r = e.verify_extracting(vec![dir("", None)], thumbnail());
+    assert_eq!(r.summary["counts"]["extractor_failures"], 2, "{:#}", r.summary);
+    assert_eq!(diagnostics(&e, "extractor_failed").len(), 2);
+    let ran = policy(&e, &r)["extractors"].clone();
+    let thumb = ran.as_array().unwrap().iter().find(|x| x["name"] == "thumbnail").unwrap().clone();
+    // (Blob, extractor, version, config, code, scan, whether the read recognized that Blob)
+    let failures = |e: &Env| -> Vec<(String, String, String, String, String, i64, bool)> {
+        let mut stmt = e
+            .cat
+            .conn
+            .prepare(
+                "SELECT b.public_id, f.extractor, f.version, f.config, f.code, f.scan_id, x.recognized_blob_id = f.blob_id
+                 FROM extractor_failures f JOIN blobs b ON b.id = f.blob_id JOIN read_results x ON x.read_id = f.read_id
+                 ORDER BY f.id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    let (a, b) = (e.state("a.png").unwrap().blob.unwrap(), e.state("b.png").unwrap().blob.unwrap());
+    let rows = failures(&e);
+    assert_eq!(rows.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![a.clone(), b], "one per Blob, none for the text");
+    for f in &rows {
+        assert_eq!((f.1.as_str(), f.2.as_str(), f.3.as_str()), ("thumbnail", thumb["version"].as_str().unwrap(), thumb["config"].as_str().unwrap()));
+        assert_eq!((f.4.as_str(), f.5, f.6), ("extractor_failed", r.scan_id, true), "{f:?}");
+    }
+
+    // A missing tool is another identity, with its own code.
+    e.cat.extraction.magick = tools.join("not-installed");
+    let r = e.verify_extracting(vec![file("a.png")], thumbnail());
+    let last = failures(&e).pop().unwrap();
+    assert_eq!((last.0.as_str(), last.4.as_str(), last.5), (a.as_str(), "extractor_tool_missing", r.scan_id));
+    assert!(last.2.contains(";magick=missing;"), "{}", last.2);
+
+    // Evidence: never changed or removed, and added only while a scan runs.
+    for sql in [
+        "UPDATE extractor_failures SET code = 'extractor_timeout'",
+        "DELETE FROM extractor_failures",
+        "INSERT INTO extractor_failures (blob_id, extractor, version, config, code, scan_id, read_id, created_at)
+         SELECT blob_id, extractor, version, config, code, scan_id, read_id, created_at FROM extractor_failures LIMIT 1",
+    ] {
+        assert!(e.cat.conn.execute(sql, []).is_err(), "{sql} must be rejected");
+    }
+    assert_eq!(failures(&e).len(), 3);
+    e.assert_rebuild_matches();
+}
+
+#[test]
 fn opening_the_catalog_removes_artifacts_that_no_result_refers_to() {
     let mut e = env();
     let out = e._tmp.path().join("tools/out.png");

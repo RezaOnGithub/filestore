@@ -183,6 +183,18 @@ digraph filestore_schema {
     <TR><TD PORT="read_id" ALIGN="LEFT" CELLPADDING="3">read_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
     <TR><TD PORT="created_at" ALIGN="LEFT" CELLPADDING="3">created_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
   </TABLE>>];
+  extractor_failures [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
+    <TR><TD BGCOLOR="#B45309" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>extractor_failures</B></FONT><BR/><FONT COLOR="#FEF3C7" POINT-SIZE="8">a seeking extractor's failed run · append-only while the scan runs</FONT></TD></TR>
+    <TR><TD PORT="id" ALIGN="LEFT" CELLPADDING="3"><B>id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT></TD></TR>
+    <TR><TD PORT="blob_id" ALIGN="LEFT" CELLPADDING="3">blob_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="extractor" ALIGN="LEFT" CELLPADDING="3">extractor <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="version" ALIGN="LEFT" CELLPADDING="3">version <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="config" ALIGN="LEFT" CELLPADDING="3">config <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="code" ALIGN="LEFT" CELLPADDING="3">code <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT></TD></TR>
+    <TR><TD PORT="scan_id" ALIGN="LEFT" CELLPADDING="3">scan_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="read_id" ALIGN="LEFT" CELLPADDING="3">read_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="created_at" ALIGN="LEFT" CELLPADDING="3">created_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
+  </TABLE>>];
   action_provenance [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
     <TR><TD BGCOLOR="#B45309" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>action_provenance</B></FONT><BR/><FONT COLOR="#FEF3C7" POINT-SIZE="8">reviewed advisor proposal behind an action</FONT></TD></TR>
     <TR><TD PORT="id" ALIGN="LEFT" CELLPADDING="3"><B>id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT></TD></TR>
@@ -346,6 +358,9 @@ digraph filestore_schema {
   derived_metadata:read_id -> reads:id [color="#B4530980"];
   derived_metadata:scan_id -> scans:id [color="#B4530980"];
   derived_metadata:blob_id -> blobs:id [color="#B4530980"];
+  extractor_failures:read_id -> reads:id [color="#B4530980"];
+  extractor_failures:scan_id -> scans:id [color="#B4530980"];
+  extractor_failures:blob_id -> blobs:id [color="#B4530980"];
   occurrences:verified_blob_id -> blobs:id [color="#0E749080"];
   occurrences:content_blob_id -> blobs:id [color="#0E749080"];
   occurrences:parent_occ_id -> occurrences:id [color="#0E749080"];
