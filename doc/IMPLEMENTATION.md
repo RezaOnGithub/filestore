@@ -1019,6 +1019,21 @@ bundle whose files changed.
 A failure overlays any status as an issue (a red "!" in the UI). It does
 not replace the status, so last-known evidence stays visible.
 
+The UI explains a status from the entry alone (`web/src/util.ts`,
+`explain`). An entry's `check` is its latest comparison, which since
+requested and bundle comparisons (1.9) can be about another Blob than
+the one its status is about, or a comparison with that Blob that was not
+made again because it is ruled out. So a *changed* file is said to have
+had its Blob ruled out at `content_at` "by a size comparison" or "by a
+sample comparison" only when `check` is a size or sample mismatch with
+that Blob: such a mismatch refreshes a *changed* file's evidence (1.9,
+row 7), so then, and only then, `check` is the comparison behind it.
+Otherwise the explanation says "a comparison", and describes the later
+check apart: not compared again, or compared with another Blob, which
+lifts nothing. A *verified* file's later check with another Blob is
+likewise said to be about that Blob. The view has what this needs; no
+field was added.
+
 ### 3.3 API conventions
 
 * JSON over HTTP under `/api`, with paths in the lossless text form and

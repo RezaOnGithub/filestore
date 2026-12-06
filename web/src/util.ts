@@ -101,6 +101,25 @@ export const END_REASON: Record<string, string> = {
 
 const MODIFIED_FIELD = { size: "size", mtime: "modification time", ctime: "change time (permissions, links, …)" };
 
+const CHECK_RESULT: Record<string, string> = {
+  sample_match: "a sample match",
+  sample_mismatch: "a sample mismatch",
+  size_mismatch: "a size mismatch",
+  no_baseline: "not compared",
+};
+
+/**
+ * Whether a `changed` file's latest check is the comparison that ruled its
+ * Blob out. A size or sample mismatch with the Blob a changed file's
+ * evidence is about refreshes that evidence (IMPLEMENTATION.md 1.9), so it
+ * is exactly when the latest check is such a mismatch with that Blob. Any
+ * other latest check came later: a comparison with another Blob, named by a
+ * request or a bundle, or one with this Blob that was not made again.
+ */
+function checkRuledOut(e: Entry): boolean {
+  return !!e.check && e.check.blob === e.blob && (e.check.result === "size_mismatch" || e.check.result === "sample_mismatch");
+}
+
 /** One-paragraph explanation of an entry's evidence, newest facts first. */
 export function explain(e: Entry, now = Date.now()): string {
   const b = (id: string | null) => (id ? shortId(id) : "?");
@@ -108,8 +127,13 @@ export function explain(e: Entry, now = Date.now()): string {
   switch (e.status) {
     case "verified":
       parts.push(`Verified as ${b(e.blob)} by a full read ${ago(e.verified_at, now)}; metadata unchanged since.`);
-      if (e.check && e.check.at > (e.verified_at ?? 0))
-        parts.push(`Last sample check ${ago(e.check.at, now)}: ${e.check.result.replace("_", " ")}.`);
+      if (e.check && e.check.at > (e.verified_at ?? 0)) {
+        if (e.check.blob === e.blob) parts.push(`Last sample check ${ago(e.check.at, now)}: ${e.check.result.replace("_", " ")}.`);
+        else
+          parts.push(
+            `The latest check, ${ago(e.check.at, now)}, compared it with another Blob, ${b(e.check.blob)}, which a request or a bundle named: ${CHECK_RESULT[e.check.result] ?? e.check.result}. That is about ${b(e.check.blob)}, not about what this file holds.`,
+          );
+      }
       if (e.overdue) parts.push("The verification is older than the verification horizon (overdue, not absent).");
       break;
     case "modified":
@@ -126,12 +150,21 @@ export function explain(e: Entry, now = Date.now()): string {
       );
       parts.push("Changes outside the sampled blocks would not be detected.");
       break;
-    case "changed":
-      parts.push(
-        `A ${e.check?.result === "size_mismatch" ? "size" : "sample"} comparison ${ago(e.content_at, now)} ruled out ${b(e.blob)} at this location. The current content is unidentified until Verify.`,
-      );
+    case "changed": {
+      const c = e.check;
+      const how = c && checkRuledOut(e) ? (c.result === "size_mismatch" ? "A size comparison" : "A sample comparison") : "A comparison";
+      parts.push(`${how} ${ago(e.content_at, now)} ruled out ${b(e.blob)} at this location. The current content is unidentified until Verify.`);
+      if (c && !checkRuledOut(e)) {
+        if (c.blob === e.blob)
+          parts.push(`The latest check, ${ago(c.at, now)}, did not compare it again: ${b(e.blob)} is already ruled out here, and only a full read changes that.`);
+        else
+          parts.push(
+            `The latest check, ${ago(c.at, now)}, compared it with another Blob, ${b(c.blob)}, which a request or a bundle named: ${CHECK_RESULT[c.result] ?? c.result}. A comparison never lifts what was ruled out; only a Verify says what the file holds.`,
+          );
+      }
       if (e.verified_blob) parts.push(`Earlier tags and revisions stay with ${b(e.verified_blob)}.`);
       break;
+    }
     case "unidentified":
       parts.push("Never fully read at this location; content unknown.");
       if (e.prev_blob) parts.push(`Earlier, ${b(e.prev_blob)} was verified at this path; Check compares against it.`);
