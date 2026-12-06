@@ -464,3 +464,27 @@ fn an_occurrence_that_ended_is_newer_evidence() {
     assert!(at.newer_evidence, "the end of an occurrence is evidence");
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn newer_evidence_finds_names_that_are_not_utf8_and_bundles_at_the_root() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let e = env();
+    fs::create_dir_all(e.root.join("c")).unwrap();
+    fs::write(e.root.join("c").join(OsStr::from_bytes(b"caf\xe9.txt")), b"cafe").unwrap();
+    e.write("top.txt", b"top");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let in_c = declare(&e, "c", &["caf%E9.txt"]);
+    let at_root = declare(&e, "", &["top.txt"]);
+    for (stmt, base) in [(&in_c, "c"), (&at_root, "")] {
+        let (_, c) = check(&e, Operation::Verify, stmt, base);
+        assert_eq!(state(&c), "intact");
+        assert!(!c.summary.newer_evidence);
+    }
+    e.scan(Operation::Inventory, vec![dir("", None)]);
+    for (stmt, base) in [(&in_c, b"c".as_slice()), (&at_root, b"".as_slice())] {
+        let at = bundles::latest_check_at(&e.cat.conn, statement_row(&e, stmt), base).unwrap().unwrap();
+        assert!(at.newer_evidence, "{:?}", String::from_utf8_lossy(base));
+    }
+    e.assert_rebuild_matches();
+}

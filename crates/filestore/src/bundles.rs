@@ -160,8 +160,10 @@ pub struct CheckDetail {
     pub report: Value,
 }
 
-const CHECK_SELECT: &str = "SELECT c.scan_id, s.operation, c.base, c.publication_seq, s.finished_at, c.state, c.report,
-        l.public_id, c.statement_id
+/// A check without its report: the counts are read from it in SQL, so a
+/// large report is not parsed for a summary.
+const CHECK_SELECT: &str = "SELECT c.scan_id, s.operation, c.base, c.publication_seq, s.finished_at, c.state,
+        json_extract(c.report, '$.counts'), l.public_id, c.statement_id
     FROM bundle_checks c JOIN scans s ON s.id = c.scan_id JOIN link_statements l ON l.id = c.statement_id";
 
 /// A check as stored, with what `newer_evidence` needs.
@@ -172,7 +174,7 @@ struct Stored {
 }
 
 fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
-    let report: Value = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null);
+    let counts: Value = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null);
     let base: Vec<u8> = r.get(2)?;
     Ok(Stored {
         detail: CheckDetail {
@@ -184,10 +186,10 @@ fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
                 publication_seq: r.get(3)?,
                 checked_at: r.get(4)?,
                 state: r.get(5)?,
-                counts: report["counts"].clone(),
+                counts,
                 newer_evidence: false,
             },
-            report,
+            report: Value::Null,
         },
         statement: r.get(8)?,
         base,
@@ -196,18 +198,22 @@ fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
 
 /// Whether a publication after `seq` observed, or ended, an occurrence at
 /// one of the bundle's paths under `base`, in any epoch. The bundle check
-/// at `seq` may then be out of date; nothing says how.
+/// at `seq` may then be out of date; nothing says how. One query: each
+/// link's location is found through the unique index on paths, the base
+/// and the relative path joined in SQL (`||` copies the bytes, and the
+/// cast keeps them a BLOB, so names that are not UTF-8 match too).
 fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<bool> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
-                        WHERE l.path = ?1 AND (o.last_seq > ?2 OR o.ended_seq > ?2))",
-    )?;
-    for x in expected(conn, statement)? {
-        if stmt.query_row(params![pathenc::join(base, &x.path), seq], |r| r.get::<_, bool>(0))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM manifest_links k
+                 JOIN locations l ON l.path = CAST(CASE WHEN length(?2) = 0 THEN k.relative_path
+                                                       ELSE ?2 || X'2F' || k.relative_path END AS BLOB)
+                 JOIN occurrences o ON o.location_id = l.id
+                 WHERE k.statement_id = ?1 AND k.relative_path IS NOT NULL
+                   AND (o.last_seq > ?3 OR o.ended_seq > ?3))",
+        )?
+        .query_row(params![statement, base, seq], |r| r.get(0))?)
 }
 
 fn complete(conn: &Connection, s: Stored) -> Result<CheckDetail> {
@@ -248,7 +254,10 @@ pub fn check_detail(conn: &Connection, scan_id: i64) -> Result<CheckDetail> {
         .query_row(&format!("{CHECK_SELECT} WHERE c.scan_id = ?1"), [scan_id], check_row)
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("bundle check of scan #{scan_id}")))?;
-    complete(conn, stored)
+    let mut d = complete(conn, stored)?;
+    let report: String = conn.query_row("SELECT report FROM bundle_checks WHERE scan_id = ?1", [scan_id], |r| r.get(0))?;
+    d.report = serde_json::from_str(&report)?;
+    Ok(d)
 }
 
 /// The bundle check of scan `scan_id`, without its report; none for a scan
