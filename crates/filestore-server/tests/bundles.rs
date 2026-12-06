@@ -356,3 +356,31 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     }
     srv.request("GET", "/api/files?path=docs").send().assert_error(StatusCode::UNAUTHORIZED);
 }
+
+#[test]
+fn a_bundle_check_suggestion_is_accepted_through_the_api() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}]}));
+    let id = declare(&srv)["id"].as_str().unwrap().to_owned();
+    scan(&srv, json!({"operation": "inventory", "targets": [{"path": "docs", "kind": "dir", "depth": 0}]}));
+    let all = srv.get_json("/api/suggestions");
+    let sug = all.as_array().unwrap().iter().find(|s| s["advisor"] == "bundle-checks").unwrap_or_else(|| panic!("{all}"));
+    assert_eq!(
+        sug["action"],
+        json!({"type": "scan", "operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "extractors": [], "bundle": id})
+    );
+    assert_eq!(sug["evidence_total"], 2);
+    // Every other scan suggestion names no bundle.
+    assert!(all.as_array().unwrap().iter().filter(|s| s["advisor"] != "bundle-checks" && s["action"]["type"] == "scan").all(|s| s["action"]["bundle"].is_null()));
+
+    let r = srv.authed("POST", &format!("/api/suggestions/{}/accept", sug["id"].as_str().unwrap())).json(&json!({"request_id": "b-1"})).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let scan_id = r.json()["id"].as_i64().unwrap();
+    srv.wait_idle();
+    let v = srv.get_json(&format!("/api/scans/{scan_id}"));
+    assert_eq!((v["scan"]["bundle"].as_str(), v["scan"]["advisor"].as_str()), (Some(id.as_str()), Some("bundle-checks")), "{v}");
+    assert_eq!(v["proposal"]["action"]["bundle"], id.as_str());
+    assert_eq!(v["bundle_check"]["state"], "intact");
+    assert!(!srv.get_json("/api/suggestions").as_array().unwrap().iter().any(|s| s["advisor"] == "bundle-checks"), "the check is current");
+}
