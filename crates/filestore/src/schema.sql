@@ -160,7 +160,8 @@ CREATE TABLE reads (
     attempt          INTEGER NOT NULL,
     method           TEXT NOT NULL CHECK (method IN ('full', 'sample', 'size')),
     compared_blob_id INTEGER REFERENCES blobs(id),
-    compare_source   TEXT,
+    compare_source   TEXT CHECK (compare_source IN
+                     ('occurrence', 'location_history', 'requested', 'contradicted')),
     policy_id        INTEGER REFERENCES sampling_policies(id),
     started_at       INTEGER NOT NULL,
     start_order      INTEGER NOT NULL

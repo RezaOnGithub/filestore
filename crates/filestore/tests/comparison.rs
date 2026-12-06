@@ -410,6 +410,20 @@ fn what_is_ruled_out_fails_closed() {
     assert!(r.error.as_deref().unwrap().contains("malformed JSON"), "{:?}", r.error);
     // and so does the projection.
     assert!(try_publish_sample(&e, "f.bin", &x, "sample_match").is_err());
+    // The source of a comparison is one of four.
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state) VALUES ('scan_open', 'check', '[]', 0, 'running')",
+        [],
+    )
+    .unwrap();
+    let err = c
+        .execute(
+            "INSERT INTO reads (scan_id, location_id, attempt, method, compare_source, started_at, start_order)
+             VALUES (?1, 1, 1, 'sample', 'guessed', 0, 0)",
+            [c.last_insert_rowid()],
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("CHECK constraint failed"), "{err}");
 }
 
 #[test]
