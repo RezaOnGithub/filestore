@@ -433,6 +433,8 @@ fn no_sample_match_displaces_a_verification_or_lifts_a_contradiction() {
     let s = e.state("a.bin").unwrap();
     assert_eq!((s.content.as_str(), s.blob.as_deref(), s.check.as_deref()), ("verified", Some(a.as_str()), Some("sample_match")));
     touch(&e, "a.bin");
+    e.scan(Operation::Inventory, vec![dir("", Some(0))]);
+    assert!(e.state("a.bin").unwrap().modified);
     publish_sample(&e, "a.bin", &x, "sample_match");
     assert_eq!(e.state("a.bin").unwrap().content, "verified", "not plausible x");
 
@@ -748,6 +750,35 @@ fn the_next_check_identifies_a_small_file_whose_size_changed() {
         assert_eq!(s.content, "verified", "{path}");
         assert_ne!(s.blob.as_ref(), Some(old), "{path}");
         assert_eq!(last_comparison(&e, path), (Some(old.clone()), Some("contradicted".into())), "{path}");
+    }
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn what_is_ruled_out_belongs_to_the_occurrence_not_the_path() {
+    let e = env();
+    e.write("f.bin", &big(1, BIG));
+    e.write("x.bin", &big(2, BIG));
+    e.write("y.bin", &big(3, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let x = blob(&e, "x.bin");
+    // x is ruled out at f by its full read, and at g, never read in full,
+    // by a comparison.
+    touch(&e, "f.bin");
+    let r = e.scan(Operation::Check, vec![file_vs("f.bin", &x)]);
+    assert_eq!(r.summary["counts"]["no_baseline"], 1);
+    e.write("g.bin", &big(3, BIG));
+    e.scan(Operation::Check, vec![file_vs("g.bin", &x)]);
+    assert_eq!(ruled_out(&e, "g.bin"), vec![x.clone()]);
+    // Another file, holding x's bytes, renamed over each: a new object, so
+    // a new occurrence, at which nothing is ruled out.
+    for path in ["f.bin", "g.bin"] {
+        fs::write(e.root.join("new.tmp"), big(2, BIG)).unwrap();
+        fs::rename(e.root.join("new.tmp"), e.root.join(path)).unwrap();
+        let r = e.scan(Operation::Check, vec![file_vs(path, &x)]);
+        assert_eq!(r.summary["counts"]["sample_match"], 1, "{path}");
+        let s = e.state(path).unwrap();
+        assert_eq!((s.content.as_str(), s.blob.as_deref()), ("plausible", Some(x.as_str())), "{path}");
     }
     e.assert_rebuild_matches();
 }

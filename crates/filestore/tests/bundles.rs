@@ -445,3 +445,22 @@ fn a_check_says_when_newer_evidence_exists_at_its_paths() {
     assert!(newer(&e), "an occurrence ended after the check");
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn an_occurrence_that_ended_is_newer_evidence() {
+    let e = env();
+    e.write("c/a/x.txt", b"x-ray");
+    e.write("c/b/y.txt", b"yankee");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "c", &["a/x.txt", "b/y.txt"]);
+    let (_, c) = check(&e, Operation::Verify, &stmt, "c");
+    assert!(!c.summary.newer_evidence);
+    // Only x's directory is listed again: x's occurrence ends, and no
+    // other path of the bundle is observed.
+    fs::remove_file(e.root.join("c/a/x.txt")).unwrap();
+    e.scan(Operation::Inventory, vec![dir("c/a", Some(0))]);
+    assert_eq!(e.ended("c/a/x.txt"), vec!["absent_in_listing"]);
+    let at = bundles::latest_check_at(&e.cat.conn, statement_row(&e, &stmt), b"c").unwrap().unwrap();
+    assert!(at.newer_evidence, "the end of an occurrence is evidence");
+    e.assert_rebuild_matches();
+}
