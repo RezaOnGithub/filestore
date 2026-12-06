@@ -367,12 +367,33 @@ fn a_bundle_found_damaged_by_a_full_read_is_not_made_plausible_by_a_sample() {
     let (_, c) = check(&e, Operation::Verify, &stmt, "c");
     assert_eq!(state(&c), "damaged");
     assert!(outcome(&c, "crab.mp4")["found"].is_string());
-    // The file untouched since, verified as other content: not sampled.
+    // A full read found other content there: the bundle's Blob is not
+    // sampled until the next full read, whatever happens to the file's
+    // metadata meanwhile: nothing, a chmod, a new hard link.
+    let found = e.state("c/crab.mp4").unwrap().blob;
+    for change in ["none", "chmod", "link"] {
+        match change {
+            "chmod" => fs::set_permissions(e.root.join("c/crab.mp4"), fs::Permissions::from_mode(0o600)).unwrap(),
+            "link" => fs::hard_link(e.root.join("c/crab.mp4"), e.root.join("crab-link.mp4")).unwrap(),
+            _ => {}
+        }
+        let (_, c) = check(&e, Operation::Check, &stmt, "c");
+        assert_eq!(state(&c), "damaged", "{change}: {:#}", c.report);
+        let p = outcome(&c, "crab.mp4");
+        assert_eq!(p["outcome"], "changed");
+        assert!(p["reason"].as_str().unwrap().contains("the last full read of this file recognized other content"), "{p}");
+        let s = e.state("c/crab.mp4").unwrap();
+        assert_eq!((s.content.as_str(), &s.blob), ("verified", &found), "{change}: the file is what the full read found");
+    }
+    // Rewritten in place to the bundle's bytes: a Check still does not
+    // compare (`changed`, "not compared again"); a bundle Verify finds the
+    // bundle intact.
+    fs::write(e.root.join("c/crab.mp4"), big(1, BIG)).unwrap();
     let (_, c) = check(&e, Operation::Check, &stmt, "c");
-    assert_eq!(state(&c), "damaged", "{:#}", c.report);
-    let p = outcome(&c, "crab.mp4");
-    assert_eq!(p["outcome"], "changed");
-    assert!(p["reason"].as_str().unwrap().contains("verified as other content and has not changed since"), "{p}");
+    assert_eq!(state(&c), "damaged");
+    assert!(outcome(&c, "crab.mp4")["reason"].as_str().unwrap().starts_with("not compared again"));
+    let (_, c) = check(&e, Operation::Verify, &stmt, "c");
+    assert_eq!(state(&c), "intact");
     e.assert_rebuild_matches();
 }
 

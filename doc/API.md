@@ -274,15 +274,23 @@ nothing about the file:
   a `changed` file stays `changed`, with the Blob it ruled out, until a
   `verify`, whatever a comparison with another Blob finds.
 * No Blob that is already ruled out at the file is sampled there,
-  requested or not: one that a comparison has ruled out since the file's
-  last full read, or, while a `verified` file is unchanged since the read
-  that verified it (same size and times), any other Blob than the one it
-  was verified as. Its size is still
-  compared, which costs nothing and is conclusive: a differing size is a
-  `size_mismatch` as always. Otherwise a file over 1 MiB gets
-  `no_baseline`, and the read records that the Blob was already ruled out
-  there, so a [bundle check](#checking-a-bundle) counts the path as
-  `changed`; only a `verify` re-establishes the content.
+  requested or not. Until the file's next full read, that is every Blob
+  that a comparison has ruled out there, and, once a full read has
+  recognized A there, every Blob but A, whatever happens to the file's
+  metadata meanwhile. So a file rewritten in place to X after a full read
+  found A is not made `plausible` X by a `check`, and a
+  [bundle check](#checking-a-bundle) counts it as `changed` until a
+  `verify`. (This lifetime is a proposed decision that awaits the owner:
+  OPEN_QUESTIONS.md Q19.) The usual `check` of a modified `verified` file
+  compares it with its own Blob, as always.
+* A ruled-out Blob that is requested is still compared by size, which
+  costs nothing and is conclusive: a differing size is a `size_mismatch`
+  as always. Otherwise a file up to 1 MiB is read in full, and a larger
+  one gets `no_baseline`, the read recording that the Blob was already
+  ruled out there, so a bundle check counts the path as `changed`; only
+  a full read re-establishes the content. The usual target of a
+  `changed` file up to 1 MiB is read in full by the next `check`,
+  whatever its size.
 * The read records the Blob and that it was requested; the events of
   [`GET /api/location`](#get-apilocation) say so ("against the requested
   `blob_…`", or for a full read whether it is "the requested" Blob), and

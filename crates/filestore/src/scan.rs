@@ -1957,37 +1957,31 @@ impl Run<'_> {
     /// The Blob to compare with: the one the request names for this path,
     /// else the usual target. A requested Blob replaces the usual target and
     /// asserts nothing about the file (DESIGN.md §6.1). It is already ruled
-    /// out, and so compared by size only and never sampled, when the opened
-    /// object is the path's current occurrence and published evidence rules
-    /// it out there (§6.1: "don't treat it as plausible when intervening
-    /// usable evidence rules it out"; §7.3):
+    /// out, and so never sampled, when the opened object is the path's
+    /// current occurrence and published evidence rules it out there (§6.1:
+    /// "don't treat it as plausible when intervening usable evidence rules
+    /// it out"; §7.3), until the next full read:
     ///
     /// * a confirmed comparison has ruled it out since the occurrence's
     ///   last full read (the projection keeps those Blobs), or
-    /// * the occurrence is verified as another Blob, and the opened file's
-    ///   size and timestamps are still those of the read that verified it.
+    /// * the occurrence's last full read recognized another Blob, whatever
+    ///   has happened to the file's metadata since.
     fn comparison(&self, loc: i64, rel: &[u8], opened: &Meta) -> Result<Comparison> {
         let Some(&blob) = self.requested.get(rel) else {
             return self.comparison_target(loc, opened.ino);
         };
-        #[allow(clippy::type_complexity)]
-        let current: Option<(String, Option<i64>, [Option<i64>; 3], bool)> = self
+        let current: Option<(Option<i64>, bool)> = self
             .conn
-            .query_row(
-                "SELECT o.content, o.content_blob_id, o.ev_size, o.ev_mtime_ns, o.ev_ctime_ns,
-                        EXISTS (SELECT 1 FROM json_each(o.ruled_out) j WHERE j.value = ?4)
+            .prepare_cached(
+                "SELECT o.verified_blob_id, EXISTS (SELECT 1 FROM json_each(o.ruled_out) j WHERE j.value = ?4)
                  FROM occurrences o
                  WHERE o.epoch_id = ?1 AND o.location_id = ?2 AND o.ended_seq IS NULL AND o.ino = ?3",
-                params![self.epoch_id, loc, opened.ino as i64, blob],
-                |r| Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?], r.get(5)?)),
-            )
+            )?
+            .query_row(params![self.epoch_id, loc, opened.ino as i64, blob], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let unchanged = |ev: [Option<i64>; 3]| ev == [Some(opened.size as i64), Some(opened.mtime_ns), Some(opened.ctime_ns)];
         let ruled_out = match current {
-            Some((_, _, _, true)) => Some(RULED_OUT_REQUESTED),
-            Some((c, Some(verified), ev, _)) if c == "verified" && verified != blob && unchanged(ev) => {
-                Some(RULED_OUT_BY_VERIFICATION)
-            }
+            Some((_, true)) => Some(RULED_OUT_REQUESTED),
+            Some((Some(read_in_full), _)) if read_in_full != blob => Some(RULED_OUT_BY_FULL_READ),
             _ => None,
         };
         Ok(Comparison {
@@ -2117,8 +2111,7 @@ impl Run<'_> {
 const RULED_OUT_EXPECTED: &str = "the last comparison ruled out the expected content; Verify to identify it";
 const RULED_OUT_REQUESTED: &str =
     "a comparison at this file has already ruled out the requested content; Verify to identify it";
-const RULED_OUT_BY_VERIFICATION: &str =
-    "this file was verified as other content and has not changed since; Verify to identify it";
+const RULED_OUT_BY_FULL_READ: &str = "the last full read of this file recognized other content; Verify to identify it";
 
 /// Whether a seeking extractor's identity has a usable result for this
 /// content: one whose artifact, if it has one, is in the catalog directory.

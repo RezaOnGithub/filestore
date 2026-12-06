@@ -17,7 +17,8 @@
 //!   size comparisons make content plausible or rule the compared Blob out;
 //!   a sample match never upgrades or erases a contradiction. Each
 //!   occurrence keeps the Blobs a comparison has ruled out since its last
-//!   full read; a later match with one of them changes nothing. A `changed`
+//!   full read, and its last full read rules out every Blob but the one it
+//!   recognized; a later match with one of them changes nothing. A `changed`
 //!   occurrence stays `changed` until a full read, whatever a comparison
 //!   with another Blob finds. A comparison with another Blob than a
 //!   verified or plausible occurrence's (a requested comparison) never
@@ -102,6 +103,9 @@ struct Occ {
     listing_ctime_ns: Option<i64>,
     /// Blobs ruled out here since the last full read (see `rule_out`).
     ruled_out: Vec<i64>,
+    /// The Blob the last full read here recognized: every other one is
+    /// ruled out until the next full read.
+    verified_blob_id: Option<i64>,
 }
 
 struct Projector<'a> {
@@ -327,7 +331,7 @@ impl Projector<'_> {
             .conn
             .prepare_cached(
                 "SELECT id, kind, ino, content, content_blob_id, ev_size, ev_mtime_ns, ev_ctime_ns,
-                        listing_enum_id, listing_mtime_ns, listing_ctime_ns, ruled_out
+                        listing_enum_id, listing_mtime_ns, listing_ctime_ns, ruled_out, verified_blob_id
                  FROM occurrences WHERE epoch_id = ?1 AND location_id = ?2 AND ended_seq IS NULL",
             )?
             .query_row(params![self.epoch_id, loc], |r| {
@@ -351,6 +355,7 @@ impl Projector<'_> {
                             rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e))
                         })?,
                     },
+                    verified_blob_id: r.get(12)?,
                 })
             })
             .optional()?)
@@ -599,7 +604,11 @@ impl Projector<'_> {
                 let occ = self.current(r.location_id)?.expect("just attached");
                 let mismatch = r.content != "sample_match";
                 let same = occ.content_blob_id == r.compared_blob_id;
-                let ruled_out = r.compared_blob_id.is_some_and(|b| occ.ruled_out.contains(&b));
+                // Ruled out until the next full read: what a comparison ruled
+                // out, and everything but what the last full read recognized.
+                let ruled_out = r
+                    .compared_blob_id
+                    .is_some_and(|b| occ.ruled_out.contains(&b) || occ.verified_blob_id.is_some_and(|v| v != b));
                 if mismatch && let Some(b) = r.compared_blob_id {
                     self.rule_out(occ_id, &occ.ruled_out, b)?;
                 }
@@ -609,8 +618,7 @@ impl Projector<'_> {
                     "changed" => !(mismatch && same),
                     // A match never lifts a contradiction.
                     _ if !mismatch && ruled_out => true,
-                    // Agreement with an unmodified verified occurrence,
-                    // whichever Blob a request compared it with: the
+                    // Agreement with an unmodified verified occurrence: the
                     // verification stands.
                     "verified" if !mismatch => (occ.ev_size, occ.ev_mtime_ns, occ.ev_ctime_ns) == ev,
                     // A mismatch with another Blob than the one the content

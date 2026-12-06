@@ -7,7 +7,8 @@ explicitly marked proposed are not yet accepted requirements.
 
 Q1 through Q14 are resolved; review reopened Q12 and replaced its registered
 schemas with converter scripts. Q15 and Q16 are open. Q17 and Q18 are resolved,
-with the details they mark as proposed or open. Proposals that are not yet part
+with the details they mark as proposed or open. Q19 records a proposed decision
+that the prototype implements, pending the owner. Proposals that are not yet part
 of the design, including running an extractor outside a scan, are in
 [IDEAS.md](IDEAS.md). Root replacement and rebinding must support backups
 restored off the original host. The catalog's logical archive and Blob
@@ -1015,6 +1016,54 @@ extractor. An override shows Y's thumbnail at every occurrence of X, keeps
 working after Y's file leaves the tree, and is logged with before and after
 values. Clearing it restores X's derived thumbnail. An override changes no
 derived metadata of X.
+
+## Q19. How long a full read rules out other content
+
+**Status:** Proposed decision, implemented in the prototype; awaiting the
+owner.
+
+**References:** [Check](DESIGN.md#61-purpose),
+[interpretation](DESIGN.md#62-interpretation),
+[projection rules](DESIGN.md#73-projection-rules),
+[bundles](DESIGN.md#123-bundles).
+
+**Issue:** A Check may compare a file with a Blob the request names, and a
+bundle check does so for every path. §6.1 says not to treat a Blob as plausible
+when intervening usable evidence rules it out. Two kinds of evidence rule a
+Blob out at a file: a size or sample comparison that differed, and a full read
+that recognized other content. The first stands until a full read (§7.3); the
+second had stood only while the file's size and timestamps were unchanged since
+that read. So a bundle file edited between sampled blocks, found as other
+content A1 by a bundle Verify, became `plausibly_intact` again on the next
+bundle Check after nothing but a `chmod` (or a `chown`, a new hard link, an ACL
+or xattr change), and the file itself went from verified A1, the truth, to
+plausible A0, the Blob the full read had ruled out.
+
+**Proposed decision:** Both kinds have the same lifetime. At an occurrence whose
+last full read recognized A, every Blob other than A is ruled out until the next
+full read, whatever happens to the file's metadata meanwhile, as every Blob a
+comparison ruled out there is. A ruled-out Blob is never sampled; a requested one
+is still compared by size, and a file up to 1 MiB is read in full.
+
+The consequence: a file legitimately rewritten in place to X after a full read
+found A does not become plausible X by Check. A requested or bundle comparison
+with X is not made, and the bundle check counts the path as changed, until a
+Verify; this is how §7.3 treats a known contradiction. The usual Check of a
+verified file that was modified compares it with A itself and is unaffected.
+
+**Alternative:** Lift the exclusion when the file's size or modification time
+changes, the changes that can come with new content, but not on a change time
+alone. Its cost: an edit that keeps size and mtime (some tools restore the mtime
+after writing) would again let a sample of a Blob the full read ruled out make
+the file plausible, which is the failure above; and the rule would depend on
+which timestamps a tool preserves.
+
+**Acceptance cases:** A bundle file edited between sampled blocks is `damaged`
+after a bundle Verify, and stays `damaged` on later bundle Checks, after a
+`chmod`, and after a new hard link. Rewritten in place to the bundle's bytes, it
+is `changed` ("not compared again") by a bundle Check and `intact` after a bundle
+Verify. The usual Check of a modified verified file still makes it plausible on a
+match.
 
 ## Other implementation decisions already recorded
 

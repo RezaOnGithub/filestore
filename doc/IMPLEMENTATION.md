@@ -364,13 +364,20 @@ Check must not let X assert more than it tested, so what has been ruled
 out at the occurrence is part of the projection, derived from published
 evidence in order and so rebuilt by `project::rebuild`:
 
-* **Ruled out at an occurrence** are the Blobs that a confirmed size or
-  sample comparison there has ruled out since its last full read
+* **Ruled out at an occurrence, until its next full read,** are the
+  Blobs that a confirmed size or sample comparison there has ruled out
   (`occurrences.ruled_out`; a full read empties it, a new occurrence has
-  none), and, while the occurrence is verified as A and the opened file's
-  size and timestamps are still those of the read that verified it, every
-  Blob but A (§6.1: "don't treat it as plausible when intervening usable
-  evidence rules it out").
+  none), and, once a full read there has recognized A
+  (`verified_blob_id`), every Blob but A (§6.1: "don't treat it as
+  plausible when intervening usable evidence rules it out"). Both last
+  until the next full read, whatever happens to the file's metadata
+  meanwhile. So a file rewritten in place to X after a full read found
+  A is not made plausible X by a Check: a requested or bundle comparison
+  with X is "not compared again" (a bundle check counts the path as
+  *changed*) until a Verify, as §7.3 treats a known contradiction. The
+  usual Check of a verified file that was modified compares it with A
+  itself and is unaffected. This lifetime is a proposed decision that
+  awaits the owner (OPEN_QUESTIONS.md Q19).
 * **A ruled-out Blob is never sampled** (§7.3), requested or the usual
   target of a *changed* file. A requested one is compared by size first,
   which is free and conclusive; with the same size a file up to 1 MiB is
@@ -394,20 +401,21 @@ covers the others), a Check with a requested Blob X does this:
 | # | Occurrence | X | The scan | The projection records |
 | --- | --- | --- | --- | --- |
 | 1 | none, another object, or *unidentified* | any | compares: sizes, then a full read up to 1 MiB, else a sample against X's baseline | full read: *verified* as what it recognized; match: *plausible* X; mismatch: *changed* X, X ruled out |
-| 2 | *verified* A, unchanged since its read | A | compares | a match leaves *verified* A and records the check (a mismatch needs a change: row 4) |
-| 3 | *verified* A, unchanged | not A | X is ruled out by the verification (row 6) | *verified* A stays; the check is recorded, and a size mismatch rules X out |
-| 4 | *verified* A changed since its read, or *plausible* P | not ruled out | compares | match: *plausible* X; mismatch with A or P: *changed*; mismatch with another Blob: the check only, X ruled out |
-| 5 | *changed* C | not ruled out | compares | the check only, *changed* C stays; a mismatch also rules X out |
-| 6 | any | ruled out (C itself on a *changed* file, any Blob ruled out since the last full read, or row 3) | sizes only: a size mismatch; same size: a full read up to 1 MiB, else `no_baseline`; `compare_source = 'contradicted'` | the check only; a size mismatch with a *changed* file's own Blob refreshes it |
-| 7 | any | any, read in full (any Verify, a Check up to 1 MiB) | full read | *verified* as what it recognized; nothing ruled out any more |
+| 2 | *verified* A | A, not ruled out | compares | match with metadata unchanged since the full read: stays *verified* A, the check recorded; mismatch (an edit, or bit rot that changes no metadata): *changed* A, A ruled out |
+| 3 | a full read recognized A (*verified*, modified or not, *plausible* A, or *changed*) | not A | X is ruled out by that full read (row 7) | the content evidence stays; the check is recorded, and a size mismatch also rules X out by a comparison |
+| 4 | *verified* A, modified since its full read | A | compares | match: *plausible* A; mismatch: *changed* A, A ruled out |
+| 5 | *plausible* P, never read in full here | not ruled out | compares | match: *plausible* X; mismatch with P: *changed* P; with another Blob: the check only, X ruled out |
+| 6 | *changed* C, never read in full here | not ruled out | compares | the check only, *changed* C stays; a mismatch also rules X out |
+| 7 | any | ruled out (row 3, C itself, or any Blob a comparison ruled out since the last full read) | sizes first: a size mismatch; same size: a full read up to 1 MiB, else `no_baseline`; `compare_source = 'contradicted'` | the check only; a size mismatch with a *changed* file's own Blob refreshes its evidence |
+| 8 | any | read in full (any Verify, a Check up to 1 MiB) | full read | *verified* as what it recognized: nothing is ruled out by a comparison any more, and every other Blob is ruled out by this read |
 
-`tests/comparison.rs` has a test per row (`rule_1_…` to `rule_7_…`),
-and one that publishes hand-made samples which no scan produces any more,
-a match with another Blob on an unchanged verified file and with a
-ruled-out Blob, to keep those projection rules tested. Before requested
+`tests/comparison.rs` has a test per row (`rule_1_…` to `rule_8_…`;
+row 2 has two), and one that publishes hand-made samples which no scan
+produces any more, a match with a Blob ruled out by a full read or by a
+comparison, to keep those projection rules tested. Before requested
 comparisons, the compared Blob was always the occurrence's own, so these
 rules project such evidence as before, except that a *changed* file's
-own Blob is now compared by size.
+own Blob is now compared by size when the file is over 1 MiB.
 
 ### 1.10 Extractors (§4.2) — Simplified
 
