@@ -10,13 +10,13 @@
 //! handle comparison, so that comparison covers its time.
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, Result, thumbnail};
+use crate::{Error, Result, thumbnail, tool};
 
 pub trait StreamExtractor {
     fn name(&self) -> &'static str;
@@ -77,8 +77,14 @@ pub struct Settings {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     /// One run of a seeking extractor, every program it starts included,
-    /// must finish within this time; it is killed at the deadline.
+    /// must finish within this time; it is stopped at the deadline.
     pub deadline: Duration,
+    /// Time a program stopped at the deadline has between `SIGTERM` and
+    /// `SIGKILL`, to remove its temporary files.
+    pub grace: Duration,
+    /// Each program run gets a directory of its own in this one, as its
+    /// working and temporary directory (`tool.rs`).
+    pub scratch: PathBuf,
     /// Skip a seeking extractor whose result for the Blob and identity
     /// exists (§4.2). Only tests turn this off: conflict detection, which
     /// keeps the first result when a re-run differs, is otherwise never
@@ -88,16 +94,34 @@ pub struct Settings {
 
 /// The default deadline of a seeking extractor's run.
 pub const DEADLINE: Duration = Duration::from_secs(30);
+/// The default time between `SIGTERM` and `SIGKILL` at the deadline.
+pub const GRACE: Duration = Duration::from_secs(1);
+/// The directory under the catalog that holds the scratch directories of
+/// programs while they run; opening the catalog empties it.
+pub const SCRATCH_DIR: &str = "tmp";
 
-impl Default for Settings {
-    fn default() -> Settings {
+impl Settings {
+    /// The defaults, for a catalog in `catalog_dir`.
+    pub fn new(catalog_dir: &Path) -> Settings {
         Settings {
             magick: "magick".into(),
             pdftoppm: "pdftoppm".into(),
             ffmpeg: "ffmpeg".into(),
             ffprobe: "ffprobe".into(),
             deadline: DEADLINE,
+            grace: GRACE,
+            scratch: catalog_dir.join(SCRATCH_DIR),
             skip_existing: true,
+        }
+    }
+
+    /// Limits for one program run that must end by `deadline`.
+    pub fn limits(&self, deadline: Instant, max_output: usize) -> tool::Limits<'_> {
+        tool::Limits {
+            scratch: &self.scratch,
+            deadline,
+            grace: self.grace,
+            max_output,
         }
     }
 }

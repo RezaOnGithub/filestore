@@ -132,9 +132,11 @@ scenarios.
   `extract::registry()` lists them: `sniff` runs on every full read, the
   others only in a Verify that names them (Check refuses them). A seeking
   extractor (`thumbnail.rs`) runs external programs through `tool::run`,
-  which passes the open handle as descriptor 3 and never a path, and kills
-  them, with whatever they started, at a deadline, when they exit, and if
-  the scanner dies; its version includes the versions the tools report.
+  which passes the open handle as descriptor 3 and never a path, runs them
+  in a scratch directory under `<catalog>/tmp/` that it removes afterwards,
+  and stops them, with whatever they started, at a deadline, when they
+  exit, and if the scanner dies; its version includes the versions the
+  tools report.
   Large outputs are files under `<catalog>/artifacts/<blob id>/`
   (`artifacts.rs`), written before the row that refers to them commits;
   opening a catalog removes files no row refers to. Tests substitute

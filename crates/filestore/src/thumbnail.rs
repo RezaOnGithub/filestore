@@ -16,7 +16,7 @@
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -98,10 +98,10 @@ pub fn make(config: &str, settings: &Settings) -> Box<dyn SeekingExtractor> {
     let size = serde_json::from_str::<Value>(config).ok().and_then(|v| v["size"].as_u64()).unwrap_or(DEFAULT_SIZE);
     let version = format!(
         "{VERSION};magick={};pdftoppm={};ffmpeg={};ffprobe={}",
-        tool_version(&settings.magick, "-version", settings.deadline),
-        tool_version(&settings.pdftoppm, "-v", settings.deadline),
-        tool_version(&settings.ffmpeg, "-version", settings.deadline),
-        tool_version(&settings.ffprobe, "-version", settings.deadline),
+        tool_version(&settings.magick, "-version", settings),
+        tool_version(&settings.pdftoppm, "-v", settings),
+        tool_version(&settings.ffmpeg, "-version", settings),
+        tool_version(&settings.ffprobe, "-version", settings),
     );
     Box::new(Thumbnail {
         size,
@@ -113,10 +113,10 @@ pub fn make(config: &str, settings: &Settings) -> Box<dyn SeekingExtractor> {
 
 /// A tool's version from what it prints when asked: `missing` when it is
 /// not installed, `unknown` when it cannot say.
-fn tool_version(program: &Path, arg: &str, deadline: Duration) -> String {
+fn tool_version(program: &Path, arg: &str, settings: &Settings) -> String {
     let mut cmd = Command::new(program);
     cmd.arg(arg);
-    match tool::run(cmd, None, Instant::now() + deadline, 1 << 16) {
+    match tool::run(cmd, None, &settings.limits(Instant::now() + settings.deadline, 1 << 16)) {
         Err(ToolError::Missing) => "missing".into(),
         Err(_) => "unknown".into(),
         // pdftoppm prints its version on standard error.
@@ -208,7 +208,7 @@ impl Thumbnail {
             "json",
             "/dev/fd/3",
         ]);
-        let listed = finish(tool::run(probe, Some(file), deadline, 1 << 20), "ffprobe")?;
+        let listed = finish(tool::run(probe, Some(file), &self.settings.limits(deadline, 1 << 20)), "ffprobe")?;
         let streams: Value = serde_json::from_slice(&listed)
             .map_err(|e| SeekError::Failed(format!("ffprobe printed no stream list: {e}")))?;
         let streams = streams["streams"].as_array().cloned().unwrap_or_default();
@@ -245,7 +245,7 @@ impl Thumbnail {
 
     /// Run a tool that writes one PNG to standard output, and check it.
     fn png(&self, cmd: Command, tool: &str, file: &File, deadline: Instant, source: &str) -> Result<SeekOutput, SeekError> {
-        let bytes = finish(tool::run(cmd, Some(file), deadline, MAX_PNG), tool)?;
+        let bytes = finish(tool::run(cmd, Some(file), &self.settings.limits(deadline, MAX_PNG)), tool)?;
         let Some((width, height)) = png_size(&bytes) else {
             return Err(SeekError::Failed(format!("{tool} did not write a PNG")));
         };

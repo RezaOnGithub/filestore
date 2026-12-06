@@ -386,20 +386,32 @@ post-restore Checks useful (1.3).
   * Cancellation is still noticed only between files: a file's extractors
     finish, or reach their deadline, first.
 * **External programs** (`tool.rs`) get the read's open handle as
-  descriptor 3, which they reopen as `/dev/fd/3`, and never a path. Each
-  runs in `/`, so that no file a tool might write where it runs lands in
-  the scanned tree, and in its own process group, without a sandbox
-  (Q17); the group is killed when the extractor's deadline (30 s for one
-  file, all its programs together) passes or its standard output exceeds
-  a cap, and also when the program exits, so nothing it started in the
-  background survives it. The program gets `PR_SET_PDEATHSIG`: if the
-  scanner dies (a crash, a `kill -9` of the CLI), the program is killed
-  too rather than left running without a deadline. Programs it started
-  itself do not inherit that, so a shell script's children can still
-  outlive a killed scanner. A program that does not exist is reported as
-  missing. The tool paths, the
-  deadline, and the skip switch are `Catalog::extraction`; the server and
-  the CLI use the defaults, tests substitute scripts.
+  descriptor 3, which they reopen as `/dev/fd/3`, and never a path. There
+  is no sandbox (Q17), but:
+  * Each run gets a new private directory under `<catalog>/tmp/` as its
+    working directory, `TMPDIR`, and `MAGICK_TEMPORARY_PATH`, removed when
+    the run ends, however it ends; opening the catalog empties
+    `<catalog>/tmp/` of what a dead process left. So no file a tool writes
+    where it runs lands in the scanned tree, and temporary files, such as
+    ImageMagick's disk pixel cache, which holds decoded content, stay
+    inside the catalog's privacy boundary and do not pile up after a
+    killed run.
+  * It runs in its own process group. When the extractor's deadline (30 s
+    for one file, all its programs together) passes, or its standard
+    output exceeds a cap, the group gets `SIGTERM`, then `SIGKILL` once
+    the program has exited or after a grace period of 1 s. When the
+    program exits normally, the rest of its group is killed, so nothing
+    it started in the background survives it.
+  * The program gets `PR_SET_PDEATHSIG`: if the scanner dies (a crash, a
+    `kill -9` of the CLI), the program is killed too rather than left
+    running without a deadline. Programs it started itself do not inherit
+    that, so a shell script's children can still outlive a killed
+    scanner.
+
+  A program that does not exist is reported as missing. The tool paths,
+  the deadline, the grace period, the scratch directory, and the skip
+  switch are `Catalog::extraction`; the server and the CLI use the
+  defaults, tests substitute scripts.
 * **Thumbnails** (`thumbnail.rs`), setting `size` (16–1024, default 256),
   choose their tool from the `sniff` format:
 
@@ -649,7 +661,7 @@ ID suffices.
 | --- | --- | --- |
 | Root configured through a symlink | `init` canonicalizes it; the catalog stores the resolved directory, relative to the catalog directory. | Re-pointing the symlink later does not change the catalog's root. |
 | Catalog inside the root, or the root inside the catalog | Rejected at `init`. | Catalog files are never scanned as archive content. |
-| Who can read the catalog | `init` creates the catalog directory with mode 0700; thumbnails under `artifacts/` are inside it. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
+| Who can read the catalog | `init` creates the catalog directory with mode 0700; thumbnails under `artifacts/` and the temporary files of thumbnail tools under `tmp/` are inside it. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
 | Two catalogs on one root | Allowed; each has its own lock. | Read-only scanning means they do not interfere. |
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
@@ -822,7 +834,7 @@ not replace the status, so last-known evidence stays visible.
 | Write batching | 250 ms; committed before reads of ≥ 8 MiB and before a seeking extractor runs | `scan::BATCH_INTERVAL`, `LARGE_READ` |
 | Read buffer | 1 MiB | `scan::READ_BUFFER` |
 | `sniff` head | first 8 KiB | `extract.rs` |
-| Seeking extractor deadline | 30 s per file, all its programs together | `extract::DEADLINE` |
+| Seeking extractor deadline | 30 s per file, all its programs together; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::DEADLINE`, `extract::GRACE` |
 | Thumbnail size | 256 px on the longer side (setting 16–1024) | `thumbnail::DEFAULT_SIZE` |
 | Tool output | 16 MiB of PNG at most | `thumbnail.rs` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |

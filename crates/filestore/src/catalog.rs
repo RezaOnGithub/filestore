@@ -1,8 +1,10 @@
 //! Catalog directory, database connection, process lock, and recovery.
 //!
-//! Layout: `<catalog>/catalog.sqlite`, `<catalog>/lock`, and extractor
-//! artifacts under `<catalog>/artifacts/` (see `artifacts.rs`). The scan
-//! root is stored relative to the catalog directory and must lie outside it.
+//! Layout: `<catalog>/catalog.sqlite`, `<catalog>/lock`, extractor
+//! artifacts under `<catalog>/artifacts/` (see `artifacts.rs`), and the
+//! scratch directories of external programs while they run under
+//! `<catalog>/tmp/` (see `tool.rs`). The scan root is stored relative to the
+//! catalog directory and must lie outside it.
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -16,7 +18,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::ids::{new_public_id, now_ms};
-use crate::{Error, Result, artifacts, extract, pathenc, query};
+use crate::{Error, Result, artifacts, extract, pathenc, query, tool};
 
 pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = include_str!("schema.sql");
@@ -107,8 +109,8 @@ impl Catalog {
     }
 
     /// Open an existing catalog, taking the process lock, recovering
-    /// sessions left running by a previous process, and removing artifact
-    /// files that no result refers to.
+    /// sessions left running by a previous process, removing artifact files
+    /// that no result refers to, and emptying the scratch directory.
     pub fn open(dir: &Path) -> Result<Catalog> {
         let dir = dir
             .canonicalize()
@@ -142,6 +144,10 @@ impl Catalog {
             [now_ms()],
         )?;
         let swept = artifacts::sweep(&conn, &dir)?;
+        // Scratch directories of programs whose process died while they ran.
+        let scratch = dir.join(extract::SCRATCH_DIR);
+        tool::clear(&scratch).map_err(|e| Error::io(format!("emptying {}", scratch.display()), e))?;
+        let extraction = extract::Settings::new(&dir);
         Ok(Catalog {
             conn,
             dir,
@@ -149,7 +155,7 @@ impl Catalog {
             _lock: lock,
             recovered,
             swept,
-            extraction: extract::Settings::default(),
+            extraction,
             aggregates: RefCell::new(None),
         })
     }

@@ -358,6 +358,30 @@ fn a_tool_past_the_deadline_is_killed_and_the_content_stands() {
 }
 
 #[test]
+fn a_stopped_tool_leaves_no_files_behind() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    let log = e._tmp.path().join("tools/cwd");
+    // Write where ImageMagick puts its pixel cache and where the program
+    // runs, then outlast the deadline.
+    fake_tools(
+        &mut e,
+        &format!("echo cache > \"$TMPDIR/magick-cache\"\necho here > here\npwd > {}\nsleep 30 & wait", log.display()),
+    );
+    e.cat.extraction.deadline = Duration::from_millis(500);
+
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert_eq!(diagnostics(&e, "extractor_timeout").len(), 1);
+    let cwd = PathBuf::from(fs::read_to_string(&log).unwrap().trim());
+    let scratch = e.cat.dir().join("tmp");
+    assert_eq!(cwd.parent(), Some(scratch.as_path()), "the tool ran in a scratch directory in the catalog");
+    assert!(!cwd.exists(), "which is gone, with what the tool wrote");
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+    let tree: Vec<_> = fs::read_dir(&e.root).unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert_eq!(tree, vec!["a.png"], "nothing was written into the scanned tree");
+}
+
+#[test]
 fn a_rerun_that_differs_is_a_conflict_and_the_first_result_stays() {
     let mut e = env();
     let tools = e._tmp.path().join("tools");
@@ -419,7 +443,11 @@ fn opening_the_catalog_removes_artifacts_that_no_result_refers_to() {
     let kept = artifact_files(&e);
     assert_eq!(kept.len(), 1);
     let blob = e.state("a.png").unwrap().blob.unwrap();
-    for orphan in [format!("artifacts/{blob}/thumbnail-0000000000000000.png"), "artifacts/blob_gone/x.png".into()] {
+    for orphan in [
+        format!("artifacts/{blob}/thumbnail-0000000000000000.png"),
+        "artifacts/blob_gone/x.png".into(),
+        "tmp/run_of_a_dead_process/magick-cache".into(),
+    ] {
         let p = e.cat.dir().join(orphan);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, b"left by a rolled-back result").unwrap();
@@ -432,5 +460,6 @@ fn opening_the_catalog_removes_artifacts_that_no_result_refers_to() {
     assert_eq!(cat.swept, 2);
     assert!(dir.join(&kept[0]).exists());
     assert!(!dir.join("artifacts/blob_gone").exists());
+    assert!(!dir.join("tmp").exists(), "scratch directories are removed too");
     assert_eq!(fs::read_dir(dir.join(format!("artifacts/{blob}"))).unwrap().count(), 1);
 }
