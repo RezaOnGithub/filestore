@@ -21,6 +21,7 @@ fn api_requests_without_the_token_are_refused() {
         ("GET", "/api/status"),
         ("GET", "/api/tree"),
         ("GET", "/api/scans"),
+        ("GET", "/api/files?path=docs"),
         // Requests without a body, which a page on another origin could
         // send if the browser added a credential by itself.
         ("POST", "/api/root/adopt"),

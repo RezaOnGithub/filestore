@@ -845,7 +845,14 @@ ID suffices.
   PLANS.md named the verifying read's opened observation, which is the
   same until a later scan observes the file again. The statement records
   the latest publication as `evaluated_seq` when a path was resolved,
-  and none when every line named its Blob.
+  and none when every line named its Blob. `links::files_below`
+  (`GET /api/files`) applies the same rules, in the same function, to
+  every current file below a directory, so that a frontend declaring a
+  directory a bundle can say beforehand which files would fail and why.
+  It also lists the directories below whose contents are not established
+  (unlisted, stale, or on another filesystem), whose files a statement
+  made from the list would miss. The statement's own resolution stays
+  the authority: evidence may change in between.
 * **Schema.** `link_statements` and `manifest_links` (§13.6's names),
   with shorter column names (`base` as root-relative bytes,
   `observed_since`, `evaluated_seq`, `semantic_op_id`). Immutability and
@@ -1186,6 +1193,7 @@ not replace the status, so last-known evidence stays visible.
 | Tool output | 16 MiB of PNG at most | `thumbnail.rs` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
+| Files below a directory | 100,000 (a request may ask for fewer); 1,000 incomplete directories | `links::FILES_LIMIT`, `INCOMPLETE_LIMIT` |
 | API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries | `api.rs` |
 | Suggestion evidence | 200 items per suggestion (total count reported) | `advise::EVIDENCE_LIMIT` |
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |

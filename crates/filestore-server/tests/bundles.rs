@@ -278,3 +278,81 @@ fn the_cli_submits_a_statement_from_standard_input() {
     assert_eq!(list.as_array().unwrap().len(), 1, "only the accepted statement: {list}");
     assert_eq!(list[0]["id"], accepted["id"]);
 }
+
+#[test]
+fn the_files_below_a_directory_say_whether_each_would_resolve() {
+    let s = scratch();
+    std::fs::create_dir_all(s.root.join("docs/sub")).unwrap();
+    std::fs::write(s.root.join("docs/sub/d.txt"), b"delta\n").unwrap();
+    std::os::unix::fs::symlink("a.txt", s.root.join("docs/link")).unwrap();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs/a.txt", "kind": "file"}, {"path": "docs/sub/d.txt", "kind": "file"}]}));
+    // d.txt touched after it was verified; a directory that is not listed.
+    let d = std::fs::File::options().write(true).open(s.root.join("docs/sub/d.txt")).unwrap();
+    d.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    drop(d);
+    std::fs::create_dir(s.root.join("docs/new")).unwrap();
+    scan(&srv, json!({"operation": "inventory", "targets": [{"path": "docs", "kind": "dir"}]}));
+    std::fs::write(s.root.join("docs/new/e.txt"), b"echo\n").unwrap();
+    std::fs::create_dir(s.root.join("docs/newer")).unwrap();
+    scan(&srv, json!({"operation": "inventory", "targets": [{"path": "docs", "kind": "dir", "depth": 0}]}));
+
+    let v = srv.get_json("/api/files?path=docs");
+    assert_eq!(
+        v,
+        json!({
+            "path": "docs",
+            "files": [
+                {"path": "a.txt", "reason": null, "message": null},
+                {"path": "b.txt", "reason": "occurrence_unidentified", "message": "the file at docs/b.txt was never verified"},
+                {"path": "sub/d.txt", "reason": "modified_since_verification",
+                 "message": "the modification time of docs/sub/d.txt differs from the read that verified it"},
+            ],
+            "total": 3,
+            "unresolved": 2,
+            "truncated": false,
+            "others": 1,
+            // e.txt is not known yet: `new` changed since it was listed.
+            "incomplete": [{"path": "new", "status": "stale"}, {"path": "newer", "status": "unlisted"}],
+            "incomplete_total": 2,
+        })
+    );
+    // What a statement of those files gets: the same reasons, line by line.
+    let lines: Vec<Value> = std::iter::once(header("docs"))
+        .chain(v["files"].as_array().unwrap().iter().map(|f| json!({"path": f["path"]})))
+        .collect();
+    let (_, failures) = rejection(submit(&srv, "/api/link-statements", &jsonl(&lines)));
+    let got: Vec<(Value, Value, Value)> =
+        failures.as_array().unwrap().iter().map(|f| (f["path"].clone(), f["reason"].clone(), f["message"].clone())).collect();
+    let want: Vec<(Value, Value, Value)> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| !f["reason"].is_null())
+        .map(|f| (f["path"].clone(), f["reason"].clone(), f["message"].clone()))
+        .collect();
+    assert_eq!(got, want);
+
+    // Below the root, paths are root-relative; the cap.
+    let root = srv.get_json("/api/files?path=");
+    let paths: Vec<&str> = root["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, vec!["c.txt", "docs/a.txt", "docs/b.txt", "docs/sub/d.txt"]);
+    let cut = srv.get_json("/api/files?path=docs&limit=1");
+    assert_eq!(cut["files"], json!([{"path": "a.txt", "reason": null, "message": null}]));
+    assert_eq!((cut["total"].as_u64(), cut["unresolved"].as_u64(), cut["truncated"].as_bool()), (Some(3), Some(2), Some(true)));
+    assert_eq!(srv.get_json("/api/files?path=docs&limit=100000")["truncated"], false);
+
+    // Errors, in the error shape; the token.
+    for (q, status) in [
+        ("path=docs&limit=0", StatusCode::BAD_REQUEST),
+        ("path=docs&limit=100001", StatusCode::BAD_REQUEST),
+        ("path=docs&limit=many", StatusCode::BAD_REQUEST),
+        ("path=docs/../c.txt", StatusCode::BAD_REQUEST),
+        ("path=docs/a.txt", StatusCode::BAD_REQUEST),
+        ("path=nowhere", StatusCode::NOT_FOUND),
+    ] {
+        srv.authed("GET", &format!("/api/files?{q}")).send().assert_error(status);
+    }
+    srv.request("GET", "/api/files?path=docs").send().assert_error(StatusCode::UNAUTHORIZED);
+}

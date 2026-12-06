@@ -174,6 +174,7 @@ Lists are cut at a fixed length; none is paginated.
 | `GET /api/location` | 200 occurrences, 300 events, 20 same-inode paths | newest first |
 | `GET /api/blobs/{id}` | 500 occurrences | current first, then by path |
 | `GET /api/history` | 500 | newest first |
+| `GET /api/files` | 100,000 files, or `limit` (`truncated` says so); 1,000 directories (`incomplete_total` counts all) | by path (bytewise) |
 | Suggestions | 200 evidence items each (`evidence_total` counts all) | |
 
 Link statements, their lines and links, and bundle checks and their
@@ -740,6 +741,7 @@ of:
 | [`POST /api/lineages/{id}/revisions`](#post-apilineagesidrevisions) | Add a revision |
 | [`PATCH /api/revisions/{id}`](#patch-apirevisionsid) | Edit a revision |
 | [`DELETE /api/revisions/{id}`](#delete-apirevisionsid) | Remove a revision |
+| [`GET /api/files`](#get-apifiles) | The files below a directory, and whether each would resolve |
 | [`POST /api/link-statements`](#post-apilink-statements) | Submit a link statement |
 | [`GET /api/link-statements`](#get-apilink-statements) | Link statements |
 | [`GET /api/link-statements/{id}`](#get-apilink-statementsid) | One statement with its lines and checks |
@@ -1233,6 +1235,31 @@ immutable. `replaces` supersedes the named statement in the same step
 a replacement. Both statements stay stored, and only current ones count:
 a [Blob's links](#get-apiblobsid) are those of current statements. Links
 of unrelated statements on one Blob coexist.
+
+#### `GET /api/files`
+
+Query: `path` (optional, default `""`, the root), a directory; `limit`
+(optional, from 1 to 100,000, the default). Every current file below
+the directory, at any depth, with whether a `path` line naming it in a
+statement whose `base` is that directory would [resolve](#naming-a-file-by-path)
+now: what declaring the directory a bundle would submit. Like a
+statement, it reads the catalog only. 404 when no current directory is at
+`path`, 400 when what is there is not a directory, and for a `limit`
+out of range.
+
+| Field | Type | |
+| --- | --- | --- |
+| `path` | string | The directory, normalized. |
+| `files` | object[] | By path, at most `limit`: `{path, reason, message}`. `path` is relative to the directory (the line's `path`); `reason` is null when the path resolves, else the [failure reason](#statement-failure-reasons) a statement would get for it, without `observed_since`, and `message` the same explanation; both null together. |
+| `total` | integer | Every current file below, listed or not. |
+| `unresolved` | integer | Of them, those that would not resolve. |
+| `truncated` | boolean | `files` holds fewer than `total`. |
+| `others` | integer | Current entries below that are neither regular files nor directories, or whose type is unknown (symlinks, special files, entries whose metadata could not be read). A statement of the files would not name them. |
+| `incomplete` | object[] | The directory itself (`path` `""`) and the directories below it whose contents the catalog has not established, by path, at most 1,000: `{path, status}`, `status` the [entry status](#entry-statuses) `unlisted`, `stale` (also after a listing that failed), or `boundary`. Files there may be missing from `files`; a `verify` of the directory, of unlimited depth, lists them. |
+| `incomplete_total` | integer | All such directories. |
+
+The answer is as of the latest publication; a statement submitted later
+is resolved anew, and the statement's answer is the one that counts.
 
 #### `POST /api/link-statements`
 

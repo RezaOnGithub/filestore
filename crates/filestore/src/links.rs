@@ -422,6 +422,49 @@ fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures, given: &m
     (f.total == before).then_some((line, value))
 }
 
+/// What path resolution reads of a current occurrence: its own columns and
+/// the opened observation of the read that verified it.
+struct Seen {
+    kind: Option<String>,
+    content: String,
+    content_blob: Option<i64>,
+    verified_blob: Option<i64>,
+    verified_read: Option<i64>,
+    /// Inode, size, modification and change time, as last observed.
+    now: [Option<i64>; 4],
+    issue: Option<String>,
+    meta_issue: Option<String>,
+    last_obs: i64,
+    last_seq: i64,
+    /// The same, as the verifying read opened the file.
+    then: [Option<i64>; 4],
+}
+
+/// The columns of `Seen`, from `SEEN_FROM`.
+const SEEN_COLUMNS: &str = "o.kind, o.content, o.content_blob_id, o.verified_blob_id, o.verified_read_id,
+        o.ino, o.size, o.mtime_ns, o.ctime_ns, o.issue, o.meta_issue, o.last_obs_id, o.last_seq,
+        v.ino, v.size, v.mtime_ns, v.ctime_ns";
+const SEEN_FROM: &str = "FROM occurrences o JOIN locations l ON l.id = o.location_id
+        LEFT JOIN reads r ON r.id = o.verified_read_id
+        LEFT JOIN observations v ON v.id = r.opened_obs_id";
+
+/// A `Seen` from `SEEN_COLUMNS`, which start at column `at`.
+fn seen(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Seen> {
+    Ok(Seen {
+        kind: r.get(at)?,
+        content: r.get(at + 1)?,
+        content_blob: r.get(at + 2)?,
+        verified_blob: r.get(at + 3)?,
+        verified_read: r.get(at + 4)?,
+        now: [r.get(at + 5)?, r.get(at + 6)?, r.get(at + 7)?, r.get(at + 8)?],
+        issue: r.get(at + 9)?,
+        meta_issue: r.get(at + 10)?,
+        last_obs: r.get(at + 11)?,
+        last_seq: r.get(at + 12)?,
+        then: [r.get(at + 13)?, r.get(at + 14)?, r.get(at + 15)?, r.get(at + 16)?],
+    })
+}
+
 /// Resolve a `path` line from the occurrence projection (§12.2, "Naming a
 /// file by path"). `Err` carries the reason and a message.
 fn resolve(
@@ -431,68 +474,49 @@ fn resolve(
     observed_since: Option<i64>,
 ) -> Result<std::result::Result<Resolved, (&'static str, String)>> {
     let shown = pathenc::encode(path);
-    #[allow(clippy::type_complexity)]
-    let row: Option<(
-        Option<String>,
-        String,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        [Option<i64>; 4],
-        Option<String>,
-        Option<String>,
-        i64,
-        i64,
-        [Option<i64>; 4],
-    )> = match epoch {
+    let row = match epoch {
         None => None,
         Some(epoch) => conn
-            .prepare_cached(
-                "SELECT o.kind, o.content, o.content_blob_id, o.verified_blob_id, o.verified_read_id,
-                        o.ino, o.size, o.mtime_ns, o.ctime_ns, o.issue, o.meta_issue, o.last_obs_id, o.last_seq,
-                        v.ino, v.size, v.mtime_ns, v.ctime_ns
-                 FROM occurrences o JOIN locations l ON l.id = o.location_id
-                 LEFT JOIN reads r ON r.id = o.verified_read_id
-                 LEFT JOIN observations v ON v.id = r.opened_obs_id
-                 WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL",
-            )?
-            .query_row(
-                params![path, epoch],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
-                        r.get(9)?,
-                        r.get(10)?,
-                        r.get(11)?,
-                        r.get(12)?,
-                        [r.get(13)?, r.get(14)?, r.get(15)?, r.get(16)?],
-                    ))
-                },
-            )
+            .prepare_cached(&format!(
+                "SELECT {SEEN_COLUMNS} {SEEN_FROM} WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL"
+            ))?
+            .query_row(params![path, epoch], |r| seen(r, 0))
             .optional()?,
     };
-    let Some((kind, content, content_blob, verified_blob, verified_read, now, issue, meta_issue, last_obs, last_seq, then)) =
-        row
-    else {
+    let Some(s) = row else {
         return Ok(Err(("location_unknown", format!("there is no current occurrence at {shown}"))));
     };
+    Ok(judge(&shown, s, observed_since))
+}
+
+/// The rules of §12.2 for the current occurrence at `shown`, in order: the
+/// first that fails gives the reason.
+fn judge(shown: &str, s: Seen, observed_since: Option<i64>) -> std::result::Result<Resolved, (&'static str, String)> {
+    let Seen {
+        kind,
+        content,
+        content_blob,
+        verified_blob,
+        verified_read,
+        now,
+        issue,
+        meta_issue,
+        last_obs,
+        last_seq,
+        then,
+    } = s;
     if kind.as_deref() != Some("file") {
         let what = kind.map(|k| format!("a {k}")).unwrap_or_else(|| "of unknown type".into());
-        return Ok(Err(("location_unknown", format!("{shown} is {what}, not a regular file"))));
+        return Err(("location_unknown", format!("{shown} is {what}, not a regular file")));
     }
     let (Some(blob), Some(read)) = (verified_blob, verified_read) else {
-        return Ok(Err(("occurrence_unidentified", format!("the file at {shown} was never verified"))));
+        return Err(("occurrence_unidentified", format!("the file at {shown} was never verified")));
     };
     if content == "changed" && content_blob == Some(blob) {
-        return Ok(Err((
+        return Err((
             "content_contradicted",
             format!("a later comparison at {shown} ruled out the Blob verified there"),
-        )));
+        ));
     }
     if now != then || content != "verified" || content_blob != Some(blob) {
         let what = ["inode", "size", "modification time", "change time"]
@@ -504,20 +528,20 @@ fn resolve(
             Some(w) => format!("the {w} of {shown} differs from the read that verified it"),
             None => format!("later content evidence at {shown} is about other content than the verified Blob"),
         };
-        return Ok(Err(("modified_since_verification", message)));
+        return Err(("modified_since_verification", message));
     }
     if let Some(i) = issue.or(meta_issue) {
-        return Ok(Err(("evidence_unresolved", format!("a later read or observation of {shown} failed: {i}"))));
+        return Err(("evidence_unresolved", format!("a later read or observation of {shown} failed: {i}")));
     }
     if let Some(since) = observed_since
         && last_seq < since
     {
-        return Ok(Err((
+        return Err((
             "observation_too_old",
             format!("{shown} was last observed in publication {last_seq}, before {since}"),
-        )));
+        ));
     }
-    Ok(Ok(Resolved { blob, read, obs: last_obs }))
+    Ok(Resolved { blob, read, obs: last_obs })
 }
 
 fn blob_row(conn: &Connection, public_id: &str) -> Result<Option<i64>> {
@@ -1052,5 +1076,157 @@ pub fn links_at(conn: &Connection, path: &[u8], blob: i64) -> Result<Vec<Located
         }
         out.push(located);
     }
+    Ok(out)
+}
+
+// ----- the files a statement could name -----------------------------------
+
+/// Files listed by `files_below` at most, unless asked for fewer.
+pub const FILES_LIMIT: usize = 100_000;
+/// Directories listed in `FilesBelow::incomplete` at most.
+const INCOMPLETE_LIMIT: usize = 1_000;
+
+/// A current file below a directory, and whether a `path` line naming it
+/// would resolve now.
+#[derive(Serialize, Clone, Debug)]
+pub struct FileBelow {
+    /// Relative to the directory: the line's `path` with the directory as
+    /// `base`.
+    pub path: String,
+    /// Null when the path resolves; else the reason it would fail
+    /// (§12.2), as a rejected statement gives it.
+    pub reason: Option<String>,
+    pub message: Option<String>,
+}
+
+/// A directory at or below the one asked about whose contents the catalog
+/// has not established.
+#[derive(Serialize, Clone, Debug)]
+pub struct IncompleteDir {
+    /// Relative to the directory asked about; `""` for itself.
+    pub path: String,
+    /// `unlisted`, `stale`, or `boundary`, as entry statuses.
+    pub status: String,
+}
+
+/// Every current file below a directory, by path, with whether each would
+/// resolve: what declaring the directory a bundle would submit.
+#[derive(Serialize, Clone, Debug)]
+pub struct FilesBelow {
+    pub path: String,
+    /// At most the limit asked for, by path (bytewise).
+    pub files: Vec<FileBelow>,
+    /// All current files below, listed or not.
+    pub total: usize,
+    /// Of them, those that would not resolve.
+    pub unresolved: usize,
+    /// `files` holds fewer than `total`.
+    pub truncated: bool,
+    /// Current entries below that are neither files nor directories, or of
+    /// unknown type: a statement of the files would not name them.
+    pub others: usize,
+    /// The directory itself and directories below whose contents are not
+    /// established, by path: files there may be missing from `files`.
+    pub incomplete: Vec<IncompleteDir>,
+    pub incomplete_total: usize,
+}
+
+impl FilesBelow {
+    /// Count a directory whose contents are not established.
+    fn note_dir(&mut self, rel: &[u8], boundary: bool, unlisted: bool, stale: bool) {
+        let status = if boundary {
+            "boundary"
+        } else if unlisted {
+            "unlisted"
+        } else if stale {
+            "stale"
+        } else {
+            return;
+        };
+        self.incomplete_total += 1;
+        if self.incomplete.len() < INCOMPLETE_LIMIT {
+            self.incomplete.push(IncompleteDir {
+                path: pathenc::encode(rel),
+                status: status.into(),
+            });
+        }
+    }
+}
+
+/// The current files below directory `path` (the text form), each judged
+/// as a `path` line of a statement whose `base` is `path` would be, with no
+/// `observed_since`. A path with no current directory is not found.
+pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesBelow> {
+    if !(1..=FILES_LIMIT).contains(&limit) {
+        return Err(Error::Invalid(format!("`limit` must be from 1 to {FILES_LIMIT}")));
+    }
+    let base = pathenc::decode_relative(path)?;
+    let epoch: Option<i64> = conn.query_row("SELECT max(id) FROM epochs", [], |r| r.get(0))?;
+    let dir: Option<(Option<String>, bool, bool, bool)> = conn
+        .query_row(
+            "SELECT o.kind, o.boundary, o.listing_enum_id IS NULL, o.listing_stale
+             FROM occurrences o JOIN locations l ON l.id = o.location_id
+             WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL",
+            params![base, epoch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let shown = pathenc::encode(&base);
+    let Some((kind, boundary, unlisted, stale)) = dir else {
+        return Err(Error::NotFound(format!("no current directory at {shown:?}")));
+    };
+    if kind.as_deref() != Some("dir") {
+        return Err(Error::Invalid(format!("{shown} is not a directory")));
+    }
+    let mut out = FilesBelow {
+        path: shown,
+        files: Vec::new(),
+        total: 0,
+        unresolved: 0,
+        truncated: false,
+        others: 0,
+        incomplete: Vec::new(),
+        incomplete_total: 0,
+    };
+    out.note_dir(b"", boundary, unlisted, stale);
+    // Below `base`: every path from `base/` up to, not including, `base0`
+    // (`0` follows `/`), bytewise; below the root, every path but the root.
+    let (lo, hi) = if base.is_empty() {
+        (Vec::new(), None)
+    } else {
+        ([base.as_slice(), b"/"].concat(), Some([base.as_slice(), b"0"].concat()))
+    };
+    let skip = if base.is_empty() { 0 } else { base.len() + 1 };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT l.path, o.boundary, o.listing_enum_id IS NULL, o.listing_stale, {SEEN_COLUMNS} {SEEN_FROM}
+         WHERE o.epoch_id = ?1 AND o.ended_seq IS NULL AND l.path > ?2 AND (?3 IS NULL OR l.path < ?3)
+         ORDER BY l.path"
+    ))?;
+    let mut rows = stmt.query(params![epoch, lo, hi])?;
+    while let Some(r) = rows.next()? {
+        let full: Vec<u8> = r.get(0)?;
+        let rel = &full[skip..];
+        let s = seen(r, 4)?;
+        match s.kind.as_deref() {
+            Some("dir") => out.note_dir(rel, r.get(1)?, r.get(2)?, r.get(3)?),
+            Some("file") => {
+                out.total += 1;
+                let verdict = judge(&pathenc::encode(&full), s, None).err();
+                if verdict.is_some() {
+                    out.unresolved += 1;
+                }
+                if out.files.len() < limit {
+                    let (reason, message) = verdict.map(|(r, m)| (r.to_string(), m)).unzip();
+                    out.files.push(FileBelow {
+                        path: pathenc::encode(rel),
+                        reason,
+                        message,
+                    });
+                }
+            }
+            _ => out.others += 1,
+        }
+    }
+    out.truncated = out.files.len() < out.total;
     Ok(out)
 }

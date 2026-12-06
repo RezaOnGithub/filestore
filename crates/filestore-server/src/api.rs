@@ -198,6 +198,7 @@ fn routes(h: Handle) -> Router {
         .route("/dir", get(dir))
         .route("/location", get(location))
         .route("/search", get(search))
+        .route("/files", get(files))
         .route("/blobs", get(blobs))
         .route("/blobs/{id}", get(blob))
         .route("/blobs/{id}/artifacts/{name}", get(artifact))
@@ -266,6 +267,19 @@ async fn dir(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiRe
 
 async fn location(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
     ok(h.call(move |w| query::location_detail(&w.cat, &q.path)).await?)
+}
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    #[serde(default)]
+    path: String,
+    limit: Option<usize>,
+}
+
+/// The current files below a directory, and whether a statement could name
+/// each by path now.
+async fn files(State(h): State<Handle>, ApiQuery(q): ApiQuery<FilesQuery>) -> ApiResult {
+    ok(h.call(move |w| links::files_below(&w.cat.conn, &q.path, q.limit.unwrap_or(links::FILES_LIMIT))).await?)
 }
 
 #[derive(Deserialize)]
