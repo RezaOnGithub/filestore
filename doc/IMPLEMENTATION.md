@@ -366,8 +366,12 @@ than it tested:
 
 * Each occurrence keeps the Blobs that a confirmed size or sample
   comparison has ruled out there since its last full read
-  (`occurrences.ruled_out`; a full read empties it). None of them is
-  sampled again, as for the usual target after a contradiction (2.3):
+  (`occurrences.ruled_out`; a full read empties it). A verified
+  occurrence that the opened file's size and timestamps show unchanged
+  since its verifying read also rules out every other Blob (§6.1: "don't
+  treat it as plausible when intervening usable evidence rules it out").
+  No ruled-out Blob is sampled, as for the usual target after a
+  contradiction (2.3):
   its size is compared, free and conclusive, and with the same size a
   file over 1 MiB gets `no_baseline` ("ruled out the requested content;
   Verify"). Such a read records `compare_source = 'contradicted'`, so the

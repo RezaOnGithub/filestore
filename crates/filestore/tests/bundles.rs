@@ -352,3 +352,26 @@ fn a_damaged_bundle_stays_damaged_on_later_checks() {
     assert_eq!(outcome(&c, "crab.mp4")["reason"], "the size differs");
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn a_bundle_found_damaged_by_a_full_read_is_not_made_plausible_by_a_sample() {
+    let e = env();
+    crab(&e, "c");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "c", &CRAB);
+    // An edit between sampled blocks: samples cannot see it, a full read can.
+    let mut mp4 = big(1, BIG);
+    mp4[65536 + 10] ^= 0x55;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("c/crab.mp4"), &mp4).unwrap();
+    let (_, c) = check(&e, Operation::Verify, &stmt, "c");
+    assert_eq!(state(&c), "damaged");
+    assert!(outcome(&c, "crab.mp4")["found"].is_string());
+    // The file untouched since, verified as other content: not sampled.
+    let (_, c) = check(&e, Operation::Check, &stmt, "c");
+    assert_eq!(state(&c), "damaged", "{:#}", c.report);
+    let p = outcome(&c, "crab.mp4");
+    assert_eq!(p["outcome"], "changed");
+    assert!(p["reason"].as_str().unwrap().contains("verified as other content and has not changed since"), "{p}");
+    e.assert_rebuild_matches();
+}

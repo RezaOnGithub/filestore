@@ -63,32 +63,50 @@ fn a_check_compares_a_moved_file_with_the_requested_blob() {
     e.assert_rebuild_matches();
 }
 
+/// Change a file's modification time, not its content.
+fn touch(e: &Env, path: &str) {
+    let f = fs::File::options().write(true).open(e.root.join(path)).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+}
+
 #[test]
-fn a_mismatch_with_a_wrong_blob_rules_out_only_that_blob() {
+fn a_wrong_blob_is_ruled_out_without_touching_the_verification() {
     let e = env();
     e.write("x.bin", &big(1, BIG));
     e.write("y.bin", &big(2, BIG));
     e.write("short.bin", &big(3, BIG - 1));
     e.scan(Operation::Verify, vec![dir("", None)]);
     let (x, y, short) = (blob(&e, "x.bin"), blob(&e, "y.bin"), blob(&e, "short.bin"));
+    let verified_x = |e: &Env, check: &str| {
+        let s = e.state("x.bin").unwrap();
+        assert_eq!((s.content.as_str(), s.blob.as_deref(), s.check.as_deref()), ("verified", Some(x.as_str()), Some(check)), "{s:?}");
+    };
 
-    // Same size: the samples differ.
+    // Unchanged since its verification as x, the file is not y: y is ruled
+    // out without a sample, and the read says so.
+    let r = e.scan(Operation::Check, vec![file_vs("x.bin", &y)]);
+    assert_eq!((r.summary["counts"]["no_baseline"].as_u64(), r.summary["counts"]["bytes_read"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(last_comparison(&e, "x.bin"), (Some(y.clone()), Some("contradicted".into())));
+    assert!(read_event(&e, "x.bin").contains("verified as other content and has not changed since"));
+    verified_x(&e, "no_baseline");
+    // Another size: the size comparison, still without reading content.
+    let r = e.scan(Operation::Check, vec![file_vs("x.bin", &short)]);
+    assert_eq!((r.summary["counts"]["size_mismatch"].as_u64(), r.summary["counts"]["bytes_read"].as_u64()), (Some(1), Some(0)));
+    verified_x(&e, "size_mismatch");
+    assert!(read_event(&e, "x.bin").contains(&format!("against {short}, already ruled out here: size differs")));
+
+    // Touched, the file may hold anything: y is sampled, differs, and is
+    // ruled out alone; the verification of x stays, shown as modified.
+    touch(&e, "x.bin");
     let r = e.scan(Operation::Check, vec![file_vs("x.bin", &y)]);
     assert_eq!(r.summary["counts"]["sample_mismatch"], 1);
-    let s = e.state("x.bin").unwrap();
-    assert_eq!(s.content, "verified", "the verification of x is untouched");
-    assert_eq!(s.blob.as_deref(), Some(x.as_str()));
-    assert_eq!(s.check.as_deref(), Some("sample_mismatch"));
     assert_eq!(last_comparison(&e, "x.bin"), (Some(y.clone()), Some("requested".into())));
-
-    // Another size: no content is read.
-    let r = e.scan(Operation::Check, vec![file_vs("x.bin", &short)]);
-    assert_eq!(r.summary["counts"]["size_mismatch"], 1);
-    assert_eq!(r.summary["counts"]["bytes_read"], 0);
-    let s = e.state("x.bin").unwrap();
-    assert_eq!((s.content.as_str(), s.blob.as_deref()), ("verified", Some(x.as_str())));
-    assert_eq!(s.check.as_deref(), Some("size_mismatch"));
-    assert!(read_event(&e, "x.bin").contains(&format!("against the requested {short}: size differs")));
+    verified_x(&e, "sample_mismatch");
+    assert!(e.state("x.bin").unwrap().modified);
+    // From now on y is not sampled there again.
+    let r = e.scan(Operation::Check, vec![file_vs("x.bin", &y)]);
+    assert_eq!(r.summary["counts"]["no_baseline"], 1);
+    assert!(read_event(&e, "x.bin").contains("already ruled out the requested content"));
 
     // A file never identified is ruled out as the requested Blob.
     e.write("z.bin", &big(4, BIG));
@@ -100,7 +118,7 @@ fn a_mismatch_with_a_wrong_blob_rules_out_only_that_blob() {
 }
 
 #[test]
-fn a_sample_match_with_another_blob_leaves_a_verification_in_place() {
+fn a_blob_other_than_a_standing_verification_is_not_sampled() {
     let e = env();
     // Two contents that differ only between sampled blocks: their sample
     // baselines agree.
@@ -113,12 +131,17 @@ fn a_sample_match_with_another_blob_leaves_a_verification_in_place() {
     let (a, b) = (blob(&e, "a.bin"), blob(&e, "b.bin"));
     assert_ne!(a, b);
 
+    // A sample would match b, but the file is a, verified and unchanged.
+    let r = e.scan(Operation::Check, vec![file_vs("a.bin", &b)]);
+    assert_eq!((r.summary["counts"]["no_baseline"].as_u64(), r.summary["counts"]["sample_match"].as_u64()), (Some(1), Some(0)));
+    let s = e.state("a.bin").unwrap();
+    assert_eq!((s.content.as_str(), s.blob.as_deref()), ("verified", Some(a.as_str())));
+    // Touched, it may hold anything: the sample matches b.
+    touch(&e, "a.bin");
     let r = e.scan(Operation::Check, vec![file_vs("a.bin", &b)]);
     assert_eq!(r.summary["counts"]["sample_match"], 1);
     let s = e.state("a.bin").unwrap();
-    assert_eq!(s.content, "verified", "a sample match never displaces a verification");
-    assert_eq!(s.blob.as_deref(), Some(a.as_str()));
-    assert_eq!(s.check.as_deref(), Some("sample_match"));
+    assert_eq!((s.content.as_str(), s.blob.as_deref()), ("plausible", Some(b.as_str())));
     e.assert_rebuild_matches();
 }
 
@@ -298,7 +321,99 @@ fn a_contradiction_stands_until_a_verify_whatever_else_is_compared() {
     e.scan(Operation::Verify, vec![file("f.bin")]);
     let s = e.state("f.bin").unwrap();
     assert_eq!((s.content.as_str(), s.blob.as_deref()), ("verified", Some(a.as_str())));
+    // While it is unchanged since, the verification itself rules x out;
+    // touched, x is compared again: nothing earlier rules it out any more.
+    let r = e.scan(Operation::Check, vec![file_vs("f.bin", &x)]);
+    assert_eq!(r.summary["counts"]["no_baseline"], 1);
+    touch(&e, "f.bin");
     let r = e.scan(Operation::Check, vec![file_vs("f.bin", &x)]);
     assert_eq!(r.summary["counts"]["sample_mismatch"], 1, "x may be compared again");
+    e.assert_rebuild_matches();
+}
+
+/// Publish a scan that holds one confirmed sample comparison of the file at
+/// `path`, unchanged, with Blob `compared`, result `content`: evidence the
+/// scanner itself no longer produces, such as a sample of a Blob it knows
+/// to be ruled out. The projection's rules must hold for any evidence.
+fn publish_sample(e: &Env, path: &str, compared: &str, content: &str) {
+    let c = &e.cat.conn;
+    let (loc, epoch, ino, size, mtime, ctime): (i64, i64, i64, i64, i64, i64) = c
+        .query_row(
+            "SELECT o.location_id, o.epoch_id, o.ino, o.size, o.mtime_ns, o.ctime_ns
+             FROM occurrences o JOIN locations l ON l.id = o.location_id WHERE l.path = ?1 AND o.ended_seq IS NULL",
+            [path.as_bytes()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .unwrap();
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state, epoch_id)
+         VALUES ('scan_by_hand_' || (SELECT count(*) FROM scans), 'check', '[]', 0, 'running', ?1)",
+        [epoch],
+    )
+    .unwrap();
+    let scan = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, role, kind, ino, size, mtime_ns, ctime_ns, observed_at, event_order)
+         VALUES (?1, ?2, 'opened', 'file', ?3, ?4, ?5, ?6, 0, 1)",
+        [scan, loc, ino, size, mtime, ctime],
+    )
+    .unwrap();
+    let obs = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO reads (scan_id, location_id, opened_obs_id, attempt, method, compared_blob_id, compare_source,
+                            policy_id, started_at, start_order)
+         VALUES (?1, ?2, ?3, 1, 'sample', (SELECT id FROM blobs WHERE public_id = ?4), 'requested',
+                 (SELECT min(id) FROM sampling_policies), 0, 2)",
+        rusqlite::params![scan, loc, obs, compared],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO read_results (read_id, content, bytes_read, after_size, after_mtime_ns, after_ctime_ns,
+                                   location_check, location_checked_at, finished_at, end_order)
+         VALUES (?1, ?2, 0, ?3, ?4, ?5, 'confirmed', 0, 0, 3)",
+        rusqlite::params![c.last_insert_rowid(), content, size, mtime, ctime],
+    )
+    .unwrap();
+    let seq: i64 = c.query_row("SELECT coalesce(max(publication_seq), 0) + 1 FROM scans", [], |r| r.get(0)).unwrap();
+    c.execute(
+        "UPDATE scans SET state = 'closed', outcome = 'succeeded', finished_at = 0, publication_seq = ?2 WHERE id = ?1",
+        [scan, seq],
+    )
+    .unwrap();
+    filestore::project::apply_scan(c, scan, seq).unwrap();
+}
+
+#[test]
+fn no_sample_match_displaces_a_verification_or_lifts_a_contradiction() {
+    let e = env();
+    e.write("a.bin", &big(1, BIG));
+    e.write("f.bin", &big(2, BIG));
+    e.write("x.bin", &big(3, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let (a, f, x) = (blob(&e, "a.bin"), blob(&e, "f.bin"), blob(&e, "x.bin"));
+
+    // A match with another Blob on an unchanged verified file.
+    publish_sample(&e, "a.bin", &x, "sample_match");
+    let s = e.state("a.bin").unwrap();
+    assert_eq!((s.content.as_str(), s.blob.as_deref(), s.check.as_deref()), ("verified", Some(a.as_str()), Some("sample_match")));
+
+    // A match with a Blob ruled out at the file: touched, then x differs.
+    touch(&e, "f.bin");
+    e.scan(Operation::Check, vec![file_vs("f.bin", &x)]);
+    publish_sample(&e, "f.bin", &x, "sample_match");
+    let s = e.state("f.bin").unwrap();
+    assert_eq!((s.content.as_str(), s.blob.as_deref(), s.check.as_deref()), ("verified", Some(f.as_str()), Some("sample_match")), "x stays ruled out");
+
+    // A match with the very Blob a changed file ruled out.
+    e.scan(Operation::Check, vec![file("f.bin")]);
+    let mut edited = big(2, BIG);
+    edited[0] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(e.root.join("f.bin"), &edited).unwrap();
+    e.scan(Operation::Check, vec![file("f.bin")]);
+    assert_eq!(e.state("f.bin").unwrap().content, "changed");
+    publish_sample(&e, "f.bin", &f, "sample_match");
+    let s = e.state("f.bin").unwrap();
+    assert_eq!((s.content.as_str(), s.blob.as_deref()), ("changed", Some(f.as_str())));
     e.assert_rebuild_matches();
 }

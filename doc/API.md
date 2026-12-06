@@ -270,8 +270,11 @@ nothing about the file:
   recorded as the file's `check` while its `blob` and `status` stay, and
   a `changed` file stays `changed`, with the Blob it ruled out, until a
   `verify`, whatever a comparison with another Blob finds.
-* No Blob that a comparison has ruled out at the file since its last full
-  read is sampled there again, requested or not. Its size is still
+* No Blob that is already ruled out at the file is sampled there,
+  requested or not: one that a comparison has ruled out since the file's
+  last full read, or, while a `verified` file is unchanged since the read
+  that verified it (same size and times), any other Blob than the one it
+  was verified as. Its size is still
   compared, which costs nothing and is conclusive: a differing size is a
   `size_mismatch` as always. Otherwise a file over 1 MiB gets
   `no_baseline`, and the read records that the Blob was already ruled out
