@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -251,7 +251,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
     out.extend(unidentified(&ctx, &moved_files));
     out.extend(plausible_only(&ctx));
     out.extend(overdue(&ctx));
-    out.extend(thumbnail_backfill(cat, &ctx)?);
+    out.extend(thumbnail_backfill(&ctx)?);
     out.extend(lineage_successors(&ctx)?);
     out.extend(name_sequences(&ctx)?);
     out.sort_by_key(|s| s.priority);
@@ -612,7 +612,7 @@ fn overdue(ctx: &Ctx) -> Option<Suggestion> {
 /// Verified files whose content lacks a thumbnail, once thumbnails are in
 /// use: a Verify that names the thumbnail extractor. IMPLEMENTATION.md 1.11
 /// gives the rules.
-fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
+fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
     let conn = ctx.conn;
     // A catalog without a single thumbnail result does not use them.
     let in_use: bool = conn.query_row(
@@ -657,9 +657,19 @@ fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
     let files: Vec<i64> = files.into_iter().filter(|f| seen.insert(ctx.current[f].blob)).collect();
     // The most recent failed attempt under the default configuration, by
     // Blob. A failed run stores no result, so without this the same
-    // content would be proposed for ever. It is proposed again once the
-    // tools are another identity, for example when a missing one is
-    // installed.
+    // content would be proposed for ever. The current identity is the one
+    // the most recently started thumbnail Verify recorded; a Blob that
+    // failed under it is proposed again once a thumbnail Verify has run
+    // under another, for example after a missing tool was installed.
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(x.value, '$.version') FROM scans s, json_each(s.policy, '$.extractors') x
+             WHERE s.started_at IS NOT NULL AND json_extract(x.value, '$.name') = ?1
+             ORDER BY s.started_at DESC, s.id DESC LIMIT 1",
+            [thumbnail::NAME],
+            |r| r.get(0),
+        )
+        .optional()?;
     let mut stmt = conn.prepare(
         "SELECT blob_id, version, code FROM extractor_failures WHERE extractor = ?1 AND config = ?2 ORDER BY id",
     )?;
@@ -669,17 +679,12 @@ fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
         failed.insert(blob, last);
     }
     let blob_of = |f: &i64| ctx.current[f].blob.expect("a verified file has a Blob");
-    let mut current: Option<String> = None;
     let mut ids = Vec::new();
     let mut left_out = 0;
     for f in files {
-        if let Some((version, _)) = failed.get(&blob_of(&f)) {
-            // Asked of the tools only when needed, and then reused.
-            let now = current.get_or_insert_with(|| thumbnail::current_version(&cat.extraction, &cat.thumbnail_version));
-            if version == now {
-                left_out += 1;
-                continue;
-            }
+        if failed.get(&blob_of(&f)).is_some_and(|(version, _)| Some(version) == current.as_ref()) {
+            left_out += 1;
+            continue;
         }
         ids.push(f);
     }
@@ -690,7 +695,7 @@ fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
         let blob = c.blob.expect("a verified file has a Blob");
         let format = &applicable[&blob];
         match failed.get(&blob) {
-            Some((_, code)) => format!("{format}; the last attempt failed ({code}) with tools since changed"),
+            Some((_, code)) => format!("{format}; the last attempt failed ({code}) with tools that have changed since"),
             None => format!("{format}; {} has no thumbnail", ctx.blob(Some(blob))),
         }
     });
@@ -698,7 +703,7 @@ fn thumbnail_backfill(cat: &Catalog, ctx: &Ctx) -> Result<Option<Suggestion>> {
         String::new()
     } else {
         format!(
-            " Left out: {} whose last attempt failed with the tools installed now; they return when the tools change.",
+            " Left out: {} whose last attempt failed with the tools of the latest thumbnail Verify; they are proposed again after the next Verify with thumbnails that runs with changed tools.",
             plural(left_out, "file", "files")
         )
     };

@@ -842,10 +842,7 @@ as if it had not been cancelled: possibly `succeeded`, with no
 #### `GET /api/suggestions`
 
 Response: [Suggestion](#suggestion)[], computed afresh from the catalog,
-by priority. One input is not the catalog: `thumbnail-backfill` leaves
-out content whose last thumbnail attempt failed with the tools installed
-now, and it asks the tools for their versions at most once a minute, so
-a tool installed meanwhile counts within a minute.
+by priority.
 
 #### `POST /api/suggestions/{id}/accept`
 

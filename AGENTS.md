@@ -77,10 +77,7 @@ scenarios.
 8. **Advisors read the catalog only.** They read no file content and write
    nothing (`generating_suggestions_writes_nothing`). Accepting a suggestion
    records its provenance atomically with the resulting scan request or
-   semantic operation. The one exception to "the catalog only": the
-   thumbnail backfill advisor asks the thumbnail tools for their versions
-   (`thumbnail::current_version`), as a scan does, to tell the current
-   extractor identity.
+   semantic operation.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
    revisions, or thumbnail overrides writes a `semantic_ops` row with
    before/after values in the same atomic section. Revisions' content

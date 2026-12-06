@@ -386,9 +386,10 @@ post-restore Checks useful (1.3).
     only in the text of its message, and its version and configuration
     not at all; the Blob could be found only through the read whose
     savepoint wrote it. The backfill advisor (1.11) needs both, to leave
-    alone content that the tools installed now have failed on. A failure to store or restore an output (an I/O error in
-    the catalog directory) is only a diagnostic: the run itself
-    succeeded, and a later Verify should try again.
+    alone content whose last attempt failed under the current identity.
+    A failure to store or restore an output (an I/O error in the catalog
+    directory) is only a diagnostic: the run itself succeeded, and a
+    later Verify should try again.
   * Because a result that exists is never recomputed, and the one
     connection sees results of its own unpublished batch, conflict
     detection is not reached for a seeking extractor in practice. It stays
@@ -554,17 +555,16 @@ follows rules set after the review of the thumbnail backend:
   content would be proposed for ever. A Blob whose most recent attempt
   under the default settings failed (`extractor_failures`, 1.10) under
   the current identity is left out, and the uncertainty says how many
-  were. The current identity is what the tools report now
-  (`thumbnail::current_version`), so a Blob is proposed again once a
-  tool changes, for example when a missing one is installed. The advisor
-  asks the tools for their versions as a scan does when it starts, only
-  when some candidate has a recorded failure, and reuses the answer for
-  a minute: asking all four takes about half a second, and the UI
-  computes suggestions whenever the catalog changes. A tool installed
-  meanwhile counts within that minute. This is the only advisor that runs
-  programs; their version queries read no file content and write nothing
-  to the catalog (each runs in a scratch directory under `<catalog>/tmp/`
-  that is removed afterwards).
+  were. The current identity is the one the catalog last recorded: the
+  `thumbnail` entry of `scans.policy.extractors` of the most recently
+  started scan that named the extractor. A scan records it when it
+  starts, from what the tools report then, whether or not a tool runs
+  afterwards. So a Blob left out is proposed again once a Verify with
+  thumbnails has run with changed tools, for example after a missing one
+  was installed; a tool changed since that scan goes unnoticed until the
+  next one, and the uncertainty says so. The advisor reads the catalog
+  only: it runs no program, and its suggestions follow from retained
+  facts (§10).
 * **The action** is a Verify of those files, compacted to a directory at
   depth 0 where every file in it is proposed, that names
   `{"name": "thumbnail", "config": {"size": 256}}`. A scan action's

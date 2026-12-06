@@ -116,7 +116,7 @@ fn a_thumbnail_of_any_version_counts_but_only_under_the_default_settings() {
 }
 
 #[test]
-fn content_whose_last_attempt_failed_with_the_current_tools_is_left_out() {
+fn content_whose_last_attempt_failed_under_the_latest_identity_is_left_out() {
     let mut e = env();
     working_tools(&mut e);
     e.write("ok.png", &image(1));
@@ -130,32 +130,118 @@ fn content_whose_last_attempt_failed_with_the_current_tools_is_left_out() {
 
     let r = e.verify_extracting(vec![file("a.png"), file("b.png")], thumbnail());
     assert_eq!(r.summary["counts"]["extractor_failures"], 2);
-    let changes = e.cat.conn.total_changes();
     assert!(backfill(&e).is_none(), "both failed with the tools as they are");
-    assert_eq!(e.cat.conn.total_changes(), changes, "asking the tools for their versions writes nothing");
 
-    // magick goes missing: another identity, so both are proposed again,
-    // and fail again.
+    // magick goes missing. The catalog does not know until a Verify with
+    // thumbnails runs with it, and records its identity.
     e.cat.extraction.magick = broken.join("not-installed");
+    assert!(backfill(&e).is_none(), "no scan has run with the changed tools");
+    e.write("c.png", &image(4));
+    e.verify_extracting(vec![file("c.png")], thumbnail());
     let s = backfill(&e).unwrap();
-    assert_eq!(proposed(&s).0, vec!["a.png", "b.png"]);
-    assert!(s.evidence[0].detail.contains("extractor_failed"), "{:?}", s.evidence);
+    assert_eq!(proposed(&s).0, vec!["a.png", "b.png"], "c.png has just failed with these tools");
+    assert!(s.evidence[0].detail.contains("extractor_failed") && s.evidence[0].detail.contains("changed since"), "{:?}", s.evidence);
+    assert!(s.uncertainty.contains("Left out: 1 file") && s.uncertainty.contains("Verify with thumbnails"), "{}", s.uncertainty);
     let r = scan::run(&e.cat, advise::accept_scan(&e.cat, &s.id).unwrap().id, &NoHooks).unwrap();
     assert_eq!(r.summary["counts"]["extractor_failures"], 2);
     assert!(backfill(&e).is_none());
 
-    // Installing it is another identity again: proposed, and this time made.
-    e.write("c.png", &image(4));
-    e.scan(Operation::Verify, vec![file("c.png")]);
-    let s = backfill(&e).unwrap();
-    assert_eq!(proposed(&s).0, vec!["c.png"]);
-    assert!(s.uncertainty.contains("Left out: 2 files"), "{}", s.uncertainty);
+    // It is installed; once a Verify with thumbnails has run with it, all
+    // three are proposed, and this time made.
     working_tools(&mut e);
+    assert!(backfill(&e).is_none());
+    e.write("d.png", &image(5));
+    e.verify_extracting(vec![file("d.png")], thumbnail());
     let s = backfill(&e).unwrap();
     assert_eq!(proposed(&s).0, vec!["a.png", "b.png", "c.png"]);
     let r = scan::run(&e.cat, advise::accept_scan(&e.cat, &s.id).unwrap().id, &NoHooks).unwrap();
     assert_eq!(r.summary["counts"]["extractor_failures"], 0, "{:#}", r.summary);
     assert!(backfill(&e).is_none());
+    e.assert_rebuild_matches();
+}
+
+/// Tools in the directory `tools` that report `version` and make a
+/// thumbnail of anything but `bad`'s bytes, on which they fail.
+fn tools_failing_on(e: &mut Env, version: &str, bad: &[u8]) {
+    let (out, bad_file) = (e._tmp.path().join("out.png"), e._tmp.path().join("bad"));
+    fs::write(&out, png(16, 16)).unwrap();
+    fs::write(&bad_file, bad).unwrap();
+    let magick = format!("cat /dev/fd/3 > got\nif cmp -s got '{}'; then exit 1; fi\ncat '{}'", bad_file.display(), out.display());
+    fake_tools_in(e, "tools", version, &[("magick", &magick)]);
+}
+
+#[test]
+fn tools_changed_in_place_count_once_a_thumbnail_verify_has_run_with_them() {
+    let mut e = env();
+    tools_failing_on(&mut e, "fake-1", &image(2));
+    e.write("ok.png", &image(1));
+    e.write("a.png", &image(2));
+    e.write("b.png", &image(3));
+    e.verify_extracting(vec![file("ok.png"), file("a.png")], thumbnail());
+    e.scan(Operation::Verify, vec![file("b.png")]);
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["b.png"], "a.png failed with these tools");
+
+    // An upgrade in place: the same programs, another version.
+    tools_failing_on(&mut e, "fake-2", &image(2));
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["b.png"], "no scan has run with the new tools");
+    // A thumbnail Verify of another file records the new identity.
+    e.verify_extracting(vec![file("b.png")], thumbnail());
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["a.png"]);
+    // a.png fails with the new tools too, and is left out again at once.
+    e.verify_extracting(vec![file("a.png")], thumbnail());
+    assert!(backfill(&e).is_none());
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn computing_suggestions_reads_the_catalog_only() {
+    let mut e = env();
+    tools_failing_on(&mut e, "fake-1", &image(2));
+    // Every tool leaves a mark when it runs, for a version query too.
+    let marker = e._tmp.path().join("ran");
+    let x = &e.cat.extraction;
+    for tool in [&x.magick, &x.pdftoppm, &x.ffmpeg, &x.ffprobe] {
+        let script = fs::read_to_string(tool).unwrap();
+        let script = script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\ntouch '{}'\n", marker.display()), 1);
+        fs::write(tool, script).unwrap();
+    }
+    e.write("ok.png", &image(1));
+    e.write("a.png", &image(2));
+    e.write("b.png", &image(3));
+    e.verify_extracting(vec![file("ok.png"), file("a.png")], thumbnail());
+    e.scan(Operation::Verify, vec![file("b.png")]);
+    assert!(marker.exists(), "the scans ran the tools");
+    fs::remove_file(&marker).unwrap();
+    // As after opening the catalog: no scratch directory.
+    let scratch = e.cat.dir().join("tmp");
+    if scratch.exists() {
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+    let files = |dir: &std::path::Path| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in fs::read_dir(&d).unwrap() {
+                let p = entry.unwrap().path();
+                out.push(p.strip_prefix(dir).unwrap().display().to_string());
+                if p.is_dir() {
+                    stack.push(p);
+                }
+            }
+        }
+        out.sort();
+        out
+    };
+    let (before, changes) = (files(e.cat.dir()), e.cat.conn.total_changes());
+
+    // The whole of the backfill advisor runs: a proposal, and a Blob left
+    // out after a failure.
+    let s = backfill(&e).unwrap();
+    assert_eq!(proposed(&s).0, vec!["b.png"]);
+    assert!(s.uncertainty.contains("Left out: 1 file"), "{}", s.uncertainty);
+    assert!(!marker.exists(), "no program ran");
+    assert_eq!(files(e.cat.dir()), before, "nothing was made in the catalog directory");
+    assert_eq!(e.cat.conn.total_changes(), changes, "nothing was written");
     e.assert_rebuild_matches();
 }
 
@@ -165,16 +251,20 @@ fn the_most_recent_attempt_decides() {
     working_tools(&mut e);
     e.write("ok.png", &image(1));
     e.write("a.png", &image(2));
+    e.write("b.png", &image(3));
     e.verify_extracting(vec![file("ok.png")], thumbnail());
     let one = fake_tools_in(&mut e, "one", "fake-1", &[("magick", "exit 1")]);
     e.verify_extracting(vec![file("a.png")], thumbnail());
     fake_tools_in(&mut e, "two", "fake-2", &[("magick", "exit 1")]);
-    assert!(backfill(&e).is_some(), "it failed with other tools");
+    e.verify_extracting(vec![file("b.png")], thumbnail());
+    assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["a.png"], "it failed with other tools");
     e.verify_extracting(vec![file("a.png")], thumbnail());
     assert!(backfill(&e).is_none(), "and now with these");
-    // Back to the first tools: its most recent attempt was with others.
+    // Back to the first tools: a.png failed with them too, but its most
+    // recent attempt was with the others.
     let x = &mut e.cat.extraction;
     (x.magick, x.pdftoppm, x.ffmpeg, x.ffprobe) = (one.join("magick"), one.join("pdftoppm"), one.join("ffmpeg"), one.join("ffprobe"));
+    e.verify_extracting(vec![file("b.png")], thumbnail());
     assert_eq!(proposed(&backfill(&e).unwrap()).0, vec!["a.png"]);
     e.assert_rebuild_matches();
 }

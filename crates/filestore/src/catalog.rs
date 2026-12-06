@@ -18,7 +18,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::ids::{new_public_id, now_ms};
-use crate::{Error, Result, artifacts, extract, pathenc, query, thumbnail, tool};
+use crate::{Error, Result, artifacts, extract, pathenc, query, tool};
 
 pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = include_str!("schema.sql");
@@ -38,9 +38,6 @@ pub struct Catalog {
     pub extraction: extract::Settings,
     /// Subtree counts, keyed by projection state (see `query::aggregates`).
     pub(crate) aggregates: RefCell<Option<Arc<query::Aggregates>>>,
-    /// The thumbnail extractor's version as its tools last reported it
-    /// (see `thumbnail::current_version`).
-    pub(crate) thumbnail_version: RefCell<Option<thumbnail::KnownVersion>>,
 }
 
 impl Catalog {
@@ -160,7 +157,6 @@ impl Catalog {
             swept,
             extraction,
             aggregates: RefCell::new(None),
-            thumbnail_version: RefCell::new(None),
         })
     }
 

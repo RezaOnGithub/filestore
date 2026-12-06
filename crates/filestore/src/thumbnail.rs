@@ -13,11 +13,10 @@
 //! no larger than the configured size on either side, without timestamps or
 //! other metadata, so that a re-run reproduces it byte for byte.
 
-use std::cell::RefCell;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -103,56 +102,19 @@ pub struct Thumbnail {
 /// of a tool may scale or encode differently.
 pub fn make(config: &str, settings: &Settings) -> Box<dyn SeekingExtractor> {
     let size = serde_json::from_str::<Value>(config).ok().and_then(|v| v["size"].as_u64()).unwrap_or(DEFAULT_SIZE);
-    Box::new(Thumbnail {
-        size,
-        config: config.to_string(),
-        version: version(settings),
-        settings: settings.clone(),
-    })
-}
-
-/// The version part of the extractor's identity on this host now: its own
-/// version and what each tool reports.
-pub fn version(settings: &Settings) -> String {
-    format!(
+    let version = format!(
         "{VERSION};magick={};pdftoppm={};ffmpeg={};ffprobe={}",
         tool_version(&settings.magick, "-version", settings),
         tool_version(&settings.pdftoppm, "-v", settings),
         tool_version(&settings.ffmpeg, "-version", settings),
         tool_version(&settings.ffprobe, "-version", settings),
-    )
-}
-
-/// How long `current_version` reuses what the tools reported.
-pub const VERSION_REUSE: Duration = Duration::from_secs(60);
-
-/// `version` as last asked, with the tools it was asked of.
-pub struct KnownVersion {
-    tools: [PathBuf; 4],
-    asked_at: Instant,
-    version: String,
-}
-
-/// `version`, reusing the answer kept in `known` for `VERSION_REUSE` if the
-/// tools are the same programs. Asking every tool takes a few hundred
-/// milliseconds, and the backfill advisor (`advise.rs`) wants the version
-/// whenever the suggestions are computed; a tool installed or upgraded
-/// meanwhile is noticed within the minute.
-pub fn current_version(settings: &Settings, known: &RefCell<Option<KnownVersion>>) -> String {
-    let tools = [settings.magick.clone(), settings.pdftoppm.clone(), settings.ffmpeg.clone(), settings.ffprobe.clone()];
-    if let Some(k) = known.borrow().as_ref()
-        && k.tools == tools
-        && k.asked_at.elapsed() < VERSION_REUSE
-    {
-        return k.version.clone();
-    }
-    let version = version(settings);
-    *known.borrow_mut() = Some(KnownVersion {
-        tools,
-        asked_at: Instant::now(),
-        version: version.clone(),
-    });
-    version
+    );
+    Box::new(Thumbnail {
+        size,
+        config: config.to_string(),
+        version,
+        settings: settings.clone(),
+    })
 }
 
 /// A tool's version from what it prints when asked: `missing` when it is

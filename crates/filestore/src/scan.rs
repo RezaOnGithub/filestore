@@ -1794,8 +1794,8 @@ impl Run<'_> {
         }
         // A failed run is recorded under its identity, for the Blob whose
         // bytes it ran on, beside its diagnostic: the backfill advisor
-        // leaves content alone once the tools installed now have failed
-        // on it (advise.rs).
+        // leaves content alone whose last attempt failed under the current
+        // identity (advise.rs).
         for f in &s.failures {
             let name = f.name;
             self.counts.extractor_failures += 1;
