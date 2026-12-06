@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use filestore::Catalog;
@@ -11,6 +11,7 @@ use filestore::extract::ExtractorRequest;
 use filestore::project;
 use filestore::scan::{self, Hooks, NoHooks, Operation, RunOutcome, ScanRequest, Target, TargetKind};
 use rusqlite::OptionalExtension;
+use serde_json::json;
 
 pub struct Env {
     pub _tmp: tempfile::TempDir,
@@ -149,3 +150,58 @@ pub fn big(seed: u8, len: usize) -> Vec<u8> {
         .collect()
 }
 
+// ----- the thumbnail extractor, with scripts standing in for its tools ------
+
+/// The start of a PNG of the given size: enough for the extractor's checks.
+pub fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+    b.extend(b"\x00\x00\x00\x00IEND\xaeB`\x82");
+    b
+}
+
+/// A file that `sniff` takes for a PNG image, different for each seed.
+pub fn image(seed: u8) -> Vec<u8> {
+    let mut b = png(640, 480);
+    b.extend(big(seed, 4096));
+    b
+}
+
+/// The thumbnail extractor with its default settings, for a Verify request.
+pub fn thumbnail() -> Vec<ExtractorRequest> {
+    vec![ExtractorRequest { name: "thumbnail".into(), config: json!({}) }]
+}
+
+/// Install shell scripts as the thumbnail extractor's tools. Each answers a
+/// version query; otherwise `magick` runs `magick_body` and the others fail.
+/// Returns the directory that holds them, for the files a test shares with
+/// its scripts.
+pub fn fake_tools(e: &mut Env, magick_body: &str) -> PathBuf {
+    fake_tool_set(e, &[("magick", magick_body)])
+}
+
+/// `fake_tools` with a body for each named tool; the others fail.
+pub fn fake_tool_set(e: &mut Env, bodies: &[(&str, &str)]) -> PathBuf {
+    fake_tools_in(e, "tools", "fake-1", bodies)
+}
+
+/// `fake_tool_set` in the directory `name` of the test's scratch directory,
+/// with each tool reporting `version`: another build of the tools.
+pub fn fake_tools_in(e: &mut Env, name: &str, version: &str, bodies: &[(&str, &str)]) -> PathBuf {
+    let tools = e._tmp.path().join(name);
+    fs::create_dir_all(&tools).unwrap();
+    for name in ["magick", "pdftoppm", "ffmpeg", "ffprobe"] {
+        let body = bodies.iter().find(|(n, _)| *n == name).map_or("exit 1", |(_, b)| b);
+        let path = tools.join(name);
+        // A version query is the only argument: `ffprobe -v error …` is not one.
+        let script = format!("#!/bin/sh\ncase \"$*\" in -version|-v) echo '{name} version {version}'; exit 0;; esac\n{body}\n");
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let x = &mut e.cat.extraction;
+    (x.magick, x.pdftoppm, x.ffmpeg, x.ffprobe) =
+        (tools.join("magick"), tools.join("pdftoppm"), tools.join("ffmpeg"), tools.join("ffprobe"));
+    tools
+}
