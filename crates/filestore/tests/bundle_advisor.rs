@@ -203,7 +203,11 @@ fn a_base_the_bundle_moved_away_from_is_not_proposed_for_ever() {
     // The files there ended: check the bundle there once.
     assert_eq!(proposed(&e), vec![(Operation::Check, "mirror/crab".into(), stmt.clone())]);
     let s = proposals(&e).pop().unwrap();
-    assert!(s.evidence.iter().all(|x| x.detail.starts_with("gone since publication")), "{:?}", s.evidence);
+    assert!(
+        s.evidence.iter().all(|x| x.detail.starts_with("gone since publication") && x.detail.ends_with("a directory above it was removed or replaced")),
+        "{:?}",
+        s.evidence
+    );
     // The base is gone: its paths cannot be decided, which no Verify
     // changes; nothing of the bundle is there, so nothing is proposed.
     assert_eq!(accept(&e), "unresolved");

@@ -806,7 +806,7 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
                     .map(|seen| Evidence {
                         path: pathenc::encode(&seen.path),
                         detail: match seen.ended_seq.filter(|e| *e > since) {
-                            Some(e) => format!("gone since publication #{e} ({})", seen.end_reason.unwrap_or_default()),
+                            Some(e) => format!("gone since publication #{e}: {}", ended_why(seen.end_reason.as_deref())),
                             None => format!("observed in publication #{}", seen.last_seq),
                         },
                     })
@@ -873,6 +873,19 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
         }
     }
     Ok(out)
+}
+
+/// Why an occurrence ended, in words.
+fn ended_why(reason: Option<&str>) -> &str {
+    match reason {
+        Some("absent_in_listing") => "absent from a complete listing of its directory",
+        Some("ancestor_ended") => "a directory above it was removed or replaced",
+        Some("replaced") => "another object took its place",
+        Some("type_changed") => "something of another type took its place",
+        Some("continuity_unresolved") => "its continuity could not be established",
+        Some(other) => other,
+        None => "ended",
+    }
 }
 
 /// Ended occurrences whose inode now appears at another location.
