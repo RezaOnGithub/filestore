@@ -1924,11 +1924,12 @@ $ cd "$ROOT/mirror/crab" && stat -c "%8s  %n" * && cd - > /dev/null
 
 Statements resolve paths from verified evidence only. After an Inventory
 nothing is verified, so a statement that declares the directory a
-bundle is rejected, and the error lists every line:
+bundle is rejected; the error lists every line, and `failures` gives
+them as data:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":1,"public_id":"scan_42kdrauw6242gxuiqme6bb76rm"}
+{"id":1,"public_id":"scan_uahct4ejwefitdadgdloct4r5y"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ cat crab.jsonl
 {"filestore_links": 1, "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
@@ -1940,10 +1941,10 @@ $ cat crab.jsonl
 $ curl -s -i -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements"; echo
 HTTP/1.1 400 Bad Request
 content-type: application/json
-content-length: 526
-date: Sun, 06 Dec 2026 04:57:06 GMT
+content-length: 1213
+date: Sun, 06 Dec 2026 05:56:42 GMT
 
-{"error":"the statement was rejected and nothing was recorded; 5 lines failed: line 2: occurrence_unidentified: the file at mirror/crab/crab.mp4 was never verified; line 3: occurrence_unidentified: the file at mirror/crab/crab.ogv was never verified; line 4: occurrence_unidentified: the file at mirror/crab/crab_meta.xml was never verified; line 5: occurrence_unidentified: the file at mirror/crab/crab_files.xml was never verified; line 6: occurrence_unidentified: the file at mirror/crab/__ia_thumb.jpg was never verified"}
+{"error":"the statement was rejected and nothing was recorded; 5 lines failed: line 2: occurrence_unidentified: the file at mirror/crab/crab.mp4 was never verified; line 3: occurrence_unidentified: the file at mirror/crab/crab.ogv was never verified; line 4: occurrence_unidentified: the file at mirror/crab/crab_meta.xml was never verified; line 5: occurrence_unidentified: the file at mirror/crab/crab_files.xml was never verified; line 6: occurrence_unidentified: the file at mirror/crab/__ia_thumb.jpg was never verified","failures":[{"line":2,"message":"the file at mirror/crab/crab.mp4 was never verified","path":"crab.mp4","reason":"occurrence_unidentified"},{"line":3,"message":"the file at mirror/crab/crab.ogv was never verified","path":"crab.ogv","reason":"occurrence_unidentified"},{"line":4,"message":"the file at mirror/crab/crab_meta.xml was never verified","path":"crab_meta.xml","reason":"occurrence_unidentified"},{"line":5,"message":"the file at mirror/crab/crab_files.xml was never verified","path":"crab_files.xml","reason":"occurrence_unidentified"},{"line":6,"message":"the file at mirror/crab/__ia_thumb.jpg was never verified","path":"__ia_thumb.jpg","reason":"occurrence_unidentified"}]}
 ```
 
 Verify the directory and submit the statement again, here with a
@@ -1952,20 +1953,20 @@ more:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":2,"public_id":"scan_zpurqo36qhmy4ll5qie7pnax4e"}
+{"id":2,"public_id":"scan_pisvelll7fe5gm7gqjmprfhm2y"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq .
 {
   "bundle": true,
   "evaluated_seq": 2,
-  "id": "stmt_jgnowk43sjrzwtvfunsns6ldlu",
+  "id": "stmt_fchudbn277b67p6a63k2kpqkwe",
   "links": 5,
-  "op": "op_5g6sizbfxm4z7mykt6yfkurroe",
+  "op": "op_nhzomgnyea62txb3xzlf4vclny",
   "replaces": null
 }
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
-{"bundle":true,"evaluated_seq":2,"id":"stmt_jgnowk43sjrzwtvfunsns6ldlu","links":5,"op":"op_5g6sizbfxm4z7mykt6yfkurroe","replaces":null}
-$ STMT=stmt_jgnowk43sjrzwtvfunsns6ldlu
+{"bundle":true,"evaluated_seq":2,"id":"stmt_fchudbn277b67p6a63k2kpqkwe","links":5,"op":"op_nhzomgnyea62txb3xzlf4vclny","replaces":null}
+$ STMT=stmt_fchudbn277b67p6a63k2kpqkwe
 $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluated_seq, links, lines: [.lines[] | {ordinal, path, role, blob, verified_in_scan}]}"
 {
   "status": "current",
@@ -1977,35 +1978,35 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 0,
       "path": "crab.mp4",
       "role": "original",
-      "blob": "blob_7gtmm6nkhits2m5pc7iqp6ot3a",
+      "blob": "blob_flntxyfrmhxlcjjpkwzmp5w77y",
       "verified_in_scan": 2
     },
     {
       "ordinal": 1,
       "path": "crab.ogv",
       "role": "derivative",
-      "blob": "blob_4a7sanekiw23uuhtu65o3hc35y",
+      "blob": "blob_qhbighwjbaxj47tp4fa5jgwhem",
       "verified_in_scan": 2
     },
     {
       "ordinal": 2,
       "path": "crab_meta.xml",
       "role": null,
-      "blob": "blob_jxgom3hltzhij4c5lji3fcevea",
+      "blob": "blob_j7nyku5iordftedcx4bajdyy4m",
       "verified_in_scan": 2
     },
     {
       "ordinal": 3,
       "path": "crab_files.xml",
       "role": null,
-      "blob": "blob_7uqxthrrqyhvmwh6nkou3rrubq",
+      "blob": "blob_n4lqryjercjf6gyjiaer4pz37u",
       "verified_in_scan": 2
     },
     {
       "ordinal": 4,
       "path": "__ia_thumb.jpg",
       "role": "thumbnail",
-      "blob": "blob_xjtzysjlvkw3qitwole6tlbfxm",
+      "blob": "blob_znxww7ayrrvxqblwcmbfqrl6ky",
       "verified_in_scan": 2
     }
   ]
@@ -2018,12 +2019,12 @@ bundle's link as applying there:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":3,"public_id":"scan_u4vau4iwkkgnx2duscujk5khh4"}
+{"id":3,"public_id":"scan_urs66t2444eqfjafrnfnr6mwcq"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
 {
   "base": "mirror/crab",
-  "checked_at": 1796533027164,
+  "checked_at": 1796536603605,
   "counts": {
     "added": 0,
     "changed": 0,
@@ -2033,13 +2034,14 @@ $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
     "unresolved": 0,
     "verified_match": 5
   },
+  "newer_evidence": false,
   "operation": "verify",
   "publication_seq": 3,
   "scan": 3,
   "state": "intact"
 }
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.mp4" "$BASE/api/location" | jq -c ".links[] | {statement, path, role, applies, bundle_base, state: .check.state}"
-{"statement":"stmt_jgnowk43sjrzwtvfunsns6ldlu","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
+{"statement":"stmt_fchudbn277b67p6a63k2kpqkwe","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
 ```
 
 Move the directory. The bundle has no location of its own: check it at
@@ -2049,12 +2051,12 @@ Blobs, so it is `plausibly_intact`; a `verify` makes it `intact`:
 ```
 $ mkdir -p "$ROOT/archive/ia" && mv "$ROOT/mirror/crab" "$ROOT/archive/ia/crab"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":4,"public_id":"scan_skf2hy2h5xgqj55xar75ecizte"}
+{"id":4,"public_id":"scan_4j7sz2anpwvawdfkdtjq7uj4ge"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/4" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"check","state":"plausibly_intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":2,"unresolved":0,"verified_match":3}}
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":5,"public_id":"scan_ilkgiorkayluto4a7yv6fvmrpq"}
+{"id":5,"public_id":"scan_evjn2apt6c5upn43uk5ps3aun4"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/5" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"verify","state":"intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":0,"unresolved":0,"verified_match":5}}
@@ -2066,7 +2068,7 @@ missing and why:
 ```
 $ cp "$ROOT/archive/ia/crab/crab_meta.xml" . && rm "$ROOT/archive/ia/crab/crab_meta.xml"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":6,"public_id":"scan_lyciu7prsxanusvtqcvv2rmfae"}
+{"id":6,"public_id":"scan_kb6zq6aq52lh6jd3dv4rljmkzm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.report.paths[] | select(.outcome != \"verified_match\" and .outcome != \"sample_match\")]}"
 {
@@ -2082,7 +2084,7 @@ $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.r
   },
   "missing": [
     {
-      "expected": "blob_jxgom3hltzhij4c5lji3fcevea",
+      "expected": "blob_j7nyku5iordftedcx4bajdyy4m",
       "found": null,
       "kind": null,
       "outcome": "missing",
@@ -2099,7 +2101,7 @@ added file. The statement shows the latest check at each base:
 ```
 $ cp crab_meta.xml "$ROOT/archive/ia/crab/" && echo "seen on 2026-12-06" > "$ROOT/archive/ia/crab/notes.txt"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":7,"public_id":"scan_cw6zh7lsjjnbtalfm6e3xoaohq"}
+{"id":7,"public_id":"scan_elarwbreaqf6jpguosoamc2jgm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/7" | jq "{state, counts, added: .report.added}"
 {
@@ -2131,8 +2133,8 @@ $ curl -s -H "$H" -X POST "$BASE/api/link-statements/$STMT/withdraw"; echo
 $ curl -s -H "$H" "$BASE/api/link-statements"; echo
 []
 $ curl -s -H "$H" "$BASE/api/link-statements?history=true" | jq -c ".[] | {id, status, withdrawn_at}"
-{"id":"stmt_jgnowk43sjrzwtvfunsns6ldlu","status":"withdrawn","withdrawn_at":1796533028123}
+{"id":"stmt_fchudbn277b67p6a63k2kpqkwe","status":"withdrawn","withdrawn_at":1796536604424}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c ".[] | {kind, summary, changes}"
-{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_jgnowk43sjrzwtvfunsns6ldlu","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_jgnowk43sjrzwtvfunsns6ldlu"}]}
-{"kind":"submit_link_statement","summary":"Declared bundle stmt_jgnowk43sjrzwtvfunsns6ldlu with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_jgnowk43sjrzwtvfunsns6ldlu"}]}
+{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_fchudbn277b67p6a63k2kpqkwe","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_fchudbn277b67p6a63k2kpqkwe"}]}
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_fchudbn277b67p6a63k2kpqkwe with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_fchudbn277b67p6a63k2kpqkwe"}]}
 ```
