@@ -27,9 +27,9 @@ fn accepting_a_scan_suggestion_records_provenance_and_rejects_stale_ones() {
     e.scan(Operation::Inventory, vec![dir("", None)]);
     let s = suggestion(&e, "unidentified-files").expect("unidentified files are suggested for Verify");
     assert_eq!(s.evidence_total, 2);
-    let Action::Scan { operation, targets, extractors } = &s.action else { panic!() };
+    let Action::Scan { operation, targets, extractors, bundle } = &s.action else { panic!() };
     assert_eq!(*operation, Operation::Verify);
-    assert!(extractors.is_empty());
+    assert!(extractors.is_empty() && bundle.is_none());
     assert_eq!(targets.len(), 1, "a directory whose files all need Verify is one target");
 
     let r = advise::accept_scan(&e.cat, &s.id).unwrap();

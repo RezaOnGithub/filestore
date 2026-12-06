@@ -4,7 +4,7 @@ import { ReviewDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import type { Action, Suggestion, Target } from "./types";
 import { displayPath, plural } from "./util";
-import { ErrorBox, Loading, PathLink } from "./widgets";
+import { ErrorBox, Loading, PathLink, StatementLink } from "./widgets";
 
 const DISMISSED = "filestore.dismissed";
 
@@ -30,9 +30,9 @@ function describeTargets(t: Target[]): string {
   return parts.join(" and ");
 }
 
-/** A scan action's operation, with the extractors it names: "verify + thumbnail". */
+/** A scan action's operation, with the extractors it names: "verify + thumbnail"; "bundle check" for a bundle. */
 function operationText(a: Extract<Action, { type: "scan" }>): string {
-  return [a.operation, ...a.extractors.map((x) => x.name)].join(" + ");
+  return [a.bundle ? `bundle ${a.operation}` : a.operation, ...a.extractors.map((x) => x.name)].join(" + ");
 }
 
 export function Suggestions() {
@@ -129,7 +129,14 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
       </p>
       {s.action.type === "scan" && (
         <p className="small">
-          <b>Action:</b> {operationText(s.action)} {describeTargets(s.action.targets)}
+          <b>Action:</b> {operationText(s.action)}{" "}
+          {s.action.bundle ? (
+            <>
+              of <StatementLink id={s.action.bundle} /> at {displayPath(s.action.targets[0]?.path ?? "")}
+            </>
+          ) : (
+            describeTargets(s.action.targets)
+          )}
         </p>
       )}
       {s.evidence.length > 0 && (

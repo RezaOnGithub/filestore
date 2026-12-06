@@ -19,7 +19,8 @@ fn backfill(e: &Env) -> Option<Suggestion> {
 
 /// The files a suggestion's evidence names, and its targets.
 fn proposed(s: &Suggestion) -> (Vec<String>, Vec<Target>) {
-    let Action::Scan { operation, targets, extractors } = &s.action else { panic!("{:?}", s.action) };
+    let Action::Scan { operation, targets, extractors, bundle } = &s.action else { panic!("{:?}", s.action) };
+    assert_eq!(bundle, &None);
     assert_eq!(*operation, Operation::Verify);
     assert_eq!(extractors, &vec![ExtractorRequest { name: "thumbnail".into(), config: json!({"size": 256}) }]);
     (s.evidence.iter().map(|e| e.path.clone()).collect(), targets.clone())

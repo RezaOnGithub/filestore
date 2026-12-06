@@ -43,11 +43,14 @@ pub struct ProposedRevision {
 pub enum Action {
     /// Request a scan. `extractors` are those a Verify names besides the
     /// default ones (`ScanRequest::extractors`), with canonical settings,
-    /// so that the suggestion's ID changes with them.
+    /// and `bundle` the bundle (its statement's public ID) a Check or
+    /// Verify checks at its one target (`ScanRequest::bundle`), so that
+    /// the suggestion's ID changes with them.
     Scan {
         operation: Operation,
         targets: Vec<Target>,
         extractors: Vec<ExtractorRequest>,
+        bundle: Option<String>,
     },
     /// Create a Lineage whose revisions form a chain in the given order.
     CreateLineage {
@@ -65,12 +68,14 @@ pub enum Action {
 }
 
 impl Action {
-    /// A scan that names no extractors besides the default ones.
+    /// A scan that names no extractors besides the default ones, and no
+    /// bundle.
     fn scan(operation: Operation, targets: Vec<Target>) -> Action {
         Action::Scan {
             operation,
             targets,
             extractors: Vec::new(),
+            bundle: None,
         }
     }
 }
@@ -280,11 +285,17 @@ pub fn record_provenance(conn: &Connection, s: &Suggestion, modifications: Optio
     Ok(conn.last_insert_rowid())
 }
 
-/// Accept a scan suggestion: the queued request and its provenance are
-/// recorded in one transaction.
+/// Accept a scan suggestion: the queued request, with its extractors and
+/// bundle, and its provenance are recorded in one transaction.
 pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
     let s = find(cat, id)?;
-    let Action::Scan { operation, targets, extractors } = &s.action else {
+    let Action::Scan {
+        operation,
+        targets,
+        extractors,
+        bundle,
+    } = &s.action
+    else {
         return Err(Error::Invalid("this suggestion is a semantic change; review and accept it from its dialog".into()));
     };
     let tx = crate::catalog::atomic(&cat.conn)?;
@@ -295,7 +306,7 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
             operation: *operation,
             targets: targets.clone(),
             extractors: extractors.clone(),
-            bundle: None,
+            bundle: bundle.clone(),
         },
         Some(prov),
     )?;
@@ -729,6 +740,7 @@ fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
                 name: thumbnail::NAME.into(),
                 config: default,
             }],
+            bundle: None,
         },
         evidence,
         ctx.seq,

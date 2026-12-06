@@ -614,12 +614,14 @@ describes each.
 
 `action.type` is one of:
 
-* `scan`: `{type, operation, targets, extractors}`. `extractors` are
-  those the scan names besides the default ones, as in
+* `scan`: `{type, operation, targets, extractors, bundle}`. `extractors`
+  are those the scan names besides the default ones, as in
   [`POST /api/scans`](#post-apiscans) but with canonical settings
   (`{"name": "thumbnail", "config": {"size": 256}}`); `[]` for most
-  advisors. Accept it with `POST /api/suggestions/{id}/accept`, which
-  queues the scan with them.
+  advisors. `bundle` is the bundle (`stmt_…`) a `check` or `verify`
+  [checks](#checking-a-bundle) at its one target, as in
+  `POST /api/scans`; null for most advisors. Accept it with
+  `POST /api/suggestions/{id}/accept`, which queues the scan with them.
 * `create_lineage`: `{type, title, revisions}`, where `revisions` are
   `{blob, label, path}` (`label` may be null) in chain order. Accept it by
   creating the Lineage with `POST /api/lineages` and `suggestion` set.
@@ -1016,8 +1018,8 @@ Body: optional. Without a `Content-Type`, the body is ignored; with one,
 it must be JSON `{"request_id": "<id>"}` (`request_id` optional).
 
 Accepts a suggestion whose action is `scan`: queues the scan it proposes,
-with its `extractors`, and records the suggestion as its provenance,
-atomically. Response: `{id, public_id}` of the scan. 409 if the
+with its `extractors` and `bundle`, and records the suggestion as its
+provenance, atomically. Response: `{id, public_id}` of the scan. 409 if the
 suggestion is no longer offered (the catalog changed since); 400 for a
 suggestion of another type.
 
