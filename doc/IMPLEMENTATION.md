@@ -323,8 +323,14 @@ Triggers in `schema.sql`:
   numbers are not recorded: reading them needs an ioctl per file, and
   btrfs, the development filesystem, does not reuse inode numbers in
   practice. On ext4 an inode reused within one epoch can therefore look like
-  continuity. The next content check then shows a size or sample mismatch
-  rather than silently accepting different content.
+  continuity. The next usual content check then shows a size or sample
+  mismatch rather than silently accepting different content. What was
+  ruled out at the old file (1.9) carries over to the new one, too: a
+  Check against a Blob that the old file's last full read or an earlier
+  mismatch ruled out gives `no_baseline` (`contradicted`, "not compared
+  again", with nothing read) or a size mismatch, and a bundle check counts
+  the path as *changed*, even when the new file holds that Blob. That is
+  conservative, never a false match, and a Verify resolves it.
 * **Listing freshness (§7.2).** A directory's listing is *stale* when a
   later observation of that directory shows an mtime or ctime different from
   the "after" metadata of its last complete listing.
