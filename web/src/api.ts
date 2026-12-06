@@ -159,6 +159,10 @@ export const api = {
   blob: (id: string) => request<BlobDetail>("GET", `/api/blobs/${id}`),
   /** An artifact of a Blob, such as its thumbnail, as named in a view. */
   artifact: (blob: string, name: string) => file(`/api/blobs/${encodeURIComponent(blob)}/artifacts/${encodeURIComponent(name)}`),
+  /** Every file holding Blob `blob` shows the thumbnail of Blob `from`. */
+  setThumbnailOverride: (blob: string, from: string) =>
+    request<object>("PUT", `/api/blobs/${encodeURIComponent(blob)}/thumbnail-override`, { blob: from }),
+  clearThumbnailOverride: (blob: string) => request<object>("DELETE", `/api/blobs/${encodeURIComponent(blob)}/thumbnail-override`),
   scans: () => request<ScanView[]>("GET", "/api/scans"),
   scan: (id: number) => request<ScanDetail>("GET", `/api/scans/${id}`),
   /** `extractors` only for a Verify; Inventory and Check never send any. */

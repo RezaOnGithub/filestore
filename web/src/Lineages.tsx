@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { api } from "./api";
-import { TagDialog } from "./dialogs";
+import { PathPicker, TagDialog } from "./dialogs";
 import type { TagTarget } from "./dialogs";
 import { useApi, useApp } from "./state";
 import type { Entry, LineageView, RevisionView } from "./types";
-import { baseName, displayPath, fmtBytes, shortId } from "./util";
+import { baseName, fmtBytes, shortId } from "./util";
 import { Ago, BlobLink, ErrorBox, Loading, Modal, PathLink, TagChips } from "./widgets";
 
 export function Lineages() {
@@ -324,19 +324,10 @@ function ParentsDialog({ lineage, rev, onClose, onSave }: { lineage: LineageView
 /** Pick verified content by searching current paths, then add it. */
 function AddRevisionDialog({ lineage, onClose }: { lineage: LineageView; onClose(): void }) {
   const { toast, pollNow } = useApp();
-  const [text, setText] = useState("");
-  const [results, setResults] = useState<Entry[] | null>(null);
   const [pick, setPick] = useState<Entry | null>(null);
   const [label, setLabel] = useState("");
   const [parents, setParents] = useState(leaves(lineage));
   const [error, setError] = useState<string | null>(null);
-  const search = async () => {
-    try {
-      setResults((await api.search(text)).filter((e) => e.kind === "file"));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
   const add = async () => {
     if (!pick?.blob) return;
     try {
@@ -351,35 +342,13 @@ function AddRevisionDialog({ lineage, onClose }: { lineage: LineageView; onClose
   return (
     <Modal title={`Add a revision to “${lineage.title}”`} onClose={onClose} wide>
       <ErrorBox error={error} />
-      <form
-        className="inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          search();
+      <PathPicker
+        pick={pick}
+        onPick={(e) => {
+          setPick(e);
+          setLabel(baseName(e.path).replace(/\.[A-Za-z0-9]{1,5}$/, ""));
         }}
-      >
-        <input className="wide" autoFocus placeholder="Search current files by path…" value={text} onChange={(e) => setText(e.target.value)} />
-        <button type="submit">Search</button>
-      </form>
-      {results && (
-        <div className="pick-list">
-          {results.length === 0 && <div className="muted pad">No matching files.</div>}
-          {results.map((e) => (
-            <div
-              key={e.path}
-              className={[pick?.path === e.path ? "sel" : "", e.status === "verified" ? "" : "disabled"].join(" ")}
-              title={e.status === "verified" ? "" : "Only verified files have known content: Verify first"}
-              onClick={() => {
-                if (e.status !== "verified") return;
-                setPick(e);
-                setLabel(baseName(e.path).replace(/\.[A-Za-z0-9]{1,5}$/, ""));
-              }}
-            >
-              <span className={`badge st-${e.status}`}>{e.status}</span> {displayPath(e.path)}
-            </div>
-          ))}
-        </div>
-      )}
+      />
       {pick && (
         <>
           <div className="inline-form">

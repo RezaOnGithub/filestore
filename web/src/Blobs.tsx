@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "./api";
-import { LineageDialog, TagDialog } from "./dialogs";
+import { LineageDialog, TagDialog, ThumbnailOverrideDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
 import { END_REASON, baseName, fmtBytes, fmtTime } from "./util";
@@ -93,7 +93,7 @@ export function Blobs() {
 export function BlobPanel({ id }: { id: string }) {
   const { go, toast, pollNow } = useApp();
   const b = useApi(() => api.blob(id), [id]);
-  const [dialog, setDialog] = useState<null | "tag" | "lineage">(null);
+  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "thumbnail">(null);
   if (!b.data) return b.error ? <ErrorBox error={b.error} /> : <Loading what="Blob" />;
   const d = b.data;
   const present = d.occurrences.filter((o) => o.present && (o.status === "verified" || o.status === "plausible" || o.status === "modified"));
@@ -101,6 +101,15 @@ export function BlobPanel({ id }: { id: string }) {
   const removeTag = async (hierarchy: string) => {
     try {
       await api.assign("blob", d.id, hierarchy, null);
+      pollNow();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+  const clearOverride = async () => {
+    try {
+      await api.clearThumbnailOverride(d.id);
+      toast("The override is cleared: this content shows its own thumbnail");
       pollNow();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -137,6 +146,14 @@ export function BlobPanel({ id }: { id: string }) {
             The override names <BlobLink id={d.thumbnail_override} />, which has no thumbnail now; this content's own is shown meanwhile.
           </div>
         )}
+        <div className="toolbar">
+          <button onClick={() => setDialog("thumbnail")} title="Show the thumbnail of other content for every file that holds this content">
+            Use another Blob's thumbnail…
+          </button>
+          <button disabled={!d.thumbnail_override} onClick={clearOverride} title={d.thumbnail_override ? "Show this content's own thumbnail again" : "No other Blob's thumbnail is used"}>
+            Clear
+          </button>
+        </div>
       </div>
       <div className="card">
         <div className="card-head">
@@ -225,6 +242,7 @@ export function BlobPanel({ id }: { id: string }) {
       </div>
       {dialog === "tag" && <TagDialog targets={[{ kind: "blob", id: d.id, label: d.id }]} onClose={() => setDialog(null)} />}
       {dialog === "lineage" && <LineageDialog items={[{ blob: d.id, path: anyPath, name: baseName(anyPath) }]} onClose={() => setDialog(null)} />}
+      {dialog === "thumbnail" && <ThumbnailOverrideDialog blob={d.id} onClose={() => setDialog(null)} />}
     </div>
   );
 }

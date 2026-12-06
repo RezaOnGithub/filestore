@@ -894,7 +894,9 @@ not replace the status, so last-known evidence stays visible.
   shows it, and revoked a few seconds after the last of them is gone.
   Artifacts never change under one name, so nothing else invalidates it.
   A 404 (a lost file) shows nothing, and is tried again when the catalog
-  changes. At most three load at a time, and none starts while a scan
+  changes. The browser's own cache may still hold a lost file it fetched
+  before (the route marks artifacts `immutable`) and show it: the bytes
+  are those a Verify would make again. At most three load at a time, and none starts while a scan
   runs: the artifact route waits for the worker like every view, and
   waiting requests would hold the browser's few connections to the
   server, which the status poll needs. Browse has an optional thumbnail
@@ -902,6 +904,14 @@ not replace the status, so last-known evidence stays visible.
   for the rows on screen (an `IntersectionObserver`) and are let go when
   their rows scroll away, so a directory of 20,000 images holds only what
   is shown.
+* **Thumbnail override.** The Blob panel's Thumbnail card offers "Use
+  another Blob's thumbnail…" and "Clear". The dialog takes the Blob of a
+  verified file found by the path search that adding a revision uses
+  (`PathPicker`, which here shows each file's own thumbnail), or a pasted
+  Blob ID; a refusal, such as Q18's for a Blob without a thumbnail, shows
+  the server's message with its remedy. The detail pane and the Blob
+  panel say from which Blob an overriding thumbnail comes, and History
+  lists both operations like the others.
 
 ### 3.5 Testing approach
 

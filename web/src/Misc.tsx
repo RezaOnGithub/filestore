@@ -27,7 +27,7 @@ export function History() {
                 <Ago ms={o.created_at} />
               </td>
               <td className="mono small">{o.kind}</td>
-              <td>{o.summary}</td>
+              <td className="wrap">{o.summary}</td>
               <td className="muted">{o.advisor ? `suggestion (${o.advisor})` : o.actor}</td>
               <td>
                 <details>

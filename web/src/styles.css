@@ -1181,3 +1181,15 @@ table.entries td.thumb-cell {
 label.toggle {
   white-space: nowrap;
 }
+
+.pick-list.with-thumbs > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A cell of long text, such as an operation summary that names Blob IDs. */
+table.entries td.wrap {
+  white-space: normal;
+  word-break: break-word;
+}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "./api";
 import { useApi, useApp } from "./state";
-import type { LineageView, ProposedRevision, Suggestion } from "./types";
+import { LazyArtifactImage } from "./thumbs";
+import type { Entry, LineageView, ProposedRevision, Suggestion } from "./types";
 import { baseName, displayPath, naturalCompare, plural, shortId } from "./util";
 import { BlobLink, ErrorBox, Modal, PathLink } from "./widgets";
 
@@ -129,6 +130,123 @@ export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={!hier || tag === undefined} onClick={apply}>
           Apply
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Search current files by path and pick one whose content is known: only
+ * verified files can be picked. With `thumbnails`, each file shows the
+ * thumbnail of its own content, when it has one.
+ */
+export function PathPicker({ pick, onPick, thumbnails }: { pick: Entry | null; onPick(e: Entry): void; thumbnails?: boolean }) {
+  const [text, setText] = useState("");
+  const [results, setResults] = useState<Entry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const search = async () => {
+    try {
+      setResults((await api.search(text)).filter((e) => e.kind === "file"));
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <>
+      <ErrorBox error={error} />
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          search();
+        }}
+      >
+        <input className="wide" autoFocus placeholder="Search current files by path…" value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit">Search</button>
+      </form>
+      {results && (
+        <div className={thumbnails ? "pick-list with-thumbs" : "pick-list"}>
+          {results.length === 0 && <div className="muted pad">No matching files.</div>}
+          {results.map((e) => (
+            <div
+              key={e.path}
+              className={[pick?.path === e.path ? "sel" : "", e.status === "verified" ? "" : "disabled"].join(" ")}
+              title={e.status === "verified" ? "" : "Only verified files have known content: Verify first"}
+              onClick={() => {
+                if (e.status === "verified") onPick(e);
+              }}
+            >
+              {thumbnails && (
+                <LazyArtifactImage blob={e.thumbnail?.override ? null : e.thumbnail?.blob} name={e.thumbnail?.override ? null : e.thumbnail?.name} className="thumb-box" />
+              )}
+              <span className={`badge st-${e.status}`}>{e.status}</span> {displayPath(e.path)}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Choose the Blob whose thumbnail every file holding `blob` shows: pick a verified file, or paste a Blob ID. */
+export function ThumbnailOverrideDialog({ blob, onClose }: { blob: string; onClose(): void }) {
+  const { toast, pollNow } = useApp();
+  const [pick, setPick] = useState<Entry | null>(null);
+  const [pasted, setPasted] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const chosen = pasted.trim() || pick?.blob || null;
+  const apply = async () => {
+    if (!chosen) return;
+    try {
+      await api.setThumbnailOverride(blob, chosen);
+      toast(`${shortId(blob)} shows the thumbnail of ${shortId(chosen)}`);
+      pollNow();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <Modal title="Use another Blob's thumbnail" onClose={onClose} wide>
+      <p className="muted small">
+        Every file that holds <span className="mono">{blob}</span> will show the thumbnail of the content you choose: pick a verified file, or paste a Blob ID. History records the
+        choice, and Clear undoes it.
+      </p>
+      <ErrorBox error={error} />
+      <PathPicker
+        pick={pick}
+        onPick={(e) => {
+          setPick(e);
+          setPasted("");
+          setError(null);
+        }}
+        thumbnails
+      />
+      <div className="inline-form">
+        <span>or Blob ID</span>
+        <input
+          className="wide mono"
+          placeholder="blob_…"
+          value={pasted}
+          onChange={(e) => {
+            setPasted(e.target.value);
+            setError(null);
+          }}
+        />
+      </div>
+      {chosen && (
+        <p className="small">
+          Thumbnail from <span className="mono">{chosen}</span>
+          {pick && !pasted.trim() ? <span className="muted"> ({displayPath(pick.path)})</span> : null}
+          {chosen === blob ? <span className="warn"> — that is this Blob itself</span> : null}
+        </p>
+      )}
+      <div className="modal-foot">
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={!chosen || chosen === blob} onClick={apply}>
+          Use its thumbnail
         </button>
       </div>
     </Modal>
