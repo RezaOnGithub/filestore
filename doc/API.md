@@ -1325,8 +1325,10 @@ more fields; 404 for a scan without one.
 * `unlisted`: directories under the base (`""` for the base itself) whose
   contents the scan did not establish: not listed, listed but not
   completely, stably, and at a confirmed location, or on another
-  filesystem. Expected paths below them are `unresolved`, and files below
-  them are not in `added`.
+  filesystem. An expected path below them that the scan did not read is
+  `unresolved`, not `missing`. Files below them may be missing from
+  `added`, which holds the files seen by every listing confirmed at its
+  path, complete or not.
 
 ### History
 
