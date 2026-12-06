@@ -318,7 +318,7 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
             let (b, n) = row?;
             lineages.insert(b, n);
         }
-        let thumbnails = thumbnails(conn, &ids_json)?;
+        let thumbnails = own_thumbnails(conn, &blob_ids)?;
         let mut tags = semantic::assignments_for(conn, "blob", &blob_ids)?;
         for b in out.iter_mut() {
             if let Some(id) = b.content_blob_id {
@@ -337,14 +337,15 @@ fn entries(cat: &Catalog, where_sql: &str, params: &[&dyn rusqlite::ToSql], limi
     Ok(out)
 }
 
-/// The name of each Blob's current thumbnail artifact. Views show the
-/// most recent `thumbnail` result under the default configuration, or, for
-/// a Blob without one, the most recent under any configuration, so that a
-/// Verify with another size does not change what every view shows. The
-/// chosen result wins even if it has no image (DESIGN.md §4.2,
-/// "Corrections": default views show the most recently created result).
-/// `ids_json` is a JSON array of Blob row IDs.
-fn thumbnails(conn: &Connection, ids_json: &str) -> Result<HashMap<i64, String>> {
+/// The name of each Blob's own thumbnail artifact, from its own results.
+/// Views show the most recent `thumbnail` result under the default
+/// configuration, or, for a Blob without one, the most recent under any
+/// configuration, so that a Verify with another size does not change what
+/// every view shows. The chosen result wins even if it has no image
+/// (DESIGN.md §4.2, "Corrections": default views show the most recently
+/// created result). `ids` are Blob row IDs; a Blob without a thumbnail is
+/// absent from the map.
+pub(crate) fn own_thumbnails(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, String>> {
     let default = thumbnail::default_config();
     let mut stmt = conn.prepare_cached(
         "SELECT blob_id, config, json_extract(payload, '$.artifact') FROM derived_metadata
@@ -352,7 +353,7 @@ fn thumbnails(conn: &Connection, ids_json: &str) -> Result<HashMap<i64, String>>
     )?;
     // Blob → (under the default configuration?, artifact name).
     let mut chosen: HashMap<i64, (bool, Option<String>)> = HashMap::new();
-    for row in stmt.query_map(params![ids_json, thumbnail::NAME], |r| {
+    for row in stmt.query_map(params![serde_json::to_string(ids)?, thumbnail::NAME], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
     })? {
         let (blob, config, artifact) = row?;
@@ -1133,7 +1134,7 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
         created_at,
         admitted_scan: scan,
         admitted_path: pathenc::encode(&path),
-        thumbnail: thumbnails(conn, &format!("[{id}]"))?.remove(&id),
+        thumbnail: own_thumbnails(conn, &[id])?.remove(&id),
         metadata,
         baselines,
         occurrences,

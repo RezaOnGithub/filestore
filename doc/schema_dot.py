@@ -55,6 +55,7 @@ GROUPS = [
         ("lineages", "tombstoned, never deleted"),
         ("revisions", "content identity immutable"),
         ("revision_parents", "DAG within one Lineage"),
+        ("thumbnail_overrides", "one per Blob · whose thumbnail is shown instead"),
     ]),
 ]
 

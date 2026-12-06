@@ -78,10 +78,10 @@ scenarios.
    nothing (`generating_suggestions_writes_nothing`). Accepting a suggestion
    records its provenance atomically with the resulting scan request or
    semantic operation.
-9. **Semantic changes are logged.** Every mutation of tags, Lineages, or
-   revisions writes a `semantic_ops` row with before/after values in the
-   same atomic section. Revisions' content identity is immutable; identities
-   are tombstoned, never deleted.
+9. **Semantic changes are logged.** Every mutation of tags, Lineages,
+   revisions, or thumbnail overrides writes a `semantic_ops` row with
+   before/after values in the same atomic section. Revisions' content
+   identity is immutable; identities are tombstoned, never deleted.
 10. **The scanner never modifies the managed tree** and never follows
     symlinks or crosses mounts. All resolution beneath the root goes through
     `fsx` (`openat2` with `RESOLVE_BENEATH | NO_SYMLINKS | NO_XDEV`); do not

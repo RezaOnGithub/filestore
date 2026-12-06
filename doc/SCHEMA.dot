@@ -327,6 +327,12 @@ digraph filestore_schema {
     <TR><TD PORT="revision_id" ALIGN="LEFT" CELLPADDING="3"><B>revision_id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
     <TR><TD PORT="parent_id" ALIGN="LEFT" CELLPADDING="3"><B>parent_id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
   </TABLE>>];
+  thumbnail_overrides [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
+    <TR><TD BGCOLOR="#7C3AED" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>thumbnail_overrides</B></FONT><BR/><FONT COLOR="#EDE9FE" POINT-SIZE="8">one per Blob · whose thumbnail is shown instead</FONT></TD></TR>
+    <TR><TD PORT="blob_id" ALIGN="LEFT" CELLPADDING="3"><B>blob_id</B> <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#B45309">PK</FONT> <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="thumbnail_blob_id" ALIGN="LEFT" CELLPADDING="3">thumbnail_blob_id <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT>  <FONT COLOR="#2563EB">FK</FONT></TD></TR>
+    <TR><TD PORT="assigned_at" ALIGN="LEFT" CELLPADDING="3">assigned_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
+  </TABLE>>];
 
   // Foreign keys
   locations:parent_id -> locations:id [color="#1E40AF80"];
@@ -375,6 +381,8 @@ digraph filestore_schema {
   revisions:lineage_id -> lineages:id [color="#7C3AED80"];
   revision_parents:parent_id -> revisions:id [color="#7C3AED80"];
   revision_parents:revision_id -> revisions:id [color="#7C3AED80"];
+  thumbnail_overrides:thumbnail_blob_id -> blobs:id [color="#7C3AED80"];
+  thumbnail_overrides:blob_id -> blobs:id [color="#7C3AED80"];
 
   // Logical references
   occurrences:first_obs_id -> observations:id [color="#0E749080", style=dashed];

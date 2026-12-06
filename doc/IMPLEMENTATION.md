@@ -619,6 +619,23 @@ ID suffices.
 * **Operation log.** Every semantic change writes a `semantic_ops` row with
   a JSON array of `{entity, before, after}` changes in the same transaction,
   instead of `semantic_changes` rows. The actor is always `local-user`.
+* **Thumbnail overrides** (`semantic.rs`, §11 and Q18). "The thumbnail
+  shown for Blob X comes from Blob Y" is a row of `thumbnail_overrides`
+  (§13.6's `blob_thumbnail_overrides`), at most one per Blob; clearing
+  deletes the row. Setting one (`set_thumbnail_override`) and clearing it
+  (`clear_thumbnail_override`) are semantic operations whose change has
+  the entity `{"thumbnail_of": X}` and the Blob IDs of Y before and after
+  (null without an override). Both X and Y must be Blobs the catalog
+  knows, and Y not X. Setting the same override again, and clearing when
+  there is none, change nothing and log nothing.
+  * **Y without a thumbnail** (Q18, open). The prototype refuses the
+    override (409), with a message that names the remedy: Verify a file
+    that holds Y with the thumbnail extractor, or, when Y's content gave
+    no image or is of a format the extractor does not handle, choose
+    another Blob. "Has a thumbnail" means what views
+    would show as Y's own. The choice is one constant,
+    `ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL`; accepting instead would show X's
+    own thumbnail until Y has one.
 * **Root adoption** is logged as a semantic operation. The proposal treats
   binding activation as its own record kind.
 * **Assignment conflicts.** The proposal wants different selections from

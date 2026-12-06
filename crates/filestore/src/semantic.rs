@@ -989,6 +989,119 @@ pub fn revisions_of_blob(conn: &Connection, blob: i64) -> Result<Vec<RevisionRef
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+// ----- thumbnail overrides -----------------------------------------------
+
+/// Q18 leaves open what happens when the Blob whose thumbnail is to be
+/// shown has none yet. Until the owner decides, the prototype refuses such
+/// an override, naming the remedy (`set_thumbnail_override`). Set this to
+/// `true` to accept it instead: views then show the Blob's own thumbnail
+/// until the other has one.
+const ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL: bool = false;
+
+/// The Blob whose thumbnail an override shows for `blob` (a row ID), as a
+/// public ID.
+pub fn thumbnail_override(conn: &Connection, blob: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT b.public_id FROM thumbnail_overrides o JOIN blobs b ON b.id = o.thumbnail_blob_id
+             WHERE o.blob_id = ?1",
+            [blob],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Show the thumbnail of Blob `from` for Blob `blob` (DESIGN.md §11),
+/// wherever `blob` is shown. Setting the same override again changes
+/// nothing; another one replaces it.
+pub fn set_thumbnail_override(conn: &Connection, blob: &str, from: &str) -> Result<()> {
+    let tx = crate::catalog::atomic(conn)?;
+    let x = blob_id(&tx, blob)?;
+    let y = blob_id(&tx, from)?;
+    if x == y {
+        return Err(Error::Invalid(format!(
+            "{blob} cannot show its own thumbnail as an override; clear the override to show its own"
+        )));
+    }
+    let before = thumbnail_override(&tx, x)?;
+    if before.as_deref() == Some(from) {
+        return Ok(());
+    }
+    // Q18: refuse a Blob without a thumbnail (see the constant).
+    if !ACCEPT_OVERRIDE_WITHOUT_THUMBNAIL && crate::query::own_thumbnails(&tx, &[y])?.is_empty() {
+        return Err(Error::Conflict(no_thumbnail(&tx, y, from)?));
+    }
+    tx.execute(
+        "INSERT INTO thumbnail_overrides (blob_id, thumbnail_blob_id, assigned_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (blob_id) DO UPDATE SET thumbnail_blob_id = excluded.thumbnail_blob_id,
+                                             assigned_at = excluded.assigned_at",
+        params![x, y, now_ms()],
+    )?;
+    let summary = match &before {
+        None => format!("Set the thumbnail of {blob} to that of {from}"),
+        Some(b) => format!("Changed the thumbnail of {blob} from that of {b} to that of {from}"),
+    };
+    record_op(
+        &tx,
+        "set_thumbnail_override",
+        &summary,
+        json!([{"entity": {"thumbnail_of": blob}, "before": before, "after": from}]),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Why Blob `y` (public ID `from`) has no thumbnail to show, and what to do.
+fn no_thumbnail(conn: &Connection, y: i64, from: &str) -> Result<String> {
+    let tried: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM derived_metadata WHERE blob_id = ?1 AND extractor = ?2)",
+        params![y, crate::thumbnail::NAME],
+        |r| r.get(0),
+    )?;
+    if tried {
+        return Ok(format!(
+            "{from} has no thumbnail: the thumbnail extractor found no image in its content; choose another Blob"
+        ));
+    }
+    let (size, format): (i64, Option<String>) = conn.query_row(
+        "SELECT b.size, (SELECT json_extract(d.payload, '$.format') FROM derived_metadata d
+                         WHERE d.blob_id = b.id AND d.extractor = 'sniff' ORDER BY d.id DESC LIMIT 1)
+         FROM blobs b WHERE b.id = ?1",
+        [y],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if let Some(f) = format.as_deref()
+        && !crate::thumbnail::applies(size.max(0) as u64, Some(f))
+    {
+        return Ok(format!(
+            "{from} has no thumbnail, and the thumbnail extractor makes none of its content ({f}); choose another Blob"
+        ));
+    }
+    Ok(format!(
+        "{from} has no thumbnail yet: Verify a file that holds it with the thumbnail extractor (\"with thumbnails\"), then set the override"
+    ))
+}
+
+/// Show `blob`'s own thumbnail again. Without an override, nothing changes.
+pub fn clear_thumbnail_override(conn: &Connection, blob: &str) -> Result<()> {
+    let tx = crate::catalog::atomic(conn)?;
+    let x = blob_id(&tx, blob)?;
+    let Some(before) = thumbnail_override(&tx, x)? else {
+        return Ok(());
+    };
+    tx.execute("DELETE FROM thumbnail_overrides WHERE blob_id = ?1", [x])?;
+    record_op(
+        &tx,
+        "clear_thumbnail_override",
+        &format!("Cleared the thumbnail override of {blob}, which showed that of {before}"),
+        json!([{"entity": {"thumbnail_of": blob}, "before": before, "after": null}]),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct OpView {
     pub id: String,

@@ -4,7 +4,7 @@
 --   plumbing   scans, observations, enumerations, reads, blobs, baselines
 --   metadata   derived_metadata (extractor output), extractor_failures
 --   projection occurrences (rebuildable from published plumbing)
---   semantic   tags, lineages, revisions, semantic_ops
+--   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops
 --   app        action_provenance, command_ledger, meta
 --
 -- Evidence rows are immutable and can be added only while their scan is
@@ -468,6 +468,16 @@ CREATE TABLE revision_parents (
 
 CREATE TRIGGER revisions_blob_immutable BEFORE UPDATE OF blob_id, lineage_id ON revisions
 BEGIN SELECT RAISE(ABORT, 'revision content identity is immutable'); END;
+
+-- The thumbnail shown for a Blob comes from another Blob (DESIGN.md §11;
+-- §13.6 calls it blob_thumbnail_overrides): at most one row per Blob.
+-- Clearing an override deletes its row; the operation log keeps it.
+CREATE TABLE thumbnail_overrides (
+    blob_id           INTEGER PRIMARY KEY REFERENCES blobs(id),
+    thumbnail_blob_id INTEGER NOT NULL REFERENCES blobs(id),
+    assigned_at       INTEGER NOT NULL,
+    CHECK (thumbnail_blob_id != blob_id)
+) STRICT;
 
 -- Idempotent command acceptance: a retried request returns the original result.
 CREATE TABLE command_ledger (
