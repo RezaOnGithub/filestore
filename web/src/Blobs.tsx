@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "./api";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
+import { ArtifactImage } from "./thumbs";
 import { END_REASON, baseName, fmtBytes, fmtTime } from "./util";
 import type { Status } from "./types";
 import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips } from "./widgets";
@@ -115,6 +116,18 @@ export function BlobPanel({ id }: { id: string }) {
       <p className="muted small">
         Its BLAKE3 content digest and sample baselines stay private to the catalog; this random ID is the only name used outside it.
       </p>
+      <div className="card">
+        <div className="card-head">
+          <b>Thumbnail</b>
+        </div>
+        {d.thumbnail ? (
+          <ArtifactImage blob={d.id} name={d.thumbnail} className="thumb" />
+        ) : d.metadata.some((m) => m.extractor === "thumbnail") ? (
+          <span className="muted">none: the thumbnail extractor found no image in this content</span>
+        ) : (
+          <span className="muted">none yet: a Verify with thumbnails makes one for an image, a PDF, or an audio or video file</span>
+        )}
+      </div>
       <div className="card">
         <div className="card-head">
           <b>Tags</b>

@@ -799,6 +799,17 @@ not replace the status, so last-known evidence stays visible.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
   the catalog" instead of failing.
+* **Thumbnails** (`web/src/thumbs.tsx`). The Browse detail pane and the
+  Blob panel show the thumbnail that a view names. An `<img src>` cannot
+  send the token, so each artifact is fetched through the API client and
+  shown from an object URL: one per artifact, shared by every image that
+  shows it, and revoked a few seconds after the last of them is gone.
+  Artifacts never change under one name, so nothing else invalidates it.
+  A 404 (a lost file) shows nothing, and is tried again when the catalog
+  changes. At most three load at a time, and none starts while a scan
+  runs: the artifact route waits for the worker like every view, and
+  waiting requests would hold the browser's few connections to the
+  server, which the status poll needs.
 
 ### 3.5 Testing approach
 

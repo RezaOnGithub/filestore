@@ -94,7 +94,8 @@ export function onUnauthorized(f: () => void) {
   unauthorized = f;
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** Send a request with the stored token. */
+async function send(method: string, url: string, body?: unknown): Promise<Response> {
   let headers: Headers;
   try {
     headers = authHeaders(token());
@@ -117,10 +118,25 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     res = await fetch(url, init);
   }
   if (res.status === 401) unauthorized();
+  return res;
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await send(method, url, body);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText);
   return data as T;
+}
+
+/** A file that the API serves as itself, such as an artifact. */
+async function file(url: string): Promise<Blob> {
+  const res = await send("GET", url);
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error ?? res.statusText);
+  }
+  return res.blob();
 }
 
 const q = (params: Record<string, string | boolean | undefined>) =>
@@ -140,6 +156,8 @@ export const api = {
   search: (text: string) => request<Entry[]>("GET", `/api/search?${q({ q: text })}`),
   blobs: (filter: string, text: string) => request<BlobRow[]>("GET", `/api/blobs?${q({ filter, q: text || undefined })}`),
   blob: (id: string) => request<BlobDetail>("GET", `/api/blobs/${id}`),
+  /** An artifact of a Blob, such as its thumbnail, as named in a view. */
+  artifact: (blob: string, name: string) => file(`/api/blobs/${encodeURIComponent(blob)}/artifacts/${encodeURIComponent(name)}`),
   scans: () => request<ScanView[]>("GET", "/api/scans"),
   scan: (id: number) => request<ScanDetail>("GET", `/api/scans/${id}`),
   submitScan: (operation: Operation, targets: Target[]) =>

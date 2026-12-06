@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "./api";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
+import { ArtifactImage } from "./thumbs";
 import type { Entry } from "./types";
 import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime } from "./util";
 import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips } from "./widgets";
@@ -137,6 +138,7 @@ export function Detail({ path }: { path: string }) {
           <div className="card-head">
             <b>Content</b> <BlobLink id={e.blob} full /> <span className="muted">{e.format}</span>
           </div>
+          {e.thumbnail && <ArtifactImage blob={e.blob} name={e.thumbnail} className={exact(e) ? "thumb" : "thumb dim"} />}
           {!exact(e) && (
             <p className="note">
               This file is <b>{e.status}</b>, not verified: the content shown is what it {e.status === "changed" ? "was ruled out against" : "is expected to be"}. Verify before tagging it or using it as a
