@@ -93,7 +93,9 @@ What this protects, and its limits:
 * Do not rely on the order of object keys. Fields documented as nullable
   are present with `null`, never omitted, unless the description says
   "omitted when …".
-* Unknown fields in request bodies are ignored.
+* Unknown fields in request bodies are ignored. A
+  [link statement](#link-statements) is the exception: it is a format of
+  its own, which rejects unknown members.
 
 ### Errors
 
