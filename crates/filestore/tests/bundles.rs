@@ -287,3 +287,38 @@ fn a_bundle_check_needs_a_check_or_verify_of_one_base() {
     assert!(scan::cancel_queued(&e.cat.conn, r.id).unwrap());
     assert_eq!(e.count("SELECT count(*) FROM bundle_checks"), 0);
 }
+
+#[test]
+fn a_file_view_marks_the_links_of_a_bundle_that_occurs_there() {
+    let e = env();
+    crab(&e, "one");
+    e.write("two/video.mp4", &big(1, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let one = declare(&e, "one", &CRAB);
+    let two = declare(&e, "two", &["video.mp4"]);
+    let marks = |path: &str| -> Vec<(String, bool, Option<String>, Option<String>)> {
+        filestore::query::location_detail(&e.cat, path)
+            .unwrap()
+            .links
+            .into_iter()
+            .map(|l| (l.link.statement, l.applies, l.bundle_base, l.check.map(|c| c.state)))
+            .collect()
+    };
+    // Each file shows every current link of its Blob; only the bundle
+    // declared where the file is applies there.
+    assert_eq!(marks("one/crab.mp4"), vec![(one.clone(), true, Some("one".into()), None), (two.clone(), false, None, None)]);
+    assert_eq!(marks("two/video.mp4"), vec![(one.clone(), false, None, None), (two.clone(), true, Some("two".into()), None)]);
+
+    // Moved, the bundle occurs at its new base once it is checked there.
+    fs::create_dir(e.root.join("moved")).unwrap();
+    fs::rename(e.root.join("one"), e.root.join("moved/one")).unwrap();
+    e.scan(Operation::Verify, vec![dir("moved", None)]);
+    assert_eq!(marks("moved/one/crab.mp4")[0], (one.clone(), false, None, None));
+    check(&e, Operation::Verify, &one, "moved/one");
+    assert_eq!(marks("moved/one/crab.mp4")[0], (one.clone(), true, Some("moved/one".into()), Some("intact".into())));
+    // A file that is not verified shows no links: they are about content.
+    e.write("moved/one/crab_meta.xml", b"<edited/>");
+    e.scan(Operation::Check, vec![file("moved/one/crab_meta.xml")]);
+    assert!(marks("moved/one/crab_meta.xml").is_empty());
+    e.assert_rebuild_matches();
+}

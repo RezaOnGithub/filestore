@@ -604,9 +604,13 @@ the operation. An identical retry returns the stored result; reusing an ID
 with a different payload is rejected (409). A failed first attempt records
 nothing.
 
-Only scan submission, suggestion acceptance, Lineage creation, and adding a
-revision go through the ledger. Tag operations are naturally idempotent or
-protected by uniqueness, and renames are idempotent.
+Only scan submission, suggestion acceptance, Lineage creation, adding a
+revision, and link statement submission go through the ledger. Tag
+operations are naturally idempotent or protected by uniqueness, and
+renames are idempotent; so is withdrawing a statement. A statement's
+request ID is a query parameter, since its JSON Lines body is the
+statement, and the payload compared is the body's text. A rejected
+statement records nothing, so its retry is evaluated anew.
 
 **Impact.** Safety depends on the client reusing the same ID for retries
 (the web UI generates one per user action and retries once with it). A

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::ids::now_ms;
 use crate::semantic::{self, AssignmentView};
-use crate::{Catalog, Error, Result, pathenc, thumbnail};
+use crate::{Catalog, Error, Result, bundles, links, pathenc, thumbnail};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -747,6 +747,9 @@ pub struct LocationDetail {
     pub events: Vec<EventView>,
     pub same_inode: Vec<Related>,
     pub revisions: Vec<semantic::RevisionRef>,
+    /// The current links of the current Blob, with those of a bundle that
+    /// occurs at this location marked (DESIGN.md §12.2, "Scope").
+    pub links: Vec<links::LocatedLink>,
 }
 
 fn human_size(n: i64) -> String {
@@ -990,9 +993,19 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
             same_inode.push(r?);
         }
     }
-    let revisions = match current.as_ref().and_then(|_| occs.iter().find(|b| b.view.present)) {
+    let present = current.as_ref().and_then(|_| occs.iter().find(|b| b.view.present));
+    let revisions = match present {
         Some(b) if b.view.status == "verified" => match b.content_blob_id {
             Some(id) => semantic::revisions_of_blob(conn, id)?,
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    // Links attach to content: those of the Blob the content evidence is
+    // about, unless it was ruled out.
+    let links = match present {
+        Some(b) if matches!(b.view.status.as_str(), "verified" | "modified" | "plausible") => match b.content_blob_id {
+            Some(id) => links::links_at(conn, &bytes, id)?,
             None => Vec::new(),
         },
         _ => Vec::new(),
@@ -1004,6 +1017,7 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
         events,
         same_inode,
         revisions,
+        links,
     })
 }
 
@@ -1126,6 +1140,8 @@ pub struct BlobDetail {
     pub recognitions: i64,
     pub tags: Vec<AssignmentView>,
     pub revisions: Vec<semantic::RevisionRef>,
+    /// Every current link of the Blob, with its statement.
+    pub links: Vec<links::LinkView>,
 }
 
 pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
@@ -1208,6 +1224,7 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
         recognitions,
         tags: semantic::assignments_for(conn, "blob", &[id])?.remove(&id).unwrap_or_default(),
         revisions: semantic::revisions_of_blob(conn, id)?,
+        links: links::links_of_blob(conn, id)?,
     })
 }
 
@@ -1234,12 +1251,15 @@ pub struct ScanView {
     pub scanner_version: Option<String>,
     pub advisor: Option<String>,
     pub suggestion: Option<String>,
+    /// The bundle the request checks at its one target (DESIGN.md §12.3).
+    pub bundle: Option<String>,
 }
 
 const SCAN_SELECT: &str = "SELECT s.id, s.public_id, s.operation, s.targets, s.state, s.outcome, s.requested_at,
         s.started_at, s.finished_at, s.publication_seq, s.summary, s.policy, s.error, s.scanner_version,
-        p.advisor, json_extract(p.proposal, '$.title'), s.extractors
-    FROM scans s LEFT JOIN action_provenance p ON p.id = s.provenance_id";
+        p.advisor, json_extract(p.proposal, '$.title'), s.extractors, b.public_id
+    FROM scans s LEFT JOIN action_provenance p ON p.id = s.provenance_id
+    LEFT JOIN link_statements b ON b.id = s.bundle_statement_id";
 
 fn scan_row(r: &Row) -> rusqlite::Result<ScanView> {
     let json = |v: Option<String>| v.and_then(|s| serde_json::from_str(&s).ok());
@@ -1261,6 +1281,7 @@ fn scan_row(r: &Row) -> rusqlite::Result<ScanView> {
         scanner_version: r.get(13)?,
         advisor: r.get(14)?,
         suggestion: r.get(15)?,
+        bundle: r.get(17)?,
     })
 }
 
@@ -1285,6 +1306,9 @@ pub struct ScanDetail {
     pub diagnostics: Vec<DiagView>,
     pub diagnostics_total: i64,
     pub proposal: Option<Value>,
+    /// For a published scan that named a bundle: its check, without the
+    /// report.
+    pub bundle_check: Option<bundles::CheckSummary>,
 }
 
 pub fn scan_detail(conn: &Connection, id: i64) -> Result<ScanDetail> {
@@ -1320,6 +1344,7 @@ pub fn scan_detail(conn: &Connection, id: i64) -> Result<ScanDetail> {
         diagnostics,
         diagnostics_total,
         proposal: proposal.and_then(|p| serde_json::from_str(&p).ok()),
+        bundle_check: bundles::check_of_scan(conn, id)?,
     })
 }
 

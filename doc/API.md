@@ -84,7 +84,9 @@ What this protects, and its limits:
 ### Requests and responses
 
 * Request bodies are JSON and need `Content-Type: application/json`
-  (a `charset` parameter is allowed). At most 2 MiB.
+  (a `charset` parameter is allowed). At most 2 MiB. The one exception is
+  [`POST /api/link-statements`](#post-apilink-statements), whose body is
+  JSON Lines.
 * Every successful response is `200 OK` with a JSON body, except an
   [artifact](#get-apiblobsidartifactsname), which is the file itself.
   Mutations that return nothing answer `{}`.
@@ -106,13 +108,13 @@ The message is meant for people; do not parse it.
 
 | Status | When |
 | --- | --- |
-| 400 | The request cannot be parsed or has the wrong shape: malformed JSON, a missing field, a wrong type, an unknown enum value, a query parameter that is missing or not of its type, a path parameter that is not of its type. Also a request the catalog rejects as invalid: a path that is not normalized, an empty name, a tag from another hierarchy, … |
+| 400 | The request cannot be parsed or has the wrong shape: malformed JSON, a missing field, a wrong type, an unknown enum value, a query parameter that is missing or not of its type, a path parameter that is not of its type. Also a request the catalog rejects as invalid: a path that is not normalized, an empty name, a tag from another hierarchy, a [link statement](#link-statements) that is rejected, … |
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
 | 413 | The body is larger than 2 MiB. |
-| 415 | A route that takes a body got no `Content-Type` or one that is not JSON. |
+| 415 | A route that takes a body got no `Content-Type` or one that is not JSON (JSON Lines for `POST /api/link-statements`). |
 | 500 | A database or I/O failure inside the server. |
 
 ### Paths
@@ -135,8 +137,8 @@ sent as `path=50%2525.txt`. `curl -G --data-urlencode "path=…"` does that.
 
 * **Public IDs** are 128 random bits in lowercase base32 after a type
   prefix: `blob_`, `scan_`, `lin_` (Lineage), `rev_` (revision), `tag_`,
-  `hier_` (tag hierarchy), `op_` (semantic operation), `epoch_`,
-  `archive_`. They reveal nothing about content.
+  `hier_` (tag hierarchy), `op_` (semantic operation), `stmt_` (link
+  statement), `epoch_`, `archive_`. They reveal nothing about content.
 * **Scans** are addressed in routes by their numeric `id`, the scan
   sequence, which also orders them; `public_id` (`scan_…`) is informative.
 * **Suggestion IDs** are `sug_` and 20 hex characters, derived from the
@@ -169,13 +171,18 @@ Lists are cut at a fixed length; none is paginated.
 | `GET /api/history` | 500 | newest first |
 | Suggestions | 200 evidence items each (`evidence_total` counts all) | |
 
+Link statements, their lines and links, and bundle checks and their
+reports are not cut.
+
 ### Request IDs and retries
 
-Four mutations accept an optional `request_id` (any non-empty string; a
+Five mutations accept an optional `request_id` (any non-empty string; a
 UUID is a good choice): `POST /api/scans`,
-`POST /api/suggestions/{id}/accept`, `POST /api/lineages`, and
-`POST /api/lineages/{id}/revisions`. The first successful request records
-its result together with the operation, atomically. Then:
+`POST /api/suggestions/{id}/accept`, `POST /api/lineages`,
+`POST /api/lineages/{id}/revisions`, and `POST /api/link-statements`,
+which takes it as a query parameter because its body is the statement.
+The first successful request records its result together with the
+operation, atomically. Then:
 
 * A retry with the same `request_id` and the same payload returns the
   recorded result and does nothing else. This makes a retry after a lost
@@ -187,9 +194,10 @@ its result together with the operation, atomically. Then:
 
 The payload compared is what the request asks for: the body without
 `request_id`, plus the ID in the path for `/accept` and `/revisions`; for
-`POST /api/lineages`, `modifications` is not compared. Other mutations take
-no `request_id`; they are idempotent or protected by unique names
-(IMPLEMENTATION.md 1.12).
+`POST /api/lineages`, `modifications` is not compared; for
+`POST /api/link-statements`, the body's text, byte for byte. Other
+mutations take no `request_id`; they are idempotent or protected by unique
+names (IMPLEMENTATION.md 1.12).
 
 ### Polling and `data_version`
 
@@ -398,6 +406,7 @@ A scan request and its execution (`GET /api/scans`).
 | `scanner_version` | string \| null | |
 | `advisor` | string \| null | The advisor whose accepted suggestion requested the scan. |
 | `suggestion` | string \| null | That suggestion's title (not its ID). |
+| `bundle` | string \| null | The bundle (`stmt_…`) the request [checks](#checking-a-bundle) at its one target. |
 
 ### Suggestion
 
@@ -412,6 +421,56 @@ A scan request and its execution (`GET /api/scans`).
 | `evidence` | object[] | `{path, detail}`, at most 200. |
 | `evidence_total` | integer | All evidence items. |
 | `input_seq` | integer | Publication sequence the suggestion was computed from. |
+
+### Statement
+
+A [link statement](#link-statements), as listed.
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | string | `stmt_…` |
+| `bundle` | boolean | It declares a bundle. |
+| `manifest` | string \| null | The manifest it is about; always null until manifests exist. |
+| `submitter` | object | `{name, version, configuration}`, strings, as the header gave them. |
+| `base` | string \| null | The header's `base`. For a bundle, where it was when it was declared. |
+| `observed_since` | integer \| null | The header's `observed_since`. |
+| `evaluated_seq` | integer \| null | The publication sequence its `path` lines were resolved against; null when every line named its Blob. |
+| `replaces` | string \| null | The statement it superseded. |
+| `replaced_by` | string \| null | The statement that superseded it. |
+| `status` | string | A [statement status](#statement-statuses). |
+| `created_at` | integer | When it was accepted. |
+| `withdrawn_at` | integer \| null | |
+| `links` | integer | Number of links, one per line after the header. |
+| `op` | string | The `submit_link_statement` operation that accepted it, in the [history](#get-apihistory). |
+
+### Link
+
+A current link of a Blob, in [Blob detail](#get-apiblobsid) and the
+[location view](#get-apilocation).
+
+| Field | Type | |
+| --- | --- | --- |
+| `statement` | string | Its statement, `stmt_…` |
+| `bundle`, `manifest`, `submitter`, `base` | | Of the statement, as in [Statement](#statement). |
+| `ordinal` | integer | Its line among the statement's links, from 0 (the line after the header). |
+| `path` | string \| null | In a bundle, the file's path in the bundle; null otherwise. |
+| `role` | string \| null | The line's `role`, stored and shown, never interpreted. |
+| `record`, `entry` | integer \| null, string \| null | The manifest record and entry; always null until manifests exist. |
+
+### Bundle check
+
+A bundle's state at a base directory, as one scan found it (see
+[checking a bundle](#checking-a-bundle)).
+
+| Field | Type | |
+| --- | --- | --- |
+| `scan` | integer | The scan that checked it. |
+| `operation` | `"check"` \| `"verify"` | |
+| `base` | string | The base directory. |
+| `publication_seq` | integer | The scan's publication. |
+| `checked_at` | integer \| null | When the scan finished. |
+| `state` | string | A [bundle state](#bundle-states). |
+| `counts` | object | Integers: `expected`, `verified_match`, `sample_match`, `changed`, `missing`, `unresolved` (the expected paths by [outcome](#report-outcomes)), and `added`. |
 
 ## Enumerations
 
@@ -556,7 +615,8 @@ holds it).
 `create_hierarchy`, `create_tag`, `rename_tag`, `assign_tag`,
 `create_lineage`, `add_revision`, `update_revision`, `remove_revision`,
 `rename_lineage`, `remove_lineage`, `set_thumbnail_override`,
-`clear_thumbnail_override`, `adopt_root_identity`.
+`clear_thumbnail_override`, `adopt_root_identity`,
+`submit_link_statement`, `withdraw_link_statement`.
 
 ### Extractors
 
@@ -579,6 +639,46 @@ the full reads of a `verify` request that names them in `extractors`:
 ### Cancellation results
 
 `running`, `queued`, `not_found`.
+
+### Statement statuses
+
+`current` (neither superseded nor withdrawn: its links count), `superseded`
+(another statement replaced it), `withdrawn`.
+
+### Statement failure reasons
+
+Why a line of a rejected [link statement](#link-statements) failed:
+`invalid` (the format or a rule; the message says which), `unknown_blob`,
+`unknown_manifest` (any manifest, until manifests exist),
+`unknown_statement` (`replaces` names none), `not_current` (`replaces`
+names a superseded or withdrawn statement), and the reasons a `path` line
+does not [resolve](#naming-a-file-by-path): `location_unknown`,
+`occurrence_unidentified`, `modified_since_verification`,
+`content_contradicted`, `evidence_unresolved`, `observation_too_old`.
+
+### Bundle states
+
+| State | Condition |
+| --- | --- |
+| `intact` | Every expected path is a verified match. |
+| `plausibly_intact` | Every expected path matches, some of them only by sample. |
+| `damaged` | At least one expected path is changed or missing. |
+| `unresolved` | Otherwise. |
+
+DESIGN.md §12.3 writes the second "plausibly intact".
+
+### Report outcomes
+
+Each expected path of a [bundle check](#get-apibundle-checksscan) is one
+of:
+
+| Outcome | Meaning |
+| --- | --- |
+| `verified_match` | A full read recognized the expected Blob, at a confirmed location. |
+| `sample_match` | A sample comparison with the expected Blob agreed, at a confirmed location. |
+| `changed` | At a confirmed location, a full read recognized other content (`found`), a size or sample comparison with the expected Blob differed, or something other than a regular file is there (`kind`). |
+| `missing` | A complete, stable listing confirmed at its path, of the file's directory or a directory above it, shows nothing, or no directory, where the path leads. |
+| `unresolved` | Anything else: a read that failed, was unstable, or had no baseline, a location that could not be confirmed, a directory on the way that the scan did not list usably. |
 
 ## Routes
 
@@ -614,6 +714,11 @@ the full reads of a `verify` request that names them in `extractors`:
 | [`POST /api/lineages/{id}/revisions`](#post-apilineagesidrevisions) | Add a revision |
 | [`PATCH /api/revisions/{id}`](#patch-apirevisionsid) | Edit a revision |
 | [`DELETE /api/revisions/{id}`](#delete-apirevisionsid) | Remove a revision |
+| [`POST /api/link-statements`](#post-apilink-statements) | Submit a link statement |
+| [`GET /api/link-statements`](#get-apilink-statements) | Link statements |
+| [`GET /api/link-statements/{id}`](#get-apilink-statementsid) | One statement with its lines and checks |
+| [`POST /api/link-statements/{id}/withdraw`](#post-apilink-statementsidwithdraw) | Withdraw a statement |
+| [`GET /api/bundle-checks/{scan}`](#get-apibundle-checksscan) | One bundle check with its report |
 | [`GET /api/history`](#get-apihistory) | Semantic operation log |
 | [`POST /api/root/adopt`](#post-apirootadopt) | Adopt a changed root identity |
 | [`GET /api/settings`](#get-apisettings) | Settings |
@@ -692,6 +797,7 @@ recorded nothing at that path.
 | `events` | object[] | Evidence about this path, newest first: `{at, order, scan, operation, published, outcome, kind, summary, ok}`. `kind` is `observation`, `listing`, or `read`; `scan` the scan ID; `order` the event order within it; `published` whether that scan was published; `outcome` its outcome (null while it runs); `summary` a sentence; `ok` whether the evidence is good (null for a comparison without a baseline). |
 | `same_inode` | object[] | Other paths with the same inode and kind in the active epoch, "not proof" of identity: `{path, status, present, ended_at}`, `status` being the content state (`verified`, `plausible`, `changed`, `unidentified`) or `gone`. |
 | `revisions` | RevisionRef[] | Revisions of the current Blob, when `current.status` is `verified`. |
+| `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"). |
 
 #### `GET /api/search`
 
@@ -749,6 +855,7 @@ Response: array of
 | `recognitions` | integer | Full reads that recognized it. |
 | `tags` | Assignment[] | |
 | `revisions` | RevisionRef[] | |
+| `links` | [Link](#link)[] | Every current link of the Blob, by statement and line. Links attach to content: they stay when no file holds it. |
 
 #### `GET /api/blobs/{id}/artifacts/{name}`
 
@@ -818,6 +925,7 @@ Body:
 | `operation` | operation | Required. |
 | `targets` | Target[] | Required, at least one. |
 | `extractors` | object[] | Optional, `verify` only: extractors to run besides the default ones, each `{name, config}`. `name` is a request-only [extractor](#extractors); `config` (optional) is a JSON object of its settings, absent for the defaults. |
+| `bundle` | string | Optional, `check` or `verify` only: a bundle (`stmt_…`) to [check](#checking-a-bundle) at the one target. |
 | `request_id` | string | Optional; see [retries](#request-ids-and-retries). |
 
 Response: `{id, public_id}` of the queued scan. The scan runs when the
@@ -830,8 +938,11 @@ needs no request, runs on its full reads), that name an unknown or a
 default extractor or one extractor twice, or whose settings the extractor
 refuses. 400 also for a [`compare_blob`](#target) on a directory target
 or in an `inventory`, or two different ones for one file; 404 for one that
-names an unknown Blob. A target that does not exist is not an error here:
-the scan reports it as a `target_unresolved` gap.
+names an unknown Blob. For `bundle`: 400 in an `inventory`, without
+exactly one target that is a directory of unlimited depth, or for a
+statement that is not a bundle; 404 for an unknown statement; 409 for one
+that is superseded or withdrawn. A target that does not exist is not an
+error here: the scan reports it as a `target_unresolved` gap.
 
 #### `GET /api/scans/{id}`
 
@@ -843,6 +954,7 @@ the scan reports it as a `target_unresolved` gap.
 | `diagnostics` | object[] | `{at, severity, code, message, path}` (`path` may be null), at most 1,000. |
 | `diagnostics_total` | integer | |
 | `proposal` | object \| null | For a scan requested by accepting a suggestion: that [Suggestion](#suggestion) as it was accepted. |
+| `bundle_check` | [Bundle check](#bundle-check) \| null | For a published scan that named a `bundle`: its check, without the report. |
 
 #### `POST /api/scans/{id}/cancel`
 
@@ -1009,6 +1121,196 @@ Response: `{}`. 400 for a removed revision.
 #### `DELETE /api/revisions/{id}`
 
 Removes the revision. Response: `{}`. 404 if unknown or already removed.
+
+### Link statements
+
+A link statement (DESIGN.md §12.2) asserts that a manifest describes
+certain Blobs, that the Blobs form a bundle, or both. A **bundle**
+(§12.3) is a fixed mapping from relative path to Blob: the layout of a
+group of files that must not change, such as a mirrored item or a
+directory to keep frozen. It has no location of its own; it can be
+[checked](#checking-a-bundle) at any directory. A statement is a catalog
+record: it never adds a file to the tree. Manifests do not exist yet, so
+the only statements that can be accepted are bundles that name no
+manifest.
+
+**Format.** JSON Lines: one JSON object per line, lines separated by
+`\n` (a `\r` before it is ignored, and so is one final `\n`). The first
+line is the header:
+
+| Member | Required | |
+| --- | --- | --- |
+| `filestore_links` | yes | The format version, `1`. |
+| `manifest` | unless `bundle` | A manifest ID. None exists yet, so any is rejected as unknown, and a statement that is not a bundle cannot be accepted. |
+| `submitter` | yes | `{"name", "version", "configuration"}`, non-empty strings: the program that produced the statement, or the frontend that submits it for a user. |
+| `base` | no | A root-relative directory, in the [text form](#paths). Line paths are relative to it; without it they are root-relative. `""` is the root. |
+| `bundle` | no | `true` declares a bundle; `false` is the same as absent. |
+| `observed_since` | no | A publication sequence, an integer from 1: paths resolve only from observations published at or after it. |
+| `replaces` | no | The ID of a current statement that this one supersedes. |
+
+Every later line links one Blob:
+
+| Member | |
+| --- | --- |
+| `blob` | A Blob ID. Taken as stated, without consulting any evidence: the submitter is responsible for it. |
+| `path` | A relative path in the text form, at `base`. Without `blob` it is [resolved](#naming-a-file-by-path) to the Blob verified there. |
+| `record`, `entry` | A manifest record (an integer from 0) and a JSON path inside it; only when the statement names a manifest. |
+| `role` | A non-empty string, stored and shown, never interpreted. |
+
+The rules: unknown members and duplicate lines (equal objects) are
+rejected; a line gives `blob`, `path`, or, only in a bundle, both. In a
+bundle every line gives `path`, the file's path in the bundle, which is
+not empty, has no `.`, `..`, or empty components, and is unique in the
+statement; a line that also gives `blob` records the path as layout
+without resolving it, and `base` is required whenever a line gives no
+`blob`. A statement has at least one line after the header.
+
+#### Naming a file by path
+
+A `path` line is resolved from the catalog alone; a statement never reads
+the filesystem and never starts a scan. The path, joined to `base`,
+resolves to Blob B when, in the active epoch's current view:
+
+1. a current occurrence is there and is a regular file (else
+   `location_unknown`);
+2. it was verified as B, by a full read at a confirmed location (else
+   `occurrence_unidentified`, also for a file that replaced the verified
+   one);
+3. no later size or sample comparison ruled B out (else
+   `content_contradicted`);
+4. its latest observation agrees with the verifying read in inode, size,
+   modification time, and change time, and later content evidence is not
+   about other content (else `modified_since_verification`);
+5. no later read or observation of it failed or remains unresolved (else
+   `evidence_unresolved`);
+6. with `observed_since`, its latest observation was published at or
+   after it (else `observation_too_old`).
+
+The first rule that fails gives the reason. The remedy is the same for
+each: Verify the path, then submit again. To demand fresh evidence, scan
+first (an Inventory notices a file that may have changed; a Verify also
+says what it holds) and pass that scan's `publication_seq` as
+`observed_since`.
+
+**Acceptance.** A statement is accepted or rejected whole. Any failing
+line rejects it, nothing is recorded, and the error lists every failing
+line. An accepted statement, its links, and its `submit_link_statement`
+operation in the [history](#get-apihistory) are recorded together, with
+the publication its paths were resolved against; a resolved line keeps
+the read that verified its Blob and the observation that showed the file
+unchanged (`verified_in_scan`, `observed_in_scan`). Statements are
+immutable. `replaces` supersedes the named statement in the same step
+(each statement at most once), and the operation logs that change too;
+[withdrawal](#post-apilink-statementsidwithdraw) ends a statement without
+a replacement. Both statements stay stored, and only current ones count:
+a [Blob's links](#get-apiblobsid) are those of current statements. Links
+of unrelated statements on one Blob coexist.
+
+#### `POST /api/link-statements`
+
+Body: a statement, with `Content-Type: application/jsonl` (or
+`application/x-ndjson`), at most 2 MiB, UTF-8. Query: `request_id`
+(optional; see [retries](#request-ids-and-retries)).
+
+Response for an accepted statement:
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | string | `stmt_…` |
+| `op` | string | Its semantic operation, `op_…` |
+| `bundle` | boolean | |
+| `links` | integer | |
+| `evaluated_seq` | integer \| null | The publication its paths were resolved against; null when no line was resolved. |
+| `replaces` | string \| null | |
+
+A rejected statement is 400, with a message that lists every failing
+line, one after another: `the statement was rejected and nothing was
+recorded; N line(s) failed: line L: <reason>: <explanation>; …`, where
+`L` counts from 1, the header, and `<reason>` is a
+[failure reason](#statement-failure-reasons). 415 for another content
+type, 413 for a larger body.
+
+#### `GET /api/link-statements`
+
+Query: `history` (optional, `true` or `false`, default `false`).
+Response: the current [statements](#statement), or with `history=true`
+every statement, newest first.
+
+#### `GET /api/link-statements/{id}`
+
+A [Statement](#statement) of any status, with two more fields. 404 if
+unknown.
+
+| Field | Type | |
+| --- | --- | --- |
+| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. |
+| `checks` | [Bundle check](#bundle-check)[] | A bundle's latest check at each base where it was checked, by base. |
+
+#### `POST /api/link-statements/{id}/withdraw`
+
+No body. Withdraws a current statement: its links stop counting, and it
+stays stored. A `withdraw_link_statement` operation, with the change
+`{"entity": id, "before": {"status": "current"}, "after": {"status": "withdrawn"}}`.
+Withdrawing it again changes nothing and logs nothing. Response: `{}`.
+404 if unknown; 409 for a superseded statement (withdraw the one that
+replaced it).
+
+### Checking a bundle
+
+A `check` or `verify` request ([`POST /api/scans`](#post-apiscans)) with
+`bundle` and one target, the base directory to check, with unlimited
+depth, checks the bundle there (DESIGN.md §12.3). The scan compares the
+file at each of the bundle's paths under the base with the bundle's Blob
+for that path, as if each file target named it in
+[`compare_blob`](#target): a `verify` reads every file in full, and a
+`check` reads files up to 1 MiB in full and samples larger ones against
+the Blob's baseline. Nothing else changes about the scan, and the bundle
+may be checked at any directory: where it was declared, where it was
+moved, anywhere else.
+
+When the scan is published, every expected path is classified exactly
+once, by an [outcome](#report-outcomes), from that scan's evidence alone,
+and the bundle gets a [state](#bundle-states) at the base. Files under
+the base that the bundle does not list are added, reported beside the
+state, which they do not change. The check reads no manifest records.
+The result is part of the projection: `filestore rebuild` recomputes it,
+the same, from the scan's evidence and the statement. A scan that is not
+published (failed, cancelled before it started) has no check.
+
+`GET /api/scans/{id}` gives a scan's `bundle_check`; the latest check of
+a bundle at each base is in [its statement](#get-apilink-statementsid).
+
+#### `GET /api/bundle-checks/{scan}`
+
+`scan` is the numeric scan ID. A [Bundle check](#bundle-check) with two
+more fields; 404 for a scan without one.
+
+| Field | Type | |
+| --- | --- | --- |
+| `statement` | string | The bundle. |
+| `report` | object | `{counts, paths, added, structure, unlisted}`, below. |
+
+* `counts` as in the bundle check.
+* `paths`: one object per expected path, by path:
+  `{path, expected, outcome, found, kind, reason}`. `path` is the bundle's
+  path, relative to the base; `expected` the Blob; `outcome` a
+  [report outcome](#report-outcomes); for `changed`, `found` is the Blob a
+  full read recognized instead, or `kind` what is there instead of a
+  regular file (`dir`, `symlink`, `other`), else both null; `reason` says
+  why in words, null for a match.
+* `added`: regular files under the base that the bundle does not list,
+  relative to the base, sorted.
+* `structure`: other entries the bundle does not account for, sorted by
+  path: `{path, kind, expected}`, with `kind` what the listing shows
+  (`file`, `dir`, `symlink`, `other`, or null when its metadata could not
+  be read) and `expected` `"dir"` where the bundle has a directory, so
+  that something else there is a difference, or null for an entry it
+  does not expect, such as an empty directory.
+* `unlisted`: directories under the base (`""` for the base itself) whose
+  contents the scan did not establish: not listed, listed but not
+  completely, stably, and at a confirmed location, or on another
+  filesystem. Expected paths below them are `unresolved`, and files below
+  them are not in `added`.
 
 ### History
 

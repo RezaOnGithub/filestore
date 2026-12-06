@@ -1,0 +1,187 @@
+//! Link statements and bundle checks through the API, as doc/API.md
+//! describes them.
+
+mod common;
+
+use common::{Server, scratch};
+use serde_json::{Value, json};
+use ureq::http::StatusCode;
+
+fn header(base: &str) -> Value {
+    json!({"filestore_links": 1, "submitter": {"name": "api-test", "version": "1", "configuration": "default"}, "base": base, "bundle": true})
+}
+
+fn jsonl(lines: &[Value]) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn scan(srv: &Server, body: Value) -> i64 {
+    let r = srv.authed("POST", "/api/scans").json(&body).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    srv.wait_idle();
+    r.json()["id"].as_i64().unwrap()
+}
+
+fn submit(srv: &Server, path: &str, body: &str) -> common::Resp {
+    srv.authed("POST", path).header("content-type", "application/jsonl").body(body).send()
+}
+
+fn declare(srv: &Server) -> Value {
+    let r = submit(srv, "/api/link-statements", &jsonl(&[header("docs"), json!({"path": "a.txt", "role": "first"}), json!({"path": "b.txt"})]));
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.json()
+}
+
+#[test]
+fn a_bundle_is_declared_checked_and_withdrawn() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}]}));
+    let a = declare(&srv);
+    let id = a["id"].as_str().unwrap().to_owned();
+    assert!(id.starts_with("stmt_"), "{a}");
+    assert_eq!(a, json!({"id": id, "op": a["op"], "bundle": true, "links": 2, "evaluated_seq": 1, "replaces": null}));
+
+    let list = srv.get_json("/api/link-statements");
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!((list[0]["id"].as_str(), list[0]["status"].as_str(), list[0]["base"].as_str()), (Some(id.as_str()), Some("current"), Some("docs")));
+    let detail = srv.get_json(&format!("/api/link-statements/{id}"));
+    assert_eq!(detail["lines"][0]["path"], "a.txt");
+    assert_eq!(detail["lines"][0]["role"], "first");
+    assert_eq!(detail["lines"][0]["verified_in_scan"], 1);
+    assert_eq!(detail["checks"], json!([]));
+
+    // Check it at its base.
+    let check = scan(&srv, json!({"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "bundle": id}));
+    let s = srv.get_json(&format!("/api/scans/{check}"));
+    assert_eq!(s["scan"]["bundle"], id.as_str());
+    assert_eq!(s["bundle_check"]["state"], "intact", "{s}");
+    assert_eq!(s["bundle_check"]["base"], "docs");
+    let c = srv.get_json(&format!("/api/bundle-checks/{check}"));
+    assert_eq!((c["statement"].as_str(), c["state"].as_str(), c["scan"].as_i64()), (Some(id.as_str()), Some("intact"), Some(check)));
+    assert_eq!(c["report"]["paths"][0], json!({"path": "a.txt", "expected": detail["lines"][0]["blob"], "outcome": "verified_match", "found": null, "kind": null, "reason": null}));
+    assert_eq!(c["report"]["counts"]["verified_match"], 2);
+    let detail = srv.get_json(&format!("/api/link-statements/{id}"));
+    assert_eq!(detail["checks"][0]["state"], "intact");
+    assert_eq!(detail["checks"][0]["scan"], check);
+
+    // The Blob's links, and the file's, marked where the bundle occurs.
+    let blob = detail["lines"][0]["blob"].as_str().unwrap();
+    let b = srv.get_json(&format!("/api/blobs/{blob}"));
+    assert_eq!(b["links"][0]["statement"], id.as_str());
+    assert_eq!(b["links"][0]["path"], "a.txt");
+    let loc = srv.get_json("/api/location?path=docs/a.txt");
+    let link = &loc["links"][0];
+    assert_eq!((link["applies"].as_bool(), link["bundle_base"].as_str()), (Some(true), Some("docs")), "{loc}");
+    assert_eq!(link["check"]["state"], "intact");
+    assert_eq!(srv.get_json("/api/location?path=c.txt")["links"], json!([]));
+
+    // Withdraw it.
+    let r = srv.authed("POST", &format!("/api/link-statements/{id}/withdraw")).send();
+    assert_eq!((r.status, r.json()), (StatusCode::OK, json!({})));
+    assert_eq!(srv.get_json("/api/link-statements"), json!([]));
+    let all = srv.get_json("/api/link-statements?history=true");
+    assert_eq!(all[0]["status"], "withdrawn");
+    assert_eq!(srv.get_json(&format!("/api/blobs/{blob}"))["links"], json!([]));
+    let kinds: Vec<String> = srv.get_json("/api/history").as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(kinds, vec!["withdraw_link_statement", "submit_link_statement"]);
+    // A withdrawn bundle cannot be checked.
+    let body = json!({"operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "bundle": id});
+    srv.authed("POST", "/api/scans").json(&body).send().assert_error(StatusCode::CONFLICT);
+}
+
+#[test]
+fn a_rejected_statement_is_an_error_and_records_nothing() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}]}));
+    let body = jsonl(&[header("docs"), json!({"path": "a.txt"}), json!({"path": "missing.txt"}), json!({"path": "b.txt", "size": 6})]);
+    let msg = submit(&srv, "/api/link-statements", &body).assert_error(StatusCode::BAD_REQUEST);
+    assert!(msg.starts_with("the statement was rejected and nothing was recorded; 2 lines failed:"), "{msg}");
+    assert!(msg.contains("line 3: location_unknown: there is no current occurrence at docs/missing.txt"), "{msg}");
+    assert!(msg.contains("line 4: invalid: unknown members: size"), "{msg}");
+    // c.txt was never verified.
+    let body = jsonl(&[header(""), json!({"path": "c.txt"})]);
+    let msg = submit(&srv, "/api/link-statements", &body).assert_error(StatusCode::BAD_REQUEST);
+    assert!(msg.contains("line 2: occurrence_unidentified"), "{msg}");
+    assert_eq!(srv.get_json("/api/link-statements?history=true"), json!([]));
+    assert_eq!(srv.get_json("/api/history"), json!([]));
+
+    // The body is JSON Lines, and says so.
+    let good = jsonl(&[header("docs"), json!({"path": "a.txt"})]);
+    for t in [None, Some("application/json"), Some("text/plain")] {
+        let r = srv.authed("POST", "/api/link-statements");
+        let r = match t {
+            Some(t) => r.header("content-type", t),
+            None => r,
+        };
+        let msg = r.body(&good).send().assert_error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(msg.contains("application/jsonl"), "{msg}");
+    }
+    let too_big = format!("{}{}", good, " ".repeat(2 * 1024 * 1024));
+    submit(&srv, "/api/link-statements", &too_big).assert_error(StatusCode::PAYLOAD_TOO_LARGE);
+    srv.request("POST", "/api/link-statements").header("content-type", "application/jsonl").body(&good).send().assert_error(StatusCode::UNAUTHORIZED);
+    // `application/x-ndjson` is JSON Lines too.
+    let r = srv.authed("POST", "/api/link-statements").header("content-type", "application/x-ndjson; charset=utf-8").body(&good).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Unknown objects and wrong methods.
+    srv.authed("GET", "/api/link-statements/stmt_nope").send().assert_error(StatusCode::NOT_FOUND);
+    srv.authed("POST", "/api/link-statements/stmt_nope/withdraw").send().assert_error(StatusCode::NOT_FOUND);
+    srv.authed("GET", "/api/link-statements/x/withdraw").send().assert_error(StatusCode::METHOD_NOT_ALLOWED);
+    srv.authed("GET", "/api/bundle-checks/1").send().assert_error(StatusCode::NOT_FOUND);
+    srv.authed("GET", "/api/bundle-checks/abc").send().assert_error(StatusCode::BAD_REQUEST);
+    srv.authed("GET", "/api/link-statements?history=maybe").send().assert_error(StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn a_retried_statement_returns_the_stored_result() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}]}));
+    let body = jsonl(&[header("docs"), json!({"path": "a.txt"})]);
+    let first = submit(&srv, "/api/link-statements?request_id=r-1", &body);
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let again = submit(&srv, "/api/link-statements?request_id=r-1", &body);
+    assert_eq!((again.status, again.json()), (StatusCode::OK, first.json()));
+    assert_eq!(srv.get_json("/api/link-statements").as_array().unwrap().len(), 1, "accepted once");
+    assert_eq!(srv.get_json("/api/history").as_array().unwrap().len(), 1);
+    // The same request ID with another statement.
+    let other = jsonl(&[header("docs"), json!({"path": "b.txt"})]);
+    let msg = submit(&srv, "/api/link-statements?request_id=r-1", &other).assert_error(StatusCode::CONFLICT);
+    assert!(msg.contains("already used"), "{msg}");
+    // A rejected statement records no result: its retry runs anew.
+    let bad = jsonl(&[header("docs"), json!({"path": "nope.txt"})]);
+    submit(&srv, "/api/link-statements?request_id=r-2", &bad).assert_error(StatusCode::BAD_REQUEST);
+    let r = submit(&srv, "/api/link-statements?request_id=r-2", &other);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+#[test]
+fn a_bundle_check_request_is_validated() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}]}));
+    let id = declare(&srv)["id"].as_str().unwrap().to_owned();
+    let post = |body: Value| srv.authed("POST", "/api/scans").json(&body).send();
+    let docs = json!([{"path": "docs", "kind": "dir"}]);
+    post(json!({"operation": "inventory", "targets": docs, "bundle": id})).assert_error(StatusCode::BAD_REQUEST);
+    post(json!({"operation": "check", "targets": [{"path": "docs", "kind": "dir", "depth": 0}], "bundle": id}))
+        .assert_error(StatusCode::BAD_REQUEST);
+    post(json!({"operation": "check", "targets": docs, "bundle": "stmt_nope"})).assert_error(StatusCode::NOT_FOUND);
+    assert_eq!(srv.get_json("/api/scans").as_array().unwrap().len(), 1, "nothing was queued");
+
+    // A requested comparison Blob on a file target.
+    let a = srv.get_json("/api/location?path=docs/a.txt")["current"]["blob"].as_str().unwrap().to_owned();
+    let check = scan(&srv, json!({"operation": "check", "targets": [{"path": "docs/b.txt", "kind": "file", "compare_blob": a}]}));
+    let scan_view = srv.get_json(&format!("/api/scans/{check}"));
+    assert_eq!(scan_view["scan"]["targets"][0]["compare_blob"], a.as_str());
+    assert_eq!(scan_view["bundle_check"], Value::Null);
+    let events = srv.get_json("/api/location?path=docs/b.txt")["events"].clone();
+    let read = events.as_array().unwrap().iter().find(|e| e["kind"] == "read").unwrap();
+    assert!(read["summary"].as_str().unwrap().contains(&format!("not the requested {a}")), "{read}");
+    post(json!({"operation": "check", "targets": [{"path": "docs", "kind": "dir", "compare_blob": a}]})).assert_error(StatusCode::BAD_REQUEST);
+    post(json!({"operation": "check", "targets": [{"path": "docs/b.txt", "kind": "file", "compare_blob": "blob_nope"}]}))
+        .assert_error(StatusCode::NOT_FOUND);
+}

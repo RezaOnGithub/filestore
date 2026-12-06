@@ -207,3 +207,13 @@ pub fn check_detail(conn: &Connection, scan_id: i64) -> Result<CheckDetail> {
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("bundle check of scan #{scan_id}")))
 }
+
+/// The bundle check of scan `scan_id`, without its report; none for a scan
+/// that named no bundle or was not published.
+pub fn check_of_scan(conn: &Connection, scan_id: i64) -> Result<Option<CheckSummary>> {
+    Ok(conn
+        .prepare_cached(&format!("{CHECK_SELECT} WHERE c.scan_id = ?1"))?
+        .query_row([scan_id], check_row)
+        .optional()?
+        .map(|c| c.summary))
+}

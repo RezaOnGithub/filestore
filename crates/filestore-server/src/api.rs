@@ -7,6 +7,7 @@
 //! status codes.
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Json, OptionalFromRequest, OriginalUri, Path, Query, Request, State};
 use axum::http::request::Parts;
@@ -16,7 +17,8 @@ use axum::routing::{any, get, post};
 use filestore::scan::{self, Operation, ScanRequest, Target};
 use filestore::semantic::{self, NewRevision};
 use filestore::extract::ExtractorRequest;
-use filestore::{Error, advise, artifacts, catalog, ledger, query};
+use filestore::links::{self, Submission};
+use filestore::{Error, advise, artifacts, bundles, catalog, ledger, query};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -102,6 +104,35 @@ impl<T: DeserializeOwned, S: Send + Sync> OptionalFromRequest<S> for ApiJson<T> 
     }
 }
 
+/// A JSON Lines body, `Content-Type: application/jsonl` (or
+/// `application/x-ndjson`), as text, rejecting with an `ApiError`.
+struct ApiJsonLines(String);
+
+impl<S: Send + Sync> FromRequest<S> for ApiJsonLines {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        let mime = req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .map(|v| v.trim().to_ascii_lowercase());
+        if !matches!(mime.as_deref(), Some("application/jsonl" | "application/x-ndjson")) {
+            return Err(ApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "expected a JSON Lines body with `Content-Type: application/jsonl`",
+            ));
+        }
+        let bytes = Bytes::from_request(req, state)
+            .await
+            .map_err(|r| ApiError::new(r.status(), r.body_text()))?;
+        let text = String::from_utf8(bytes.to_vec())
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "the body is not UTF-8"))?;
+        Ok(ApiJsonLines(text))
+    }
+}
+
 /// `Query`, rejecting with an `ApiError`.
 struct ApiQuery<T>(T);
 
@@ -167,6 +198,10 @@ fn routes(h: Handle) -> Router {
         .route("/lineages/{id}", get(lineage).patch(rename_lineage).delete(remove_lineage))
         .route("/lineages/{id}/revisions", post(add_revision))
         .route("/revisions/{id}", axum::routing::patch(update_revision).delete(remove_revision))
+        .route("/link-statements", get(statements).post(submit_statement))
+        .route("/link-statements/{id}", get(statement))
+        .route("/link-statements/{id}/withdraw", post(withdraw_statement))
+        .route("/bundle-checks/{scan}", get(bundle_check))
         .route("/history", get(history))
         .route("/root/adopt", post(adopt_root))
         .route("/settings", get(settings).put(put_settings))
@@ -287,18 +322,22 @@ struct ScanBody {
     targets: Vec<Target>,
     #[serde(default)]
     extractors: Vec<ExtractorRequest>,
+    bundle: Option<String>,
     request_id: Option<String>,
 }
 
 async fn create_scan(State(h): State<Handle>, ApiJson(b): ApiJson<ScanBody>) -> ApiResult {
     ok(h
         .call(move |w| {
-            let payload = json!({"operation": b.operation, "targets": b.targets, "extractors": b.extractors});
+            let mut payload = json!({"operation": b.operation, "targets": b.targets, "extractors": b.extractors});
+            if let Some(bundle) = &b.bundle {
+                payload["bundle"] = json!(bundle);
+            }
             let req = ScanRequest {
                 operation: b.operation,
                 targets: b.targets,
                 extractors: b.extractors,
-                bundle: None,
+                bundle: b.bundle,
             };
             let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "submit_scan", &payload, |cat| {
                 scan::submit(&cat.conn, &req, None)
@@ -556,6 +595,63 @@ async fn remove_revision(State(h): State<Handle>, ApiPath(id): ApiPath<String>) 
             Ok(json!({}))
         })
         .await?)
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    #[serde(default)]
+    history: bool,
+}
+
+async fn statements(State(h): State<Handle>, ApiQuery(q): ApiQuery<HistoryQuery>) -> ApiResult {
+    ok(h.call(move |w| links::list(&w.cat.conn, q.history)).await?)
+}
+
+async fn statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
+    ok(h.call(move |w| links::detail(&w.cat.conn, &id)).await?)
+}
+
+#[derive(Deserialize)]
+struct RequestIdQuery {
+    request_id: Option<String>,
+}
+
+/// Submit a link statement, the JSON Lines body. The request ID, if any,
+/// is a query parameter: the body is the statement.
+async fn submit_statement(
+    State(h): State<Handle>,
+    ApiQuery(q): ApiQuery<RequestIdQuery>,
+    ApiJsonLines(text): ApiJsonLines,
+) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            let payload = json!({"statement": text});
+            let (v, fresh) = ledger::run(&w.cat, q.request_id.as_deref(), "submit_link_statement", &payload, |cat| {
+                match links::submit(&cat.conn, &text)? {
+                    Submission::Accepted(a) => Ok(a),
+                    Submission::Rejected(f) => Err(Error::Invalid(links::rejection_message(&f))),
+                }
+            })?;
+            if fresh {
+                w.changed();
+            }
+            Ok(v)
+        })
+        .await?)
+}
+
+async fn withdraw_statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            links::withdraw(&w.cat.conn, &id)?;
+            w.changed();
+            Ok(json!({}))
+        })
+        .await?)
+}
+
+async fn bundle_check(State(h): State<Handle>, ApiPath(scan): ApiPath<i64>) -> ApiResult {
+    ok(h.call(move |w| bundles::check_detail(&w.cat.conn, scan)).await?)
 }
 
 async fn history(State(h): State<Handle>) -> ApiResult {

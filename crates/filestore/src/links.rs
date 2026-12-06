@@ -725,6 +725,8 @@ pub struct StatementDetail {
     #[serde(flatten)]
     pub statement: StatementView,
     pub lines: Vec<LineView>,
+    /// A bundle's latest check at each base where it was checked, by base.
+    pub checks: Vec<crate::bundles::CheckSummary>,
 }
 
 const STATEMENT_SELECT: &str = "SELECT s.id, s.public_id, s.is_bundle, s.submitter_name, s.submitter_version,
@@ -810,7 +812,8 @@ pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(StatementDetail { statement, lines })
+    let checks = crate::bundles::latest_checks(conn, row)?;
+    Ok(StatementDetail { statement, lines, checks })
 }
 
 /// A current link of a Blob, with its statement (§12.2, "Scope").
@@ -828,31 +831,99 @@ pub struct LinkView {
     pub entry: Option<String>,
 }
 
-/// Every current link of a Blob (a row ID), by statement and line.
-pub fn links_of_blob(conn: &Connection, blob: i64) -> Result<Vec<LinkView>> {
+/// A link and what locates it: its statement's row ID, `base`, and the
+/// link's relative path.
+struct Placed {
+    statement: i64,
+    base: Option<Vec<u8>>,
+    path: Option<Vec<u8>>,
+    view: LinkView,
+}
+
+fn current_links(conn: &Connection, blob: i64) -> Result<Vec<Placed>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT s.public_id, s.is_bundle, s.submitter_name, s.submitter_version, s.submitter_configuration, s.base,
-                k.ordinal, k.relative_path, k.role, k.record_ordinal, k.entry_path
+                k.ordinal, k.relative_path, k.role, k.record_ordinal, k.entry_path, s.id
          FROM manifest_links k JOIN link_statements s ON s.id = k.statement_id
          WHERE k.blob_id = ?1 AND {CURRENT} ORDER BY s.id, k.ordinal"
     ))?;
     let rows = stmt.query_map([blob], |r| {
-        Ok(LinkView {
-            statement: r.get(0)?,
-            bundle: r.get(1)?,
-            manifest: None,
-            submitter: Submitter {
-                name: r.get(2)?,
-                version: r.get(3)?,
-                configuration: r.get(4)?,
+        let base: Option<Vec<u8>> = r.get(5)?;
+        let path: Option<Vec<u8>> = r.get(7)?;
+        Ok(Placed {
+            statement: r.get(11)?,
+            view: LinkView {
+                statement: r.get(0)?,
+                bundle: r.get(1)?,
+                manifest: None,
+                submitter: Submitter {
+                    name: r.get(2)?,
+                    version: r.get(3)?,
+                    configuration: r.get(4)?,
+                },
+                base: base.as_deref().map(pathenc::encode),
+                ordinal: r.get(6)?,
+                path: path.as_deref().map(pathenc::encode),
+                role: r.get(8)?,
+                record: r.get(9)?,
+                entry: r.get(10)?,
             },
-            base: r.get::<_, Option<Vec<u8>>>(5)?.map(|b| pathenc::encode(&b)),
-            ordinal: r.get(6)?,
-            path: r.get::<_, Option<Vec<u8>>>(7)?.map(|p| pathenc::encode(&p)),
-            role: r.get(8)?,
-            record: r.get(9)?,
-            entry: r.get(10)?,
+            base,
+            path,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Every current link of a Blob (a row ID), by statement and line.
+pub fn links_of_blob(conn: &Connection, blob: i64) -> Result<Vec<LinkView>> {
+    Ok(current_links(conn, blob)?.into_iter().map(|p| p.view).collect())
+}
+
+/// A current link of the Blob a file holds, as the file's view shows it.
+#[derive(Serialize, Clone, Debug)]
+pub struct LocatedLink {
+    #[serde(flatten)]
+    pub link: LinkView,
+    /// The link belongs to a bundle that occurs at the file's Location
+    /// (§12.2, "Scope"): the file sits at the link's path under a base
+    /// directory where the bundle was declared or has been checked.
+    pub applies: bool,
+    /// That base, when `applies`.
+    pub bundle_base: Option<String>,
+    /// The bundle's latest check at that base, if any.
+    pub check: Option<crate::bundles::CheckSummary>,
+}
+
+/// The base directory under which `path` sits at the relative path `rel`.
+fn base_of(path: &[u8], rel: &[u8]) -> Option<Vec<u8>> {
+    if path == rel {
+        return Some(Vec::new());
+    }
+    let cut = path.len().checked_sub(rel.len() + 1)?;
+    (path.ends_with(rel) && path[cut] == b'/').then(|| path[..cut].to_vec())
+}
+
+/// The current links of Blob `blob`, held by the file at root-relative
+/// `path`, with those of a bundle that occurs there marked.
+pub fn links_at(conn: &Connection, path: &[u8], blob: i64) -> Result<Vec<LocatedLink>> {
+    let mut out = Vec::new();
+    for p in current_links(conn, blob)? {
+        let mut located = LocatedLink {
+            link: p.view,
+            applies: false,
+            bundle_base: None,
+            check: None,
+        };
+        if let Some(base) = p.path.as_deref().and_then(|rel| base_of(path, rel)) {
+            let check = crate::bundles::latest_check_at(conn, p.statement, &base)?;
+            if check.is_some() || p.base.as_deref() == Some(base.as_slice()) {
+                located.applies = true;
+                located.bundle_base = Some(pathenc::encode(&base));
+                located.check = check;
+            }
+        }
+        out.push(located);
+    }
+    Ok(out)
 }
