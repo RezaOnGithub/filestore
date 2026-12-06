@@ -110,7 +110,7 @@ The message is meant for people; do not parse it.
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
 | 413 | The body is larger than 2 MiB. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON. |
 | 500 | A database or I/O failure inside the server. |
@@ -297,12 +297,13 @@ A Blob's own thumbnail is that of its most recent
 (`{"size": 256}`), or, if it has none, of its most recent result under
 any settings; a request with another size thus changes no view of Blobs
 that have a default-size thumbnail. It has none if there is no result, or
-the chosen one has no image. A thumbnail override (DESIGN.md §11) says
-that Blob X shows Blob Y's thumbnail: views of X show Y's own thumbnail,
-never what Y's own override names, and X's own while Y has none. The
-override belongs to the content, so every occurrence of X shows it, also
-after Y's files have left the tree: the artifact is in the catalog. A
-view whose Blob has neither has `thumbnail` null.
+the chosen one has no image. A
+[thumbnail override](#put-apiblobsidthumbnail-override) (DESIGN.md §11)
+says that Blob X shows Blob Y's thumbnail: views of X show Y's own
+thumbnail, never what Y's own override names, and X's own while Y has
+none. The override belongs to the content, so every occurrence of X
+shows it, also after Y's files have left the tree: the artifact is in the
+catalog. A view whose Blob has neither has `thumbnail` null.
 
 ### Counts
 
@@ -531,7 +532,8 @@ holds it).
 
 `create_hierarchy`, `create_tag`, `rename_tag`, `assign_tag`,
 `create_lineage`, `add_revision`, `update_revision`, `remove_revision`,
-`rename_lineage`, `remove_lineage`, `adopt_root_identity`.
+`rename_lineage`, `remove_lineage`, `set_thumbnail_override`,
+`clear_thumbnail_override`, `adopt_root_identity`.
 
 ### Extractors
 
@@ -567,6 +569,8 @@ the full reads of a `verify` request that names them in `extractors`:
 | [`GET /api/blobs`](#get-apiblobs) | Blobs with their current paths |
 | [`GET /api/blobs/{id}`](#get-apiblobsid) | One Blob |
 | [`GET /api/blobs/{id}/artifacts/{name}`](#get-apiblobsidartifactsname) | A Blob's thumbnail |
+| [`PUT /api/blobs/{id}/thumbnail-override`](#put-apiblobsidthumbnail-override) | Show another Blob's thumbnail for a Blob |
+| [`DELETE /api/blobs/{id}/thumbnail-override`](#delete-apiblobsidthumbnail-override) | Show a Blob's own thumbnail again |
 | [`GET /api/scans`](#get-apiscans) | Scans |
 | [`POST /api/scans`](#post-apiscans) | Request a scan |
 | [`GET /api/scans/{id}`](#get-apiscansid) | One scan with diagnostics |
@@ -745,6 +749,36 @@ and reads the content makes the file again, with the same bytes. Like
 every `/api` route it needs the
 [token](#authentication), so an `<img>` element cannot load it directly: a
 browser fetches it with the header and shows the result.
+
+#### `PUT /api/blobs/{id}/thumbnail-override`
+
+Body: `{"blob": string}`, a Blob ID. From now on every view of Blob `id`
+shows the thumbnail of `blob` (DESIGN.md §11): its own
+[thumbnail](#thumbnail), not what its own override names, and `id`'s own
+while `blob` has none. The override belongs to the content, so every
+file that holds `id` shows it, and it outlives the files of `blob`.
+Response: `{}`.
+
+A semantic operation, `set_thumbnail_override` in the
+[history](#get-apihistory), with the change
+`{"entity": {"thumbnail_of": id}, "before": <Blob ID or null>, "after": blob}`.
+Setting the same override again changes nothing and logs nothing;
+another `blob` replaces it.
+
+404 when either Blob is unknown; 400 when `blob` is `id`. 409 when `blob`
+has no thumbnail: what should happen then is open (OPEN_QUESTIONS.md
+Q18), and the prototype refuses, with a message that says what to do:
+verify a file that holds `blob` with the thumbnail extractor, or, if its
+content gave no image or has a format without thumbnails, choose another
+Blob.
+
+#### `DELETE /api/blobs/{id}/thumbnail-override`
+
+No body. Views of Blob `id` show its own thumbnail again. Response: `{}`.
+A semantic operation, `clear_thumbnail_override`, with the change
+`{"entity": {"thumbnail_of": id}, "before": <Blob ID>, "after": null}`;
+without an override nothing changes and nothing is logged. 404 for an
+unknown Blob.
 
 ### Scans
 
@@ -1229,7 +1263,7 @@ A Verify that names the `thumbnail` extractor, with its default settings:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":1,"public_id":"scan_dsshhw46dvizbvh7dtc4wpfwfi"}
+{"id":1,"public_id":"scan_u3rtw23gzfmxximgj27lidnxva"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq "{outcome: .scan.outcome, extractors: .scan.extractors, ran: .scan.policy.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1268,25 +1302,25 @@ artifact it is, here the file's own:
 
 ```
 $ curl -s -G -H "$H" --data-urlencode "path=media" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"clip.mp4","format":"mp4","blob":"blob_gnap2brsleb6ukxd7r6s6r6som","thumbnail":{"blob":"blob_gnap2brsleb6ukxd7r6s6r6som","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"drawing.png","format":"png 300×600","blob":"blob_5rcplznpdplpxht2uz63u3ihw4","thumbnail":{"blob":"blob_5rcplznpdplpxht2uz63u3ihw4","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"photo.jpg","format":"jpeg","blob":"blob_uaqwd2hrn6mzwprvves66fivwi","thumbnail":{"blob":"blob_uaqwd2hrn6mzwprvves66fivwi","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_yujh54zxqh6grip2xhu4c67ieq","thumbnail":{"blob":"blob_yujh54zxqh6grip2xhu4c67ieq","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"song.mp3","format":"mp3","blob":"blob_uuvpjo2h3glyvn2roqhquq3zse","thumbnail":null}
+{"name":"clip.mp4","format":"mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"drawing.png","format":"png 300×600","blob":"blob_dm4zl4aeuv2gtqug25ri5ny6pu","thumbnail":{"blob":"blob_dm4zl4aeuv2gtqug25ri5ny6pu","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"photo.jpg","format":"jpeg","blob":"blob_wc3gu5ydhjc4nnnwx5cbnfskie","thumbnail":{"blob":"blob_wc3gu5ydhjc4nnnwx5cbnfskie","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_vs2rfxczmtlqtlyd5474usbcfq","thumbnail":{"blob":"blob_vs2rfxczmtlqtlyd5474usbcfq","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song.mp3","format":"mp3","blob":"blob_w7ka22hm5ddj2ze77mrgjmjvg4","thumbnail":null}
 $ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_ykwwvn7r6h4jxx2h7ez5gcwuhy","thumbnail":{"blob":"blob_ykwwvn7r6h4jxx2h7ez5gcwuhy","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"notes.txt","format":"text","blob":"blob_w5nimckrproha2fquekrs6npwe","thumbnail":null}
+{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_unuyeyiu3re2g5gbo4lozpxn7e","thumbnail":{"blob":"blob_unuyeyiu3re2g5gbo4lozpxn7e","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"notes.txt","format":"text","blob":"blob_p7gu3mkh7r2eqgk4mtgh3gwopy","thumbnail":null}
 ```
 
 Every thumbnail of one extractor identity has the same name; the Blob ID
 tells them apart. The photo's result, and the thumbnail itself:
 
 ```
-$ BLOB=blob_uaqwd2hrn6mzwprvves66fivwi
+$ BLOB=blob_wc3gu5ydhjc4nnnwx5cbnfskie
 $ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, thumbnail_override, metadata: [.metadata[] | select(.extractor == \"thumbnail\") | {version, config, payload}]}"
 {
   "thumbnail": {
-    "blob": "blob_uaqwd2hrn6mzwprvves66fivwi",
+    "blob": "blob_wc3gu5ydhjc4nnnwx5cbnfskie",
     "name": "thumbnail-40896631abb6e18c.png",
     "override": false
   },
@@ -1296,7 +1330,7 @@ $ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, thumbnail_override, 
       "version": "1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=7.1.6-0+deb13u1;ffprobe=7.1.6-0+deb13u1",
       "config": "{\"size\":256}",
       "payload": {
-        "artifact": "artifacts/blob_uaqwd2hrn6mzwprvves66fivwi/thumbnail-40896631abb6e18c.png",
+        "artifact": "artifacts/blob_wc3gu5ydhjc4nnnwx5cbnfskie/thumbnail-40896631abb6e18c.png",
         "height": 171,
         "media_type": "image/png",
         "size": 5836,
@@ -1312,7 +1346,7 @@ content-type: image/png
 cache-control: private, max-age=31536000, immutable
 x-content-type-options: nosniff
 content-length: 5836
-date: Sun, 06 Dec 2026 00:51:38 GMT
+date: Sun, 06 Dec 2026 00:56:52 GMT
 
 $ file photo.png
 photo.png: PNG image data, 256 x 171, 8-bit/color RGB, non-interlaced
@@ -1324,7 +1358,7 @@ names the extractor finds every thumbnail in place and runs no tool:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":2,"public_id":"scan_jqxw5a2zktozuy6mu34hkh3vqq"}
+{"id":2,"public_id":"scan_kheuul73r3al4fzdjwxecjlw7u"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/2" | jq "{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, blobs_new, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1346,7 +1380,168 @@ $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "chec
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 87
-date: Sun, 06 Dec 2026 00:51:38 GMT
+date: Sun, 06 Dec 2026 00:56:54 GMT
 
 {"error":"a check request cannot name extractors; only a verify request may name them"}
+```
+
+### Make missing thumbnails
+
+`media/sunset.png`, an 800×600 PNG, was added to the tree after that, and
+`media` verified without asking for thumbnails. Thumbnails are in use in
+this catalog, so the `thumbnail-backfill` advisor proposes a Verify of
+the new file that names the extractor:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "media", "kind": "dir"}]}' "$BASE/api/scans"
+{"id":3,"public_id":"scan_l4vkwsbbtwadrzt4adjowyznty"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "thumbnail-backfill") | {id, priority, title, action, evidence}'
+{
+  "id": "sug_584836789b478c2bedb3",
+  "priority": 7,
+  "title": "Verify 1 file whose content lacks a thumbnail",
+  "action": {
+    "extractors": [
+      {
+        "config": {
+          "size": 256
+        },
+        "name": "thumbnail"
+      }
+    ],
+    "operation": "verify",
+    "targets": [
+      {
+        "kind": "file",
+        "path": "media/sunset.png"
+      }
+    ],
+    "type": "scan"
+  },
+  "evidence": [
+    {
+      "detail": "png 800×600; blob_ieqs2l53axw7m7kyzxenmyilhy has no thumbnail",
+      "path": "media/sunset.png"
+    }
+  ]
+}
+```
+
+While the sunset has no thumbnail, it cannot lend one to another Blob
+([below](#show-another-blobs-thumbnail)): a request to show it for the
+video (`X` is the video's Blob, `Y` the sunset's) is refused, with what
+to do. What should happen then is open (OPEN_QUESTIONS.md Q18); the
+prototype refuses.
+
+```
+$ X=blob_wkh5m3mdspaxlv2cxxwprvgkla
+$ Y=blob_ieqs2l53axw7m7kyzxenmyilhy
+$ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Y\"}" "$BASE/api/blobs/$X/thumbnail-override"
+HTTP/1.1 409 Conflict
+content-type: application/json
+content-length: 167
+date: Sun, 06 Dec 2026 00:56:55 GMT
+
+{"error":"blob_ieqs2l53axw7m7kyzxenmyilhy has no thumbnail yet: Verify a file that holds it with the thumbnail extractor (\"with thumbnails\"), then set the override"}
+```
+
+Accepting the suggestion queues the Verify it proposes; scan 4 made the
+thumbnail:
+
+```
+$ SUG=sug_584836789b478c2bedb3
+$ curl -s -X POST -H "$H" "$BASE/api/suggestions/$SUG/accept"
+{"id":4,"public_id":"scan_lwlbx3pe67tya2kelxuh7fqv6m"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/4" | jq "{advisor: .scan.advisor, targets: .scan.targets, extractors: .scan.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures})}"
+{
+  "advisor": "thumbnail-backfill",
+  "targets": [
+    {
+      "kind": "file",
+      "path": "media/sunset.png"
+    }
+  ],
+  "extractors": [
+    {
+      "config": "{\"size\":256}",
+      "name": "thumbnail"
+    }
+  ],
+  "counts": {
+    "files_verified": 1,
+    "extractor_runs": 1,
+    "extractor_failures": 0
+  }
+}
+$ curl -s -G -H "$H" --data-urlencode "path=media/sunset.png" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
+{"path":"media/sunset.png","blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","thumbnail":{"blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","name":"thumbnail-40896631abb6e18c.png","override":false}}
+```
+
+### Show another Blob's thumbnail
+
+The video's own thumbnail is a frame of it. Show the sunset's instead,
+for the video's content wherever it is:
+
+```
+$ curl -s -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Y\"}" "$BASE/api/blobs/$X/thumbnail-override"
+{}
+$ curl -s -G -H "$H" --data-urlencode "path=media/clip.mp4" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
+{"path":"media/clip.mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","name":"thumbnail-40896631abb6e18c.png","override":true}}
+$ curl -s -H "$H" "$BASE/api/blobs/$X" | jq "{thumbnail, thumbnail_override}"
+{
+  "thumbnail": {
+    "blob": "blob_ieqs2l53axw7m7kyzxenmyilhy",
+    "name": "thumbnail-40896631abb6e18c.png",
+    "override": true
+  },
+  "thumbnail_override": "blob_ieqs2l53axw7m7kyzxenmyilhy"
+}
+$ curl -s -H "$H" "$BASE/api/history" | jq ".[0] | {kind, summary, changes}"
+{
+  "kind": "set_thumbnail_override",
+  "summary": "Set the thumbnail of blob_wkh5m3mdspaxlv2cxxwprvgkla to that of blob_ieqs2l53axw7m7kyzxenmyilhy",
+  "changes": [
+    {
+      "after": "blob_ieqs2l53axw7m7kyzxenmyilhy",
+      "before": null,
+      "entity": {
+        "thumbnail_of": "blob_wkh5m3mdspaxlv2cxxwprvgkla"
+      }
+    }
+  ]
+}
+```
+
+Clearing the override shows the video's own thumbnail again:
+
+```
+$ curl -s -X DELETE -H "$H" "$BASE/api/blobs/$X/thumbnail-override"
+{}
+$ curl -s -G -H "$H" --data-urlencode "path=media/clip.mp4" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
+{"path":"media/clip.mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","name":"thumbnail-40896631abb6e18c.png","override":false}}
+$ curl -s -H "$H" "$BASE/api/history" | jq -c ".[0] | {kind, changes}"
+{"kind":"clear_thumbnail_override","changes":[{"after":null,"before":"blob_ieqs2l53axw7m7kyzxenmyilhy","entity":{"thumbnail_of":"blob_wkh5m3mdspaxlv2cxxwprvgkla"}}]}
+```
+
+Content that the extractor makes no thumbnail of cannot be chosen, nor
+can the Blob itself:
+
+```
+$ Z=blob_p7gu3mkh7r2eqgk4mtgh3gwopy
+$ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Z\"}" "$BASE/api/blobs/$X/thumbnail-override"
+HTTP/1.1 409 Conflict
+content-type: application/json
+content-length: 143
+date: Sun, 06 Dec 2026 00:56:57 GMT
+
+{"error":"blob_p7gu3mkh7r2eqgk4mtgh3gwopy has no thumbnail, and the thumbnail extractor makes none of its content (text); choose another Blob"}
+$ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$X\"}" "$BASE/api/blobs/$X/thumbnail-override"
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 124
+date: Sun, 06 Dec 2026 00:56:57 GMT
+
+{"error":"blob_wkh5m3mdspaxlv2cxxwprvgkla cannot show its own thumbnail as an override; clear the override to show its own"}
 ```

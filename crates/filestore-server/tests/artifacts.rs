@@ -169,3 +169,62 @@ fn the_backfill_suggestion_is_accepted_through_the_api() {
     assert_eq!(more["thumbnail"]["blob"], more["blob"], "{more}");
     assert!(backfill().is_none());
 }
+
+#[test]
+fn a_thumbnail_override_is_set_and_cleared_through_the_api() {
+    if !have_magick() {
+        return;
+    }
+    let s = scratch();
+    picture(&s.root.join("video.png"));
+    picture(&s.root.join("cover.png"));
+    let mut f = std::fs::OpenOptions::new().append(true).open(s.root.join("cover.png")).unwrap();
+    std::io::Write::write_all(&mut f, b"other content").unwrap();
+    drop(f);
+    let srv = Server::start(&s);
+    verify(&srv, json!([{"name": "thumbnail"}]));
+    let current = |path: &str| srv.get_json(&format!("/api/location?path={path}"))["current"].clone();
+    let (x, y, text) = (current("video.png")["blob"].clone(), current("cover.png")["blob"].clone(), current("c.txt")["blob"].clone());
+    let (x, y, text) = (x.as_str().unwrap(), y.as_str().unwrap(), text.as_str().unwrap());
+    let route = |blob: &str| format!("/api/blobs/{blob}/thumbnail-override");
+    let put = |blob: &str, body: Value| srv.authed("PUT", &route(blob)).json(&body).send();
+    let history = || srv.get_json("/api/history").as_array().unwrap().clone();
+
+    let r = put(x, json!({"blob": y}));
+    assert_eq!((r.status, r.json()), (StatusCode::OK, json!({})), "{}", r.body);
+    let shown = current("video.png")["thumbnail"].clone();
+    assert_eq!((shown["blob"].as_str(), shown["override"].as_bool()), (Some(y), Some(true)), "{shown}");
+    let image = srv.authed("GET", &format!("/api/blobs/{y}/artifacts/{}", shown["name"].as_str().unwrap())).send();
+    assert_eq!(image.status, StatusCode::OK);
+    assert_eq!(srv.get_json(&format!("/api/blobs/{x}"))["thumbnail_override"], y);
+    let ops = history();
+    assert_eq!(ops[0]["kind"], "set_thumbnail_override");
+    assert_eq!(ops[0]["changes"], json!([{"entity": {"thumbnail_of": x}, "before": null, "after": y}]));
+    // Again: nothing new.
+    assert_eq!(put(x, json!({"blob": y})).status, StatusCode::OK);
+    assert_eq!(history().len(), 1);
+
+    // Refusals, each in the error shape.
+    put(x, json!({"blob": x})).assert_error(StatusCode::BAD_REQUEST);
+    put("blob_aaaaaaaaaaaaaaaaaaaaaaaaaa", json!({"blob": y})).assert_error(StatusCode::NOT_FOUND);
+    put(x, json!({"blob": "blob_aaaaaaaaaaaaaaaaaaaaaaaaaa"})).assert_error(StatusCode::NOT_FOUND);
+    let msg = put(x, json!({"blob": text})).assert_error(StatusCode::CONFLICT);
+    assert!(msg.contains("choose another Blob"), "{msg}");
+    put(x, json!({"from": y})).assert_error(StatusCode::BAD_REQUEST);
+    srv.authed("DELETE", &route("blob_aaaaaaaaaaaaaaaaaaaaaaaaaa")).send().assert_error(StatusCode::NOT_FOUND);
+    srv.request("PUT", &route(x)).json(&json!({"blob": y})).send().assert_error(StatusCode::UNAUTHORIZED);
+    let r = srv.authed("GET", &route(x)).send();
+    r.assert_error(StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(r.header("allow"), Some("PUT,DELETE"));
+    assert_eq!(history().len(), 1, "refusals log nothing");
+
+    let r = srv.authed("DELETE", &route(x)).send();
+    assert_eq!((r.status, r.json()), (StatusCode::OK, json!({})), "{}", r.body);
+    let shown = current("video.png")["thumbnail"].clone();
+    assert_eq!((shown["blob"].as_str(), shown["override"].as_bool()), (Some(x), Some(false)), "{shown}");
+    let ops = history();
+    assert_eq!(ops[0]["kind"], "clear_thumbnail_override");
+    assert_eq!(ops[0]["changes"], json!([{"entity": {"thumbnail_of": x}, "before": y, "after": null}]));
+    assert_eq!(srv.authed("DELETE", &route(x)).send().status, StatusCode::OK);
+    assert_eq!(history().len(), 2, "clearing again logs nothing");
+}

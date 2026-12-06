@@ -26,6 +26,7 @@ fn api_requests_without_the_token_are_refused() {
         ("POST", "/api/root/adopt"),
         ("POST", "/api/scans/1/cancel"),
         ("POST", "/api/suggestions/sug_0/accept"),
+        ("DELETE", "/api/blobs/blob_0/thumbnail-override"),
         ("GET", "/api/no-such-route"),
         ("GET", "/api"),
     ] {

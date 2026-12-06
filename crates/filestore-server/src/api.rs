@@ -150,6 +150,10 @@ fn routes(h: Handle) -> Router {
         .route("/blobs", get(blobs))
         .route("/blobs/{id}", get(blob))
         .route("/blobs/{id}/artifacts/{name}", get(artifact))
+        .route(
+            "/blobs/{id}/thumbnail-override",
+            axum::routing::put(set_thumbnail_override).delete(clear_thumbnail_override),
+        )
         .route("/scans", get(scans).post(create_scan))
         .route("/scans/{id}", get(scan_detail))
         .route("/scans/{id}/cancel", post(cancel_scan))
@@ -241,6 +245,32 @@ async fn artifact(State(h): State<Handle>, ApiPath((id, name)): ApiPath<(String,
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
     ];
     Ok((headers, a.bytes).into_response())
+}
+
+#[derive(Deserialize)]
+struct OverrideBody {
+    /// The Blob whose thumbnail is shown.
+    blob: String,
+}
+
+async fn set_thumbnail_override(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<OverrideBody>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            semantic::set_thumbnail_override(&w.cat.conn, &id, &b.blob)?;
+            w.changed();
+            Ok(json!({}))
+        })
+        .await?)
+}
+
+async fn clear_thumbnail_override(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            semantic::clear_thumbnail_override(&w.cat.conn, &id)?;
+            w.changed();
+            Ok(json!({}))
+        })
+        .await?)
 }
 
 async fn scans(State(h): State<Handle>) -> ApiResult {

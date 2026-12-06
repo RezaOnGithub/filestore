@@ -49,7 +49,7 @@ fn unparseable_input_is_a_json_error() {
 }
 
 /// Every route that takes a JSON body, with a body it would accept.
-const BODY_ROUTES: [(&str, &str, &str); 11] = [
+const BODY_ROUTES: [(&str, &str, &str); 12] = [
     ("POST", "/api/scans", r#"{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}"#),
     ("POST", "/api/suggestions/sug_0/accept", r#"{"request_id": "r"}"#),
     ("POST", "/api/tag-hierarchies", r#"{"name": "h"}"#),
@@ -61,6 +61,7 @@ const BODY_ROUTES: [(&str, &str, &str); 11] = [
     ("POST", "/api/lineages/lin_0/revisions", r#"{"blob": "blob_0"}"#),
     ("PATCH", "/api/revisions/rev_0", r#"{"label": "v"}"#),
     ("PUT", "/api/settings", r#"{"verify_horizon_days": 730}"#),
+    ("PUT", "/api/blobs/blob_0/thumbnail-override", r#"{"blob": "blob_1"}"#),
 ];
 
 #[test]
