@@ -216,6 +216,7 @@ fn content_without_a_current_format_is_not_proposed() {
         )
         .unwrap();
     assert!(backfill(&e).is_none(), "its format is unknown until it is read again");
+    e.assert_rebuild_matches();
 }
 
 #[test]

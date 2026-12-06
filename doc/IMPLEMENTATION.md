@@ -561,7 +561,7 @@ follows rules set after the review of the thumbnail backend:
   when some candidate has a recorded failure, and reuses the answer for
   a minute: asking all four takes about half a second, and the UI
   computes suggestions whenever the catalog changes. A tool installed
-  meanwhile counts after that minute. This is the only advisor that runs
+  meanwhile counts within that minute. This is the only advisor that runs
   programs; their version queries read no file content and write nothing
   to the catalog (each runs in a scratch directory under `<catalog>/tmp/`
   that is removed afterwards).
