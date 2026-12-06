@@ -3,8 +3,9 @@ import { api } from "./api";
 import { Detail } from "./Detail";
 import { LineageDialog, TagDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
+import { LazyArtifactImage } from "./thumbs";
 import type { Counts, Entry, Operation, Status, Target, TreeNode } from "./types";
-import { STATUS_LABEL, exact, explain, fmtBytes, naturalCompare, plural } from "./util";
+import { STATUS_LABEL, exact, explain, fmtBytes, loadFlag, naturalCompare, plural, saveFlag } from "./util";
 import { Ago, Badge, BlobLink, ErrorBox, Loading } from "./widgets";
 
 export function Browse() {
@@ -71,6 +72,9 @@ type SortKey = "name" | "status" | "size" | "mtime" | "verified" | "check";
 
 const FILTERS: Status[] = ["verified", "plausible", "modified", "changed", "unidentified", "unlisted", "stale", "gone"];
 
+/** Whether Browse shows the thumbnail column (localStorage). */
+const THUMB_COLUMN = "filestore.thumbnailColumn";
+
 function DirPane() {
   const { nav, go, runScan } = useApp();
   const [showHistory, setShowHistory] = useState(false);
@@ -82,6 +86,7 @@ function DirPane() {
   const [anchor, setAnchor] = useState<number | null>(null);
   const [scope, setScope] = useState<"tree" | "dir">("tree");
   const [dialog, setDialog] = useState<null | "tag" | "lineage">(null);
+  const [thumbColumn, setThumbColumn] = useState(() => loadFlag(THUMB_COLUMN));
 
   const all = useMemo(() => [...(view.data?.entries ?? []), ...(view.data?.history ?? [])], [view.data]);
   const counts = useMemo(() => {
@@ -214,6 +219,17 @@ function DirPane() {
           <label title="Also show entries that are no longer present at their path">
             <input type="checkbox" checked={showHistory} onChange={(e) => setShowHistory(e.target.checked)} /> history
           </label>
+          <label title="Show each file's thumbnail; images load only for the rows on screen">
+            <input
+              type="checkbox"
+              checked={thumbColumn}
+              onChange={(e) => {
+                setThumbColumn(e.target.checked);
+                saveFlag(THUMB_COLUMN, e.target.checked);
+              }}
+            />{" "}
+            thumbnail column
+          </label>
         </span>
       </div>
       <div className="chips">
@@ -260,6 +276,7 @@ function DirPane() {
         <table className="entries fixed">
           <colgroup>
             <col style={{ width: 28 }} />
+            {thumbColumn && <col style={{ width: 54 }} />}
             <col />
             <col style={{ width: 100 }} />
             <col style={{ width: 70 }} />
@@ -277,6 +294,7 @@ function DirPane() {
                   onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.path)) : new Set())}
                 />
               </th>
+              {thumbColumn && <th />}
               {th("name", "Name")}
               {th("status", "Status")}
               {th("size", "Size", "num")}
@@ -297,6 +315,11 @@ function DirPane() {
                 <td className="cb" onClick={(ev) => ev.stopPropagation()}>
                   <input type="checkbox" checked={selected.has(e.path)} onChange={() => {}} onClick={(ev) => toggle(i, ev.shiftKey)} />
                 </td>
+                {thumbColumn && (
+                  <td className="thumb-cell">
+                    <LazyArtifactImage blob={e.thumbnail ? e.blob : null} name={e.thumbnail} className={exact(e) ? "thumb-box" : "thumb-box dim"} />
+                  </td>
+                )}
                 <td className="name" title={e.name}>
                   <span className="icon-kind">{e.kind === "dir" ? "📁" : e.kind === "symlink" ? "↪" : e.kind === "file" ? "" : "◇"}</span>
                   {e.name}
@@ -323,7 +346,7 @@ function DirPane() {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="muted pad">
+                <td colSpan={thumbColumn ? 9 : 8} className="muted pad">
                   {all.length ? "No entries match the filter." : dir?.status === "unlisted" ? "Not listed yet — its entries are unknown." : "No entries."}
                 </td>
               </tr>

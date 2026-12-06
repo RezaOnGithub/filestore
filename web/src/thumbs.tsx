@@ -12,7 +12,8 @@
 // view, and waiting requests would take up the connections the browser
 // keeps for this server, which the status poll needs.
 
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
 
@@ -124,4 +125,37 @@ export function ArtifactImage({ blob, name, className, title }: { blob: string |
   const url = useArtifact(blob, name);
   if (!url) return null;
   return <img className={className} src={url} alt="" title={title} />;
+}
+
+let observer: IntersectionObserver | null = null;
+const watched = new Map<Element, (visible: boolean) => void>();
+
+/** Whether the element is (at least partly) on screen, scroll containers included. */
+export function useVisible(ref: RefObject<Element | null>): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    observer ??= new IntersectionObserver((entries) => {
+      for (const e of entries) watched.get(e.target)?.(e.isIntersecting);
+    });
+    watched.set(el, setVisible);
+    observer.observe(el);
+    return () => {
+      watched.delete(el);
+      observer?.unobserve(el);
+    };
+  }, [ref]);
+  return visible;
+}
+
+/** An artifact image that loads only while its box is on screen. */
+export function LazyArtifactImage({ blob, name, className, title }: { blob: string | null | undefined; name: string | null | undefined; className?: string; title?: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const visible = useVisible(box);
+  return (
+    <span ref={box} className={className}>
+      <ArtifactImage blob={visible ? blob : null} name={visible ? name : null} title={title} />
+    </span>
+  );
 }

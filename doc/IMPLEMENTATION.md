@@ -809,7 +809,11 @@ not replace the status, so last-known evidence stays visible.
   changes. At most three load at a time, and none starts while a scan
   runs: the artifact route waits for the worker like every view, and
   waiting requests would hold the browser's few connections to the
-  server, which the status poll needs.
+  server, which the status poll needs. Browse has an optional thumbnail
+  column, off unless the browser remembers it on; its images load only
+  for the rows on screen (an `IntersectionObserver`) and are let go when
+  their rows scroll away, so a directory of 20,000 images holds only what
+  is shown.
 
 ### 3.5 Testing approach
 

@@ -1154,3 +1154,26 @@ label.radio.inline {
 .toast.error {
   background: #a3271e;
 }
+
+/* The thumbnail column in Browse: a fixed box, so rows do not move as images load. */
+table.entries td.thumb-cell {
+  padding: 1px 4px;
+}
+
+.thumb-box {
+  display: flex;
+  width: 44px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+}
+
+.thumb-box img {
+  display: block;
+  max-width: 44px;
+  max-height: 30px;
+}
+
+.thumb-box.dim img {
+  opacity: 0.45;
+}
