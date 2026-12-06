@@ -6,7 +6,7 @@ import { useApi, useApp } from "./state";
 import { LazyArtifactImage } from "./thumbs";
 import type { Counts, Entry, Operation, Status, Target, TreeNode } from "./types";
 import { STATUS_LABEL, exact, explain, fmtBytes, loadFlag, naturalCompare, plural, saveFlag } from "./util";
-import { Ago, Badge, BlobLink, ErrorBox, Loading } from "./widgets";
+import { Ago, Badge, BlobLink, ErrorBox, Loading, ThumbnailToggle } from "./widgets";
 
 export function Browse() {
   const { nav } = useApp();
@@ -206,6 +206,7 @@ function DirPane() {
           <button onClick={() => scanDir("verify")} title="Full read of every file: exact content identity">
             Verify
           </button>
+          <ThumbnailToggle />
           <button onClick={() => scanDir("check")} title="Sampled comparison against known content (full read for small files)">
             Check
           </button>
@@ -260,6 +261,7 @@ function DirPane() {
           <b>{plural(selEntries.length, "selected entry", "selected entries")}</b>
           <button onClick={() => runScan("inventory", targetsFor(selEntries, "inventory"))}>Inventory</button>
           <button onClick={() => runScan("verify", targetsFor(selEntries, "verify"))}>Verify</button>
+          <ThumbnailToggle />
           <button onClick={() => runScan("check", targetsFor(selEntries, "check"))}>Check</button>
           <button disabled={!allExact} title={allExact ? "Tag the selected files' content" : "Only verified files have known content: Verify first"} onClick={() => setDialog("tag")}>
             Tag…

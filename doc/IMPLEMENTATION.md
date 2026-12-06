@@ -474,8 +474,9 @@ post-restore Checks useful (1.3).
   thumbnail. Within the chosen configuration, the most recent result
   wins, also when it has no image: then no thumbnail is shown.
 * **Omitted:** retraction, running an extractor outside a scan (a Verify
-  that names it is the backfill), and, for thumbnails, the UI, the backfill
-  advisor, and the override ([PLANS.md](PLANS.md#1-thumbnails) items 5–7).
+  that names it is the backfill), and, for thumbnails, the backfill
+  advisor and the override ([PLANS.md](PLANS.md#1-thumbnails) items 6–7).
+  The web UI shows thumbnails and asks for them (3.4).
 
 ### 1.11 Advisors and accepted-action provenance (§10, §13.5) — Simplified
 
@@ -781,6 +782,11 @@ not replace the status, so last-known evidence stays visible.
   * Checkboxes select rows, and shift-click selects a range.
   * A selection bar offers Inventory, Verify, Check, Tag, and Add to
     Lineage.
+  * Beside every Verify button (the directory toolbar, the selection bar,
+    the detail pane) a "with thumbnails" checkbox, one setting that the
+    browser remembers, makes the Verify name the `thumbnail` extractor.
+    Inventory and Check never name extractors. The Scans tab shows what a
+    request named.
   * Status chips filter the table; column headers sort it.
   * Tag and Lineage actions are disabled with an explanation unless every
     selected file is verified.

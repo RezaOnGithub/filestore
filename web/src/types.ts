@@ -7,6 +7,12 @@ export type FileStatus = "verified" | "modified" | "plausible" | "changed" | "un
 export type DirStatus = "listed" | "stale" | "unlisted" | "boundary";
 export type Status = FileStatus | DirStatus | "symlink" | "other" | "unknown" | "gone" | "previous_epoch" | "formerly_verified";
 
+/** An extractor a Verify request names besides the default ones; `config` holds its settings. */
+export interface ExtractorRequest {
+  name: string;
+  config?: Record<string, unknown>;
+}
+
 export interface Target {
   path: string;
   kind: "dir" | "file";

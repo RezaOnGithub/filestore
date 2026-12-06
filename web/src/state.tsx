@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from "react";
 import { adoptToken, api, onUnauthorized, takeTokenFromUrl } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
-import { plural } from "./util";
+import { loadFlag, plural, saveFlag } from "./util";
 
 export type Tab = "browse" | "suggestions" | "scans" | "blobs" | "lineages" | "tags" | "history" | "settings";
 
@@ -48,6 +48,9 @@ function writeHash(nav: Nav) {
   if (location.hash !== h) history.pushState(null, "", h);
 }
 
+/** Whether a Verify the UI starts also asks for thumbnails (localStorage). */
+const WITH_THUMBNAILS = "filestore.verifyWithThumbnails";
+
 export interface Toast {
   id: number;
   text: string;
@@ -64,7 +67,10 @@ interface AppCtx {
   go(n: Partial<Nav>): void;
   toast(text: string, kind?: "info" | "error"): void;
   pollNow(): void;
+  /** Start a scan; a Verify also asks for thumbnails when `withThumbnails` is set. */
   runScan(operation: Operation, targets: Target[]): Promise<void>;
+  withThumbnails: boolean;
+  setWithThumbnails(on: boolean): void;
   toasts: Toast[];
 }
 
@@ -81,6 +87,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [unauthorized, setUnauthorized] = useState(false);
   const [nav, setNav] = useState<Nav>(readHash);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [withThumbnails, setThumbs] = useState(() => loadFlag(WITH_THUMBNAILS));
+  const setWithThumbnails = useCallback((on: boolean) => {
+    setThumbs(on);
+    saveFlag(WITH_THUMBNAILS, on);
+  }, []);
   const timer = useRef<number | undefined>(undefined);
   const nextToast = useRef(1);
 
@@ -134,17 +145,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const runScan = useCallback(
     async (operation: Operation, targets: Target[]) => {
       if (targets.length === 0) return;
+      const thumbs = operation === "verify" && withThumbnails;
+      const what = thumbs ? `${operation} with thumbnails` : operation;
       const waiting = status?.busy ? ` (waits for scan #${status.busy.scan_id})` : "";
-      toast(`Requesting ${operation} of ${plural(targets.length, "target")}${waiting}…`);
+      toast(`Requesting ${what} of ${plural(targets.length, "target")}${waiting}…`);
       try {
-        const r = await api.submitScan(operation, targets);
-        toast(`Scan #${r.id} (${operation}) queued`);
+        const r = await api.submitScan(operation, targets, thumbs ? [{ name: "thumbnail" }] : undefined);
+        toast(`Scan #${r.id} (${what}) queued`);
       } catch (e) {
         toast(`Could not queue the scan: ${(e as Error).message}`, "error");
       }
       poll();
     },
-    [status, toast, poll],
+    [status, toast, poll, withThumbnails],
   );
 
   const value: AppCtx = {
@@ -157,6 +170,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toast,
     pollNow: poll,
     runScan,
+    withThumbnails,
+    setWithThumbnails,
     toasts,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

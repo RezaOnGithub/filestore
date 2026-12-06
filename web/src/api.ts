@@ -3,6 +3,7 @@ import type {
   BlobRow,
   DirView,
   Entry,
+  ExtractorRequest,
   Hierarchy,
   LineageSummary,
   LineageView,
@@ -160,8 +161,14 @@ export const api = {
   artifact: (blob: string, name: string) => file(`/api/blobs/${encodeURIComponent(blob)}/artifacts/${encodeURIComponent(name)}`),
   scans: () => request<ScanView[]>("GET", "/api/scans"),
   scan: (id: number) => request<ScanDetail>("GET", `/api/scans/${id}`),
-  submitScan: (operation: Operation, targets: Target[]) =>
-    request<{ id: number; public_id: string }>("POST", "/api/scans", { operation, targets, request_id: rid() }),
+  /** `extractors` only for a Verify; Inventory and Check never send any. */
+  submitScan: (operation: Operation, targets: Target[], extractors?: ExtractorRequest[]) =>
+    request<{ id: number; public_id: string }>("POST", "/api/scans", {
+      operation,
+      targets,
+      extractors: operation === "verify" && extractors?.length ? extractors : undefined,
+      request_id: rid(),
+    }),
   cancelScan: (id: number) => request<{ cancelled: string }>("POST", `/api/scans/${id}/cancel`),
   suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),
   acceptSuggestion: (id: string) =>

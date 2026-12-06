@@ -1177,3 +1177,7 @@ table.entries td.thumb-cell {
 .thumb-box.dim img {
   opacity: 0.45;
 }
+
+label.toggle {
+  white-space: nowrap;
+}

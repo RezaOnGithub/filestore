@@ -5,7 +5,7 @@ import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
 import type { Entry } from "./types";
 import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime } from "./util";
-import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips } from "./widgets";
+import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, TagChips, ThumbnailToggle } from "./widgets";
 
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
@@ -44,6 +44,7 @@ export function Detail({ path }: { path: string }) {
         <button onClick={() => runScan("verify", [isDir ? { ...target, depth: null } : target])} title="Full read: exact content identity">
           Verify
         </button>
+        <ThumbnailToggle />
         <button onClick={() => runScan("check", [isDir ? { ...target, depth: null } : target])} title="Sampled comparison against known content">
           Check
         </button>

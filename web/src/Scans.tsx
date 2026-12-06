@@ -16,6 +16,11 @@ function scopeText(s: ScanView): string {
   return `${t.length} targets`;
 }
 
+/** The operation, with the extractors the request named. */
+function operationText(s: ScanView): string {
+  return [s.operation, ...s.extractors.map((x) => x.name)].join(" + ");
+}
+
 function duration(s: ScanView): string {
   if (!s.started_at) return "";
   const end = s.finished_at ?? Date.now();
@@ -52,7 +57,7 @@ export function Scans() {
               return (
                 <tr key={s.id} className={nav.scan === s.id ? "sel" : ""} onClick={() => go({ scan: s.id })}>
                   <td>{s.id}</td>
-                  <td>{s.operation}</td>
+                  <td>{operationText(s)}</td>
                   <td className="name">{scopeText(s)}</td>
                   <td>{running ? <span className="outcome oc-running">running</span> : <Outcome outcome={s.outcome} state={s.state} />}</td>
                   <td>
@@ -142,6 +147,12 @@ function ScanPanel({ id }: { id: number }) {
             <th>Via</th>
             <td>{s.advisor ? `accepted suggestion: ${s.suggestion} (${s.advisor})` : "direct request"}</td>
           </tr>
+          {s.extractors.length > 0 && (
+            <tr>
+              <th>Extractors</th>
+              <td className="small mono">{s.extractors.map((x) => `${x.name} ${x.config}`).join(", ")}</td>
+            </tr>
+          )}
           <tr>
             <th>Scanner</th>
             <td className="small mono">{s.scanner_version}</td>

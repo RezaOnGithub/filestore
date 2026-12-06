@@ -113,6 +113,19 @@ export function Loading({ what }: { what?: string }) {
   );
 }
 
+/** Whether the Verify buttons also ask for thumbnails: one setting for the whole UI, remembered by the browser. */
+export function ThumbnailToggle() {
+  const { withThumbnails, setWithThumbnails } = useApp();
+  return (
+    <label
+      className="toggle"
+      title="Verify also makes a thumbnail of each image, PDF, and audio or video file it reads, unless its content has one already. Inventory and Check never do."
+    >
+      <input type="checkbox" checked={withThumbnails} onChange={(e) => setWithThumbnails(e.target.checked)} /> with thumbnails
+    </label>
+  );
+}
+
 export function Outcome({ outcome, state }: { outcome: string | null; state?: string }) {
   const label = outcome ?? state ?? "";
   return <span className={`outcome oc-${label}`}>{label.replaceAll("_", " ")}</span>;
