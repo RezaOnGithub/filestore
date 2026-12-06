@@ -27,9 +27,10 @@ The prototype has these limits by intent. They are not gaps to close:
    API, one error shape, and an API reference.
 1. **Thumbnails** (done; DESIGN.md §4.2 and §11; Q17, Q18): the extractor,
    the UI, the backfill advisor, and the thumbnail override.
-2. **Bundles** (§12.2, §12.3; Q13, Q14), with the link statements they are
-   declared by. A bundle's manifest is optional, so bundles come before
-   manifests. The backend is built; the UI and the advisors remain.
+2. **Bundles** (done, but for one advisor; §12.2, §12.3; Q13, Q14), with
+   the link statements they are declared by. A bundle's manifest is
+   optional, so bundles came before manifests. The advisor that proposes
+   a thumbnail override from a link's role waits for a rule.
 3. **Manifests and converters** (§12.1; Q12, Q17), then link statements
    that name a manifest.
 4. **Later:** tag browsing and search, and the restore comparison report.
@@ -76,103 +77,28 @@ statements, so it belongs to step 2.
 
 ## 2. Bundles
 
-DESIGN.md §12.2 and §12.3 define link statements and bundles, and Q13 and
-Q14 record the decisions. A bundle may name no manifest, so this step
-builds statements and bundles without manifests; step 3 adds them. The
-plan keeps the design's semantics and maps them onto the prototype's
-flatter schema.
+Done, without manifests. DESIGN.md §12.2 and §12.3 define link
+statements and bundles, and Q13 and Q14 record the decisions.
+IMPLEMENTATION.md describes what was built and where it departs from the
+design: statements, path resolution, replacement, withdrawal, and bundle
+checks with their report and states (1.17, with the comparison Blob of
+1.9); the advisor that keeps bundle checks current (1.11); and the UI,
+which declares a directory a bundle, has a Bundles tab, and shows links
+and bundles on files, Blobs, directories, and scans (3.4).
+[API.md](API.md) documents the routes; `filestore link` submits a
+statement from the command line. What needs manifests (`record` and
+`entry`, statements that are not bundles, a bundle superseded by one
+that names a manifest) belongs to step 3.
 
-Items 1, 2, 3, and 5 are built, and the API of item 4 and of the UI's
-display (item 6): IMPLEMENTATION.md 1.9 and 1.17 describe what was built
-and where it departs from the text below, and [API.md](API.md) the
-routes. What remains is the UI of items 4 and 6, and item 7.
+One item remains:
 
-1. **Built.** **A comparison Blob for file targets.** Add
-   `Target { compare_blob: Option<String> }`.
-
-   `Run::check_file` uses it instead of `comparison_target` and records
-   `compare_source = 'requested'`. This also implements the proposal's
-   individual-file override (§13.1), useful for "Check whether this new file
-   is the Blob that disappeared from over there".
-2. **Built**, except the exception budget, which the restore report of
-   step 4 adds. **An expected-tree report module** (`report.rs`). Input:
-   a mapping from relative path to expected Blob, a base directory, and
-   the scan that checked it. Output, per §3.3:
-   * every expected path classified exactly once as verified match, sample
-     match, changed, missing, or unresolved;
-   * files under the base outside the mapping counted as *added*;
-   * structural differences listed;
-   * the exception budget computed.
-
-   Missing requires the containing directory to have a complete, stable,
-   confirmed listing in the checked scan. An expected path under an
-   unlisted directory is unresolved, never missing. The same module powers
-   both bundle checks and, in step 4, the restore comparison report that
-   section 1.3 of IMPLEMENTATION.md lists as omitted.
-3. **Built**, with the CLI's `filestore link` beside the endpoint.
-   **Statement tables and submission.**
-   * **Endpoint.** `POST /api/link-statements` takes a JSON Lines body: the
-     header line, then one line per link, as in §12.2. It runs through the
-     ledger, and the whole statement is accepted or rejected. Until step 3
-     no manifest exists, so only bundles without a manifest can be
-     accepted.
-   * **Path resolution** maps §12.2's rules onto the projection. A `path`
-     line resolves to Blob B only when all of these hold:
-     * the current occurrence at that location is a file;
-     * its `content = 'verified'` and `content_blob_id = B`;
-     * its latest metadata equals `ev_*` (not *modified*);
-     * `issue IS NULL`;
-     * `last_seq >= observed_since` when given.
-
-     The read behind it is `content_read_id`, and its opened observation is
-     the "observation that showed the file unchanged".
-
-     Failure reasons map directly:
-
-     | Projection state | Reason |
-     | --- | --- |
-     | No current occurrence, or not a file | `location_unknown` |
-     | Unidentified | `occurrence_unidentified` |
-     | *Modified* | `modified_since_verification` |
-     | Changed | `content_contradicted` |
-     | Issue present | `evidence_unresolved` |
-     | Too old | `observation_too_old` |
-   * **Tables.** `link_statements` and `manifest_links` as in §13.6, with
-     `semantic_op_id`, a nullable `manifest_id`, and
-     `replaces_statement_id UNIQUE`. They are immutable except for
-     `withdrawn_at`.
-   * **Corrections.** Replacement and withdrawal are semantic operations.
-4. **The UI remains;** the API it needs is built. **Declaring a bundle
-   from a directory.** A bundle is a statement with
-   `bundle: true`. Every line has a unique relative `path` (no `..`),
-   optionally with `blob`. Lines without `blob` are resolved at
-   `base` + `path`. The UI offers *Declare bundle* on a directory: it
-   submits a statement with the directory as `base` and one `path` line
-   for each file beneath it. A file that is not verified and unchanged
-   fails with its reason, and the remedy is to Verify the directory and
-   declare again.
-5. **Built,** except the UI's *Check bundle at…*. **Checking a bundle at
-   a base.**
-   * *Check bundle at…* creates a Check (or Verify) request for the base
-     directory with unlimited depth. Each expected file target uses
-     `compare_blob` = the entry's Blob, so a moved bundle can be checked at
-     its new base. (Built as the request's `bundle`, which supplies the
-     entry's Blob for each path: file targets under a directory target
-     would be redundant with it.)
-   * After publication the report module classifies the result as
-     `intact`, `plausibly intact`, `damaged`, or `unresolved`, with added
-     files reported separately. The report is stored in a
-     `bundle_checks(scan_id, statement_id, base_location_id, state, report)`
-     table.
-   * The check reads no manifest records, so it is the same for every
-     bundle.
-6. **Display.** Blob views list current links per statement. A file's
-   view marks the links of a bundle that occurs at its Location. (The API
-   gives both; the UI remains.)
-7. **The advisor.** It flags bundle occurrences that are no longer intact,
-   or that changes since their last check have made stale. Another advisor
-   proposes a thumbnail override from a link whose `role` is `thumbnail`
-   (Q18).
+1. **A thumbnail override from a link's `role`.** §10 and §12.4 suggest
+   an advisor that reads a link whose `role` is `thumbnail` and proposes
+   showing that image as the thumbnail of a linked file; accepting sets a
+   thumbnail override (§11, Q18). It needs a rule that neither the design
+   nor the owner has given yet: which files it should target (the other
+   files of the bundle, only those without a thumbnail of their own,
+   files of a given role such as `original`, …). It waits for that rule.
 
 ---
 

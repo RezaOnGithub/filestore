@@ -1281,8 +1281,15 @@ field was added.
   suggestions, Lineage review, tagging, and root adoption; then thumbnails:
   a Verify with thumbnails, the detail pane, the Blob panel, the column
   and its loading of visible rows only, a lost artifact, the backfill
-  suggestion, and overrides through the picker. Those scripts are scratch
-  and not part of the repository.
+  suggestion, and overrides through the picker; then bundles, on the
+  `mirror/crab` item of DESIGN.md §12.4 and a directory of 3,000 small
+  files: declaring an unverified directory (refused, Verify offered),
+  Verify and declare, Check and Verify at the base, a move and *Check
+  at…* the new base, an edit found by a plain Check (newer evidence, the
+  advisor's proposal, accepted: damaged, counted on the tab), an added
+  file in the report, withdrawal and the history toggle, a stale list
+  rejected by the server, and declaring the large directory. Those
+  scripts are scratch and not part of the repository.
 
 ---
 

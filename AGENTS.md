@@ -156,7 +156,12 @@ scenarios.
   publication: a function of the scan's evidence and the statement, so
   `project::rebuild` recomputes them and the snapshot includes them. The
   expected-tree report reads only the checked scan's evidence, and
-  absence in it comes only from that scan's usable listings.
+  absence in it comes only from that scan's usable listings. The §12.2
+  path rules live in one function, `links::judge`, which both a
+  statement and `GET /api/files` (what declaring a directory would
+  submit) apply. The `bundle-checks` advisor proposes scans that name a
+  bundle (`Action::Scan::bundle`); its rules are in IMPLEMENTATION.md
+  1.11.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
   catalog and root under `.local/test-tmp`. Build real trees and run real
   scans. Prefer an integration test over mocking the filesystem. A bug in

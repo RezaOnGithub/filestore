@@ -1668,7 +1668,7 @@ A Verify that names the `thumbnail` extractor, with its default settings:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":1,"public_id":"scan_u3rtw23gzfmxximgj27lidnxva"}
+{"id":1,"public_id":"scan_tfxvv5nmi3zjhzubu4ob2xs3ea"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq "{outcome: .scan.outcome, extractors: .scan.extractors, ran: .scan.policy.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1707,25 +1707,25 @@ artifact it is, here the file's own:
 
 ```
 $ curl -s -G -H "$H" --data-urlencode "path=media" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"clip.mp4","format":"mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"drawing.png","format":"png 300×600","blob":"blob_dm4zl4aeuv2gtqug25ri5ny6pu","thumbnail":{"blob":"blob_dm4zl4aeuv2gtqug25ri5ny6pu","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"photo.jpg","format":"jpeg","blob":"blob_wc3gu5ydhjc4nnnwx5cbnfskie","thumbnail":{"blob":"blob_wc3gu5ydhjc4nnnwx5cbnfskie","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_vs2rfxczmtlqtlyd5474usbcfq","thumbnail":{"blob":"blob_vs2rfxczmtlqtlyd5474usbcfq","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"song.mp3","format":"mp3","blob":"blob_w7ka22hm5ddj2ze77mrgjmjvg4","thumbnail":null}
+{"name":"clip.mp4","format":"mp4","blob":"blob_4jtoi6f3scnfkqwihhoscspwne","thumbnail":{"blob":"blob_4jtoi6f3scnfkqwihhoscspwne","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"drawing.png","format":"png 300×600","blob":"blob_flhs7g2fvj2q253ikeexez4p3u","thumbnail":{"blob":"blob_flhs7g2fvj2q253ikeexez4p3u","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"photo.jpg","format":"jpeg","blob":"blob_nmnmpkh6okxtsx3uniyfpvpnb4","thumbnail":{"blob":"blob_nmnmpkh6okxtsx3uniyfpvpnb4","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song-with-cover.mp3","format":"mp3","blob":"blob_wyqiqa2updy77uxbjhrw4p26hy","thumbnail":{"blob":"blob_wyqiqa2updy77uxbjhrw4p26hy","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"song.mp3","format":"mp3","blob":"blob_nretzmmpbhuyyolwaph6tzkrdq","thumbnail":null}
 $ curl -s -G -H "$H" --data-urlencode "path=docs" "$BASE/api/dir" | jq -c ".entries[] | {name, format, blob, thumbnail}"
-{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_unuyeyiu3re2g5gbo4lozpxn7e","thumbnail":{"blob":"blob_unuyeyiu3re2g5gbo4lozpxn7e","name":"thumbnail-40896631abb6e18c.png","override":false}}
-{"name":"notes.txt","format":"text","blob":"blob_p7gu3mkh7r2eqgk4mtgh3gwopy","thumbnail":null}
+{"name":"letter.pdf","format":"pdf 1.4","blob":"blob_cxssq5k5lcwwr4lu6rxl4h7z7q","thumbnail":{"blob":"blob_cxssq5k5lcwwr4lu6rxl4h7z7q","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"name":"notes.txt","format":"text","blob":"blob_agnu4rw4vtvmiwvbjbvnswcc7e","thumbnail":null}
 ```
 
 Every thumbnail of one extractor identity has the same name; the Blob ID
 tells them apart. The photo's result, and the thumbnail itself:
 
 ```
-$ BLOB=blob_wc3gu5ydhjc4nnnwx5cbnfskie
+$ BLOB=blob_nmnmpkh6okxtsx3uniyfpvpnb4
 $ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, thumbnail_override, metadata: [.metadata[] | select(.extractor == \"thumbnail\") | {version, config, payload}]}"
 {
   "thumbnail": {
-    "blob": "blob_wc3gu5ydhjc4nnnwx5cbnfskie",
+    "blob": "blob_nmnmpkh6okxtsx3uniyfpvpnb4",
     "name": "thumbnail-40896631abb6e18c.png",
     "override": false
   },
@@ -1735,7 +1735,7 @@ $ curl -s -H "$H" "$BASE/api/blobs/$BLOB" | jq "{thumbnail, thumbnail_override, 
       "version": "1;magick=7.1.1-43 Q16 x86_64 22550;pdftoppm=25.03.0;ffmpeg=7.1.6-0+deb13u1;ffprobe=7.1.6-0+deb13u1",
       "config": "{\"size\":256}",
       "payload": {
-        "artifact": "artifacts/blob_wc3gu5ydhjc4nnnwx5cbnfskie/thumbnail-40896631abb6e18c.png",
+        "artifact": "artifacts/blob_nmnmpkh6okxtsx3uniyfpvpnb4/thumbnail-40896631abb6e18c.png",
         "height": 171,
         "media_type": "image/png",
         "size": 5836,
@@ -1751,7 +1751,7 @@ content-type: image/png
 cache-control: private, max-age=31536000, immutable
 x-content-type-options: nosniff
 content-length: 5836
-date: Sun, 06 Dec 2026 00:56:52 GMT
+date: Sun, 06 Dec 2026 10:04:27 GMT
 
 $ file photo.png
 photo.png: PNG image data, 256 x 171, 8-bit/color RGB, non-interlaced
@@ -1763,7 +1763,7 @@ names the extractor finds every thumbnail in place and runs no tool:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "", "kind": "dir"}], "extractors": [{"name": "thumbnail"}]}' "$BASE/api/scans"
-{"id":2,"public_id":"scan_kheuul73r3al4fzdjwxecjlw7u"}
+{"id":2,"public_id":"scan_p6bfyh2ot2nu46faaqcyr3hcbm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/2" | jq "{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, blobs_new, extractor_runs, extractor_failures}), diagnostics}"
 {
@@ -1785,7 +1785,7 @@ $ curl -s -i -H "$H" -H "content-type: application/json" -d '{"operation": "chec
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 87
-date: Sun, 06 Dec 2026 00:56:54 GMT
+date: Sun, 06 Dec 2026 10:04:28 GMT
 
 {"error":"a check request cannot name extractors; only a verify request may name them"}
 ```
@@ -1799,14 +1799,15 @@ the new file that names the extractor:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "media", "kind": "dir"}]}' "$BASE/api/scans"
-{"id":3,"public_id":"scan_l4vkwsbbtwadrzt4adjowyznty"}
+{"id":3,"public_id":"scan_uhuadgeiajubcd3sxt4f6xf2mu"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "thumbnail-backfill") | {id, priority, title, action, evidence}'
 {
-  "id": "sug_584836789b478c2bedb3",
+  "id": "sug_54a1acc96e2fbdad8622",
   "priority": 7,
   "title": "Verify 1 file whose content lacks a thumbnail",
   "action": {
+    "bundle": null,
     "extractors": [
       {
         "config": {
@@ -1826,7 +1827,7 @@ $ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "thumbn
   },
   "evidence": [
     {
-      "detail": "png 800×600; blob_ieqs2l53axw7m7kyzxenmyilhy has no thumbnail",
+      "detail": "png 800×600; blob_4ds75nnf2l2c6d5qatqu3vpzvy has no thumbnail",
       "path": "media/sunset.png"
     }
   ]
@@ -1840,24 +1841,24 @@ to do. What should happen then is open (OPEN_QUESTIONS.md Q18); the
 prototype refuses.
 
 ```
-$ X=blob_wkh5m3mdspaxlv2cxxwprvgkla
-$ Y=blob_ieqs2l53axw7m7kyzxenmyilhy
+$ X=blob_4jtoi6f3scnfkqwihhoscspwne
+$ Y=blob_4ds75nnf2l2c6d5qatqu3vpzvy
 $ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Y\"}" "$BASE/api/blobs/$X/thumbnail-override"
 HTTP/1.1 409 Conflict
 content-type: application/json
 content-length: 167
-date: Sun, 06 Dec 2026 00:56:55 GMT
+date: Sun, 06 Dec 2026 10:04:29 GMT
 
-{"error":"blob_ieqs2l53axw7m7kyzxenmyilhy has no thumbnail yet: Verify a file that holds it with the thumbnail extractor (\"with thumbnails\"), then set the override"}
+{"error":"blob_4ds75nnf2l2c6d5qatqu3vpzvy has no thumbnail yet: Verify a file that holds it with the thumbnail extractor (\"with thumbnails\"), then set the override"}
 ```
 
 Accepting the suggestion queues the Verify it proposes; scan 4 made the
 thumbnail:
 
 ```
-$ SUG=sug_584836789b478c2bedb3
+$ SUG=sug_54a1acc96e2fbdad8622
 $ curl -s -X POST -H "$H" "$BASE/api/suggestions/$SUG/accept"
-{"id":4,"public_id":"scan_lwlbx3pe67tya2kelxuh7fqv6m"}
+{"id":4,"public_id":"scan_dloqsucywaxba5okw7guxiunaa"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/4" | jq "{advisor: .scan.advisor, targets: .scan.targets, extractors: .scan.extractors, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures})}"
 {
@@ -1881,7 +1882,7 @@ $ curl -s -H "$H" "$BASE/api/scans/4" | jq "{advisor: .scan.advisor, targets: .s
   }
 }
 $ curl -s -G -H "$H" --data-urlencode "path=media/sunset.png" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
-{"path":"media/sunset.png","blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","thumbnail":{"blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"path":"media/sunset.png","blob":"blob_4ds75nnf2l2c6d5qatqu3vpzvy","thumbnail":{"blob":"blob_4ds75nnf2l2c6d5qatqu3vpzvy","name":"thumbnail-40896631abb6e18c.png","override":false}}
 ```
 
 ### Show another Blob's thumbnail
@@ -1893,26 +1894,26 @@ for the video's content wherever it is:
 $ curl -s -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Y\"}" "$BASE/api/blobs/$X/thumbnail-override"
 {}
 $ curl -s -G -H "$H" --data-urlencode "path=media/clip.mp4" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
-{"path":"media/clip.mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_ieqs2l53axw7m7kyzxenmyilhy","name":"thumbnail-40896631abb6e18c.png","override":true}}
+{"path":"media/clip.mp4","blob":"blob_4jtoi6f3scnfkqwihhoscspwne","thumbnail":{"blob":"blob_4ds75nnf2l2c6d5qatqu3vpzvy","name":"thumbnail-40896631abb6e18c.png","override":true}}
 $ curl -s -H "$H" "$BASE/api/blobs/$X" | jq "{thumbnail, thumbnail_override}"
 {
   "thumbnail": {
-    "blob": "blob_ieqs2l53axw7m7kyzxenmyilhy",
+    "blob": "blob_4ds75nnf2l2c6d5qatqu3vpzvy",
     "name": "thumbnail-40896631abb6e18c.png",
     "override": true
   },
-  "thumbnail_override": "blob_ieqs2l53axw7m7kyzxenmyilhy"
+  "thumbnail_override": "blob_4ds75nnf2l2c6d5qatqu3vpzvy"
 }
 $ curl -s -H "$H" "$BASE/api/history" | jq ".[0] | {kind, summary, changes}"
 {
   "kind": "set_thumbnail_override",
-  "summary": "Set the thumbnail of blob_wkh5m3mdspaxlv2cxxwprvgkla to that of blob_ieqs2l53axw7m7kyzxenmyilhy",
+  "summary": "Set the thumbnail of blob_4jtoi6f3scnfkqwihhoscspwne to that of blob_4ds75nnf2l2c6d5qatqu3vpzvy",
   "changes": [
     {
-      "after": "blob_ieqs2l53axw7m7kyzxenmyilhy",
+      "after": "blob_4ds75nnf2l2c6d5qatqu3vpzvy",
       "before": null,
       "entity": {
-        "thumbnail_of": "blob_wkh5m3mdspaxlv2cxxwprvgkla"
+        "thumbnail_of": "blob_4jtoi6f3scnfkqwihhoscspwne"
       }
     }
   ]
@@ -1925,30 +1926,30 @@ Clearing the override shows the video's own thumbnail again:
 $ curl -s -X DELETE -H "$H" "$BASE/api/blobs/$X/thumbnail-override"
 {}
 $ curl -s -G -H "$H" --data-urlencode "path=media/clip.mp4" "$BASE/api/location" | jq -c ".current | {path, blob, thumbnail}"
-{"path":"media/clip.mp4","blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","thumbnail":{"blob":"blob_wkh5m3mdspaxlv2cxxwprvgkla","name":"thumbnail-40896631abb6e18c.png","override":false}}
+{"path":"media/clip.mp4","blob":"blob_4jtoi6f3scnfkqwihhoscspwne","thumbnail":{"blob":"blob_4jtoi6f3scnfkqwihhoscspwne","name":"thumbnail-40896631abb6e18c.png","override":false}}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c ".[0] | {kind, changes}"
-{"kind":"clear_thumbnail_override","changes":[{"after":null,"before":"blob_ieqs2l53axw7m7kyzxenmyilhy","entity":{"thumbnail_of":"blob_wkh5m3mdspaxlv2cxxwprvgkla"}}]}
+{"kind":"clear_thumbnail_override","changes":[{"after":null,"before":"blob_4ds75nnf2l2c6d5qatqu3vpzvy","entity":{"thumbnail_of":"blob_4jtoi6f3scnfkqwihhoscspwne"}}]}
 ```
 
 Content that the extractor makes no thumbnail of cannot be chosen, nor
 can the Blob itself:
 
 ```
-$ Z=blob_p7gu3mkh7r2eqgk4mtgh3gwopy
+$ Z=blob_agnu4rw4vtvmiwvbjbvnswcc7e
 $ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$Z\"}" "$BASE/api/blobs/$X/thumbnail-override"
 HTTP/1.1 409 Conflict
 content-type: application/json
 content-length: 143
-date: Sun, 06 Dec 2026 00:56:57 GMT
+date: Sun, 06 Dec 2026 10:04:31 GMT
 
-{"error":"blob_p7gu3mkh7r2eqgk4mtgh3gwopy has no thumbnail, and the thumbnail extractor makes none of its content (text); choose another Blob"}
+{"error":"blob_agnu4rw4vtvmiwvbjbvnswcc7e has no thumbnail, and the thumbnail extractor makes none of its content (text); choose another Blob"}
 $ curl -s -i -X PUT -H "$H" -H "content-type: application/json" -d "{\"blob\": \"$X\"}" "$BASE/api/blobs/$X/thumbnail-override"
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 124
-date: Sun, 06 Dec 2026 00:56:57 GMT
+date: Sun, 06 Dec 2026 10:04:31 GMT
 
-{"error":"blob_wkh5m3mdspaxlv2cxxwprvgkla cannot show its own thumbnail as an override; clear the override to show its own"}
+{"error":"blob_4jtoi6f3scnfkqwihhoscspwne cannot show its own thumbnail as an override; clear the override to show its own"}
 ```
 
 ### Declare and check a bundle
@@ -1968,14 +1969,18 @@ $ cd "$ROOT/mirror/crab" && stat -c "%8s  %n" * && cd - > /dev/null
 ```
 
 Statements resolve paths from verified evidence only. After an Inventory
-nothing is verified, so a statement that declares the directory a
+nothing is verified. [`GET /api/files`](#get-apifiles) says so before
+anything is submitted: it lists every file below the directory with the
+reason it would not resolve. A statement that declares the directory a
 bundle is rejected; the error lists every line, and `failures` gives
 them as data:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":1,"public_id":"scan_e7mnuisskuyurzp65u7jvjknpe"}
+{"id":1,"public_id":"scan_6yd6yvgw7inqmdia7f7wihlhtm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -G -H "$H" --data-urlencode "path=mirror/crab" "$BASE/api/files" | jq -c "{total, unresolved, files: [.files[] | {path, reason}]}"
+{"total":5,"unresolved":5,"files":[{"path":"__ia_thumb.jpg","reason":"occurrence_unidentified"},{"path":"crab.mp4","reason":"occurrence_unidentified"},{"path":"crab.ogv","reason":"occurrence_unidentified"},{"path":"crab_files.xml","reason":"occurrence_unidentified"},{"path":"crab_meta.xml","reason":"occurrence_unidentified"}]}
 $ cat crab.jsonl
 {"filestore_links": 1, "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
 {"path": "crab.mp4", "role": "original"}
@@ -1987,32 +1992,35 @@ $ curl -s -i -H "$H" -H "content-type: application/jsonl" --data-binary @crab.js
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 1232
-date: Sun, 06 Dec 2026 09:13:51 GMT
+date: Sun, 06 Dec 2026 10:02:44 GMT
 
 {"error":"the statement was rejected and nothing was recorded; 5 lines failed: line 2: occurrence_unidentified: the file at mirror/crab/crab.mp4 was never verified; line 3: occurrence_unidentified: the file at mirror/crab/crab.ogv was never verified; line 4: occurrence_unidentified: the file at mirror/crab/crab_meta.xml was never verified; line 5: occurrence_unidentified: the file at mirror/crab/crab_files.xml was never verified; line 6: occurrence_unidentified: the file at mirror/crab/__ia_thumb.jpg was never verified","failures":[{"line":2,"message":"the file at mirror/crab/crab.mp4 was never verified","path":"crab.mp4","reason":"occurrence_unidentified"},{"line":3,"message":"the file at mirror/crab/crab.ogv was never verified","path":"crab.ogv","reason":"occurrence_unidentified"},{"line":4,"message":"the file at mirror/crab/crab_meta.xml was never verified","path":"crab_meta.xml","reason":"occurrence_unidentified"},{"line":5,"message":"the file at mirror/crab/crab_files.xml was never verified","path":"crab_files.xml","reason":"occurrence_unidentified"},{"line":6,"message":"the file at mirror/crab/__ia_thumb.jpg was never verified","path":"__ia_thumb.jpg","reason":"occurrence_unidentified"}],"failures_total":5}
 ```
 
-Verify the directory and submit the statement again, here with a
-`request_id`; the retry returns the stored result and declares nothing
-more:
+Verify the directory: every file now resolves, and no directory below
+is left unlisted. Submit the statement again, here with a `request_id`;
+the retry returns the stored result and declares nothing more. Each
+line's `files` are the files that hold its Blob where the bundle occurs:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":2,"public_id":"scan_swtbzdawcezrbxruo52ak2ybbi"}
+{"id":2,"public_id":"scan_yojmgcvekmsswyhwkw2hxqslri"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -G -H "$H" --data-urlencode "path=mirror/crab" "$BASE/api/files" | jq -c "{total, unresolved, truncated, others, incomplete}"
+{"total":5,"unresolved":0,"truncated":false,"others":0,"incomplete":[]}
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq .
 {
   "bundle": true,
   "evaluated_seq": 2,
-  "id": "stmt_ibyoqyvdhfxielexnwu7jkypoa",
+  "id": "stmt_3nwjanwbdqdi4rt2t5s67rlsaa",
   "links": 5,
-  "op": "op_5mn32lgd2ev2rvv74ujkxnrfoa",
+  "op": "op_6h3bwiozis7qr2jyw2wqzc2lca",
   "replaces": null
 }
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
-{"bundle":true,"evaluated_seq":2,"id":"stmt_ibyoqyvdhfxielexnwu7jkypoa","links":5,"op":"op_5mn32lgd2ev2rvv74ujkxnrfoa","replaces":null}
-$ STMT=stmt_ibyoqyvdhfxielexnwu7jkypoa
-$ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluated_seq, links, lines: [.lines[] | {ordinal, path, role, blob, verified_in_scan}]}"
+{"bundle":true,"evaluated_seq":2,"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","links":5,"op":"op_6h3bwiozis7qr2jyw2wqzc2lca","replaces":null}
+$ STMT=stmt_3nwjanwbdqdi4rt2t5s67rlsaa
+$ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluated_seq, links, lines: [.lines[] | {ordinal, path, role, blob, verified_in_scan, files}]}"
 {
   "status": "current",
   "base": "mirror/crab",
@@ -2023,36 +2031,51 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 0,
       "path": "crab.mp4",
       "role": "original",
-      "blob": "blob_fnegbxkjjlm5un4rwtci4c34eu",
-      "verified_in_scan": 2
+      "blob": "blob_yvsm2pbxkxa4zd6tug45cwgqe4",
+      "verified_in_scan": 2,
+      "files": [
+        "mirror/crab/crab.mp4"
+      ]
     },
     {
       "ordinal": 1,
       "path": "crab.ogv",
       "role": "derivative",
-      "blob": "blob_lcoik2htmakitgoh3oz4n2tkve",
-      "verified_in_scan": 2
+      "blob": "blob_cx4hcvbhd2gf2aqytutcp2yk6i",
+      "verified_in_scan": 2,
+      "files": [
+        "mirror/crab/crab.ogv"
+      ]
     },
     {
       "ordinal": 2,
       "path": "crab_meta.xml",
       "role": null,
-      "blob": "blob_g6znk5wig4cvcxbu3urf463dcq",
-      "verified_in_scan": 2
+      "blob": "blob_y4lndzmvo3xs6dl7jassymzawe",
+      "verified_in_scan": 2,
+      "files": [
+        "mirror/crab/crab_meta.xml"
+      ]
     },
     {
       "ordinal": 3,
       "path": "crab_files.xml",
       "role": null,
-      "blob": "blob_qvkfzu2xeivfswtc6ftbvlnr74",
-      "verified_in_scan": 2
+      "blob": "blob_t54nx7jjeo6uuhct25k35vxvzu",
+      "verified_in_scan": 2,
+      "files": [
+        "mirror/crab/crab_files.xml"
+      ]
     },
     {
       "ordinal": 4,
       "path": "__ia_thumb.jpg",
       "role": "thumbnail",
-      "blob": "blob_eztdv6tej2uoqzdve3ak32mnza",
-      "verified_in_scan": 2
+      "blob": "blob_h2fo5b2ejonprnwasqictqczou",
+      "verified_in_scan": 2,
+      "files": [
+        "mirror/crab/__ia_thumb.jpg"
+      ]
     }
   ]
 }
@@ -2064,12 +2087,12 @@ bundle's link as applying there:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":3,"public_id":"scan_pumygjv7wrjoerb6ocmhpiachi"}
+{"id":3,"public_id":"scan_d6jqjr3xpadsyxi5xz34y7hlfu"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
 {
   "base": "mirror/crab",
-  "checked_at": 1796548432645,
+  "checked_at": 1796551365570,
   "counts": {
     "added": 0,
     "changed": 0,
@@ -2086,7 +2109,7 @@ $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
   "state": "intact"
 }
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.mp4" "$BASE/api/location" | jq -c ".links[] | {statement, path, role, applies, bundle_base, state: .check.state}"
-{"statement":"stmt_ibyoqyvdhfxielexnwu7jkypoa","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
+{"statement":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
 ```
 
 Move the directory. The bundle has no location of its own: check it at
@@ -2096,12 +2119,12 @@ Blobs, so it is `plausibly_intact`; a `verify` makes it `intact`:
 ```
 $ mkdir -p "$ROOT/archive/ia" && mv "$ROOT/mirror/crab" "$ROOT/archive/ia/crab"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":4,"public_id":"scan_dl6ahtgavyaaab2nmwrg6zg75m"}
+{"id":4,"public_id":"scan_npusgwxqxjkrra5lawwdg2huc4"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/4" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"check","state":"plausibly_intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":2,"unresolved":0,"verified_match":3}}
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":5,"public_id":"scan_azcf3m76mguulrab5ohlbo6kx4"}
+{"id":5,"public_id":"scan_tq33okp7yzkjfrkwrsifaws56u"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/5" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"verify","state":"intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":0,"unresolved":0,"verified_match":5}}
@@ -2113,7 +2136,7 @@ missing and why:
 ```
 $ cp "$ROOT/archive/ia/crab/crab_meta.xml" . && rm "$ROOT/archive/ia/crab/crab_meta.xml"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":6,"public_id":"scan_plav46venxvyt6u2sxkx73ztpq"}
+{"id":6,"public_id":"scan_sogyb4sfm4jssprofgy75oklje"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.report.paths[] | select(.outcome != \"verified_match\" and .outcome != \"sample_match\")]}"
 {
@@ -2129,7 +2152,7 @@ $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.r
   },
   "missing": [
     {
-      "expected": "blob_g6znk5wig4cvcxbu3urf463dcq",
+      "expected": "blob_y4lndzmvo3xs6dl7jassymzawe",
       "found": null,
       "kind": null,
       "outcome": "missing",
@@ -2146,7 +2169,7 @@ added file. The statement shows the latest check at each base:
 ```
 $ cp crab_meta.xml "$ROOT/archive/ia/crab/" && echo "seen on 2026-12-06" > "$ROOT/archive/ia/crab/notes.txt"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":7,"public_id":"scan_ncrithpeyibskthtxc26iljn5u"}
+{"id":7,"public_id":"scan_ndq6zoxnbmiwl44uqxi67kabzy"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/7" | jq "{state, counts, added: .report.added}"
 {
@@ -2169,6 +2192,71 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq -c ".checks[] | {base, 
 {"base":"mirror/crab","scan":3,"operation":"verify","state":"intact","added":0}
 ```
 
+Edit a file and Inventory the base. The check there now has
+`newer_evidence`, and the `bundle-checks` advisor proposes a bundle
+`check` of that base, whose action names the bundle. Accepting it queues
+that scan, which finds the bundle damaged; with nothing seen since,
+nothing more is proposed:
+
+```
+$ echo "<metadata><title>Crab, edited</title></metadata>" > "$ROOT/archive/ia/crab/crab_meta.xml"
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "archive/ia/crab", "kind": "dir", "depth": 0}]}' "$BASE/api/scans"; echo
+{"id":8,"public_id":"scan_myy3tlfu2uemgapdcyyxumppf4"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/link-statements" | jq -c ".[] | {id, links, checks: [.checks[] | {base, state, newer_evidence}]}"
+{"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","links":5,"checks":[{"base":"archive/ia/crab","state":"intact","newer_evidence":true},{"base":"mirror/crab","state":"intact","newer_evidence":false}]}
+$ curl -s -H "$H" "$BASE/api/suggestions" | jq ".[] | select(.advisor == \"bundle-checks\") | {id, priority, title, action, evidence}"
+{
+  "id": "sug_11440e68d84c4aae2757",
+  "priority": 5,
+  "title": "Check the bundle stmt_3nwjanwb at /archive/ia/crab: newer evidence since its latest check",
+  "action": {
+    "bundle": "stmt_3nwjanwbdqdi4rt2t5s67rlsaa",
+    "extractors": [],
+    "operation": "check",
+    "targets": [
+      {
+        "kind": "dir",
+        "path": "archive/ia/crab"
+      }
+    ],
+    "type": "scan"
+  },
+  "evidence": [
+    {
+      "detail": "observed in publication #8",
+      "path": "archive/ia/crab/__ia_thumb.jpg"
+    },
+    {
+      "detail": "observed in publication #8",
+      "path": "archive/ia/crab/crab.mp4"
+    },
+    {
+      "detail": "observed in publication #8",
+      "path": "archive/ia/crab/crab.ogv"
+    },
+    {
+      "detail": "observed in publication #8",
+      "path": "archive/ia/crab/crab_files.xml"
+    },
+    {
+      "detail": "observed in publication #8",
+      "path": "archive/ia/crab/crab_meta.xml"
+    }
+  ]
+}
+$ SUG=sug_11440e68d84c4aae2757
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"request_id\": \"crab-2\"}" "$BASE/api/suggestions/$SUG/accept"; echo
+{"id":9,"public_id":"scan_z5egl5stkdbywlohmq3ivgegnq"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/9" | jq -c "{advisor: .scan.advisor, bundle: .scan.bundle, check: (.bundle_check | {base, state, newer_evidence})}"
+{"advisor":"bundle-checks","bundle":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","check":{"base":"archive/ia/crab","state":"damaged","newer_evidence":false}}
+$ curl -s -H "$H" "$BASE/api/bundle-checks/9" | jq -c ".report.paths[] | select(.outcome == \"changed\")"
+{"expected":"blob_y4lndzmvo3xs6dl7jassymzawe","found":null,"kind":null,"outcome":"changed","path":"crab_meta.xml","reason":"the size differs"}
+$ curl -s -H "$H" "$BASE/api/suggestions" | jq "[.[] | select(.advisor == \"bundle-checks\")] | length"
+0
+```
+
 Withdraw the statement. It stays stored, and the history has both
 operations:
 
@@ -2178,8 +2266,8 @@ $ curl -s -H "$H" -X POST "$BASE/api/link-statements/$STMT/withdraw"; echo
 $ curl -s -H "$H" "$BASE/api/link-statements"; echo
 []
 $ curl -s -H "$H" "$BASE/api/link-statements?history=true" | jq -c ".[] | {id, status, withdrawn_at}"
-{"id":"stmt_ibyoqyvdhfxielexnwu7jkypoa","status":"withdrawn","withdrawn_at":1796548434134}
+{"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","status":"withdrawn","withdrawn_at":1796551367493}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c ".[] | {kind, summary, changes}"
-{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_ibyoqyvdhfxielexnwu7jkypoa","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_ibyoqyvdhfxielexnwu7jkypoa"}]}
-{"kind":"submit_link_statement","summary":"Declared bundle stmt_ibyoqyvdhfxielexnwu7jkypoa with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_ibyoqyvdhfxielexnwu7jkypoa"}]}
+{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_3nwjanwbdqdi4rt2t5s67rlsaa","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa"}]}
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_3nwjanwbdqdi4rt2t5s67rlsaa with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa"}]}
 ```
