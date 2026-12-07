@@ -6,9 +6,8 @@ updating the relevant design sections when a decision is made. Directions
 explicitly marked proposed are not yet accepted requirements.
 
 Q1 through Q14 are resolved; review reopened Q12 and replaced its registered
-schemas with converter scripts. Q15 and Q16 are open. Q17 and Q18 are resolved;
-Q17 lists details that remain open. Q19 records a proposed decision that the
-prototype implements, pending the owner. Proposals that are not yet part
+schemas with converter scripts. Q15 and Q16 are open. Q17 through Q19 are
+resolved; Q17 lists details that remain open. Proposals that are not yet part
 of the design, including running an extractor outside a scan, are in
 [IDEAS.md](IDEAS.md). Root replacement and rebinding must support backups
 restored off the original host. The catalog's logical archive and Blob
@@ -1015,8 +1014,7 @@ derived metadata of X.
 
 ## Q19. How long a full read rules out other content
 
-**Status:** Proposed decision, implemented in the prototype; awaiting the
-owner.
+**Status:** Resolved; implemented in the prototype.
 
 **References:** [Check](DESIGN.md#61-purpose),
 [interpretation](DESIGN.md#62-interpretation),
@@ -1035,7 +1033,7 @@ bundle Check after nothing but a `chmod` (or a `chown`, a new hard link, an ACL
 or xattr change), and the file itself went from verified A1, the truth, to
 plausible A0, the Blob the full read had ruled out.
 
-**Proposed decision:** Both kinds have the same lifetime. At an occurrence whose
+**Decision:** Both kinds have the same lifetime. At an occurrence whose
 last full read recognized A, every Blob other than A is ruled out until the next
 full read, whatever happens to the file's metadata meanwhile, as every Blob a
 comparison ruled out there is. A ruled-out Blob is never sampled; a requested one
@@ -1047,7 +1045,7 @@ with X is not made, and the bundle check counts the path as changed, until a
 Verify; this is how §7.3 treats a known contradiction. The usual Check of a
 verified file that was modified compares it with A itself and is unaffected.
 
-**Alternative:** Lift the exclusion when the file's size or modification time
+**Alternative considered:** Lift the exclusion when the file's size or modification time
 changes, the changes that can come with new content, but not on a change time
 alone. Its cost: an edit that keeps size and mtime (some tools restore the mtime
 after writing) would again let a sample of a Blob the full read ruled out make

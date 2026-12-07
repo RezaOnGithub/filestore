@@ -281,8 +281,7 @@ nothing about the file:
   metadata meanwhile. So a file rewritten in place to X after a full read
   found A is not made `plausible` X by a `check`, and a
   [bundle check](#checking-a-bundle) counts it as `changed` until a
-  `verify`. (This lifetime is a proposed decision that awaits the owner:
-  OPEN_QUESTIONS.md Q19.) The usual `check` of a modified `verified` file
+  `verify` (OPEN_QUESTIONS.md Q19). The usual `check` of a modified `verified` file
   compares it with its own Blob, as always.
 * A ruled-out Blob that is requested is still compared by size, which
   costs nothing and is conclusive: a differing size is a `size_mismatch`

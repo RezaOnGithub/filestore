@@ -30,7 +30,7 @@ The prototype has these limits by intent. They are not gaps to close:
 2. **Bundles** (done, but for one advisor; §12.2, §12.3; Q13, Q14), with
    the link statements they are declared by. A bundle's manifest is
    optional, so bundles came before manifests. The advisor that proposes
-   a thumbnail override from a link's role waits for a rule.
+   a thumbnail override from a link's role is deferred until manifests.
 3. **Manifests and converters** (§12.1; Q12, Q17), then link statements
    that name a manifest.
 4. **Later:** tag browsing and search, and the restore comparison report.
@@ -94,10 +94,11 @@ One item remains:
 1. **A thumbnail override from a link's `role`.** §10 and §12.4 suggest
    an advisor that reads a link whose `role` is `thumbnail` and proposes
    showing that image as the thumbnail of a linked file; accepting sets a
-   thumbnail override (§11, Q18). It needs a rule that neither the design
-   nor the owner has given yet: which files it should target (the other
+   thumbnail override (§11, Q18). It is deferred until manifests exist
+   (step 3): until then a role appears only in a statement written by
+   hand. It still needs a rule for which files it targets (the other
    files of the bundle, only those without a thumbnail of their own,
-   files of a given role such as `original`, …). It waits for that rule.
+   files of a given role such as `original`, …).
 
 ---
 

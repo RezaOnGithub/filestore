@@ -382,8 +382,8 @@ evidence in order and so rebuilt by `project::rebuild`:
   with X is "not compared again" (a bundle check counts the path as
   *changed*) until a Verify, as §7.3 treats a known contradiction. The
   usual Check of a verified file that was modified compares it with A
-  itself and is unaffected. This lifetime is a proposed decision that
-  awaits the owner (OPEN_QUESTIONS.md Q19).
+  itself and is unaffected. OPEN_QUESTIONS.md Q19 records this lifetime
+  and the alternative.
 * **A ruled-out Blob is never sampled** (§7.3), requested or the usual
   target of a *changed* file. A requested one is compared by size first,
   which is free and conclusive; with the same size a file up to 1 MiB is
