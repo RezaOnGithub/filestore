@@ -68,8 +68,7 @@ named in a Verify request, its tools, and its artifacts (1.10); the
 record of failed runs and the backfill advisor that proposes a Verify for
 content without a thumbnail (1.10, 1.11); the thumbnail override, a
 semantic record (1.13); and the UI (3.4). [API.md](API.md) documents
-them. One detail of the override is open: the prototype refuses an
-override to a Blob without a thumbnail until the owner decides (Q18).
+them. An override to a Blob without a thumbnail is refused (Q18).
 The advisor that proposes an override from a link's `role` needs link
 statements, so it belongs to step 2.
 

@@ -928,8 +928,8 @@ Setting the same override again changes nothing and logs nothing;
 another `blob` replaces it.
 
 404 when either Blob is unknown; 400 when `blob` is `id`. 409 when `blob`
-has no thumbnail: what should happen then is open (OPEN_QUESTIONS.md
-Q18), and the prototype refuses, with a message that says what to do:
+has no thumbnail (OPEN_QUESTIONS.md Q18): the request is refused, with a
+message that says what to do:
 verify a file that holds `blob` with the thumbnail extractor, or, if its
 content gave no image or has a format without thumbnails, choose another
 Blob.
@@ -1837,8 +1837,7 @@ $ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "thumbn
 While the sunset has no thumbnail, it cannot lend one to another Blob
 ([below](#show-another-blobs-thumbnail)): a request to show it for the
 video (`X` is the video's Blob, `Y` the sunset's) is refused, with what
-to do. What should happen then is open (OPEN_QUESTIONS.md Q18); the
-prototype refuses.
+to do (OPEN_QUESTIONS.md Q18).
 
 ```
 $ X=blob_4jtoi6f3scnfkqwihhoscspwne

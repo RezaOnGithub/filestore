@@ -182,7 +182,7 @@ targets, results, gaps, diagnostics, and the accepted proposal it came from.
 | Idempotent command acceptance (§10.1) | ✔, client request IDs only |
 | Exclusive tag hierarchies on Blobs, Lineages, and revisions; Lineages with revision DAGs; operation log (§11) | ✔ |
 | Extractors (§4.2) | `sniff` (format detection) on every full read; `thumbnail` when a Verify names it: ImageMagick, `pdftoppm`, or `ffmpeg` on the open file, stored under `<catalog>/artifacts/`, shown in Browse and the Blob panel, and proposed by an advisor for content without one |
-| Thumbnail override (§11) | ✔; an override to a Blob without a thumbnail is refused (Q18 is open) |
+| Thumbnail override (§11) | ✔; an override to a Blob without a thumbnail is refused (Q18) |
 | Verification horizon (§6.4) | setting plus *overdue* status and advisor; no score |
 | Link statements and bundles (§12.2–12.3) | ✔ without manifests: statements declaring bundles through the API, the UI (from a directory), or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base, a Bundles tab, links shown on files and Blobs, and an advisor that proposes checking a bundle again |
 | A file target's comparison Blob (§6.1) | ✔ |

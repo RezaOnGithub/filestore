@@ -758,7 +758,7 @@ ID suffices.
   (null without an override). Both X and Y must be Blobs the catalog
   knows, and Y not X. Setting the same override again, and clearing when
   there is none, change nothing and log nothing.
-  * **Y without a thumbnail** (Q18, open). The prototype refuses the
+  * **Y without a thumbnail** (Q18). The prototype refuses the
     override (409), with a message that names the remedy: Verify a file
     that holds Y with the thumbnail extractor, or, when Y's content gave
     no image or is of a format the extractor does not handle, choose

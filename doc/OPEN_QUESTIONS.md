@@ -6,9 +6,9 @@ updating the relevant design sections when a decision is made. Directions
 explicitly marked proposed are not yet accepted requirements.
 
 Q1 through Q14 are resolved; review reopened Q12 and replaced its registered
-schemas with converter scripts. Q15 and Q16 are open. Q17 and Q18 are resolved,
-with the details they mark as proposed or open. Q19 records a proposed decision
-that the prototype implements, pending the owner. Proposals that are not yet part
+schemas with converter scripts. Q15 and Q16 are open. Q17 and Q18 are resolved;
+Q17 lists details that remain open. Q19 records a proposed decision that the
+prototype implements, pending the owner. Proposals that are not yet part
 of the design, including running an extractor outside a scan, are in
 [IDEAS.md](IDEAS.md). Root replacement and rebinding must support backups
 restored off the original host. The catalog's logical archive and Blob
@@ -862,13 +862,11 @@ shared lock per operation, not a separate architecture.
 
 ## Q17. External tools and converter scripts
 
-**Status:** Resolved; decision incorporated into DESIGN.md. The mechanism that
-keeps converter scripts readable, registering each script's text in the
-catalog, is proposed and awaits the owner's review, as is naming a converter's
-version in a Verify request. DESIGN.md describes that mechanism as the current
-design meanwhile. How a converter receives its configuration, whether its
-deadline covers installing its dependencies, and how converter names relate to
-the names of built-in extractors are open.
+**Status:** Resolved; decision incorporated into DESIGN.md. For the prototype,
+a converter script is text stored in the catalog, registered under a name and
+version; this may be reconsidered later. How a converter receives its
+configuration, whether its deadline covers installing its dependencies, and how
+converter names relate to the names of built-in extractors are open.
 
 **References:**
 [External programs](DESIGN.md#42-derived-metadata-and-extractors),
@@ -909,8 +907,10 @@ PLANS.md recommended sandboxing decoders with `bwrap`.
 - Sandboxing decoders is out of scope for the prototype. A child still receives
   the open descriptor and never a path.
 
-**Proposed, awaiting the owner's review:** The owner stated the requirement
-that scripts be readable in the UI, not how to meet it. The proposed mechanism:
+**Registration (decided for the prototype):** Scripts must be readable in the
+UI. For the prototype a converter script is text in the catalog, not a Blob in
+the managed tree and not linked to one. This may be reconsidered later. The
+mechanism:
 
 - Registering a converter is a logged user operation that carries the script
   text.
@@ -944,7 +944,7 @@ that scripts be readable in the UI, not how to meet it. The proposed mechanism:
 **Implementation consequence:** A converter runner duplicates the read handle
 onto descriptor 3, runs the stored script with `uv run` under a deadline, and
 reads JSON Lines from standard output. `uv` and the mainstream tools are
-expected on the host. The proposed registration needs a semantic operation and
+expected on the host. Registration needs a semantic operation and
 an API, and the readability requirement a frontend view of the source. The
 extractor recipe in PLANS.md no longer mentions sandboxing.
 
@@ -958,8 +958,7 @@ output, and the content result stands.
 
 ## Q18. Thumbnails and the thumbnail override
 
-**Status:** Resolved; decision incorporated into DESIGN.md. What happens when an
-override names a Blob that has no thumbnail yet is open.
+**Status:** Resolved; decision incorporated into DESIGN.md.
 
 **References:**
 [Thumbnails](DESIGN.md#42-derived-metadata-and-extractors),
@@ -993,17 +992,14 @@ separate cover image, and the user had no way to choose a better one.
 - An advisor may propose an override from a link's `role`, for example a file
   linked with the role `thumbnail`.
 
-**Open:** What happens when Y has no thumbnail yet: reject the override with a
-remedy, or accept it, and show X's own thumbnail until Y has one. (Display
-shows X's own thumbnail whenever Y has none, so an accepted override shows
-nothing of Y until a Verify with the thumbnail extractor has made Y's.)
-
-Pending the owner's decision, the prototype rejects such an override, with a
-message that names the remedy (Verify a file holding Y with the thumbnail
-extractor; for content that gave no image, or that the extractor does not
-handle, choose another Blob). IMPLEMENTATION.md 1.13 says where the choice is
-made: one constant, so that accepting instead, and showing X's own thumbnail
-until Y has one, is a one-line change.
+**Y without a thumbnail (decided):** An override to a Blob that has no
+thumbnail yet is rejected, with a message that names the remedy (Verify a file
+holding Y with the thumbnail extractor; for content that gave no image, or that
+the extractor does not handle, choose another Blob). The alternative considered
+was to accept it and show X's own thumbnail until Y has one; an accepted
+override would then show nothing of Y until a Verify with the thumbnail
+extractor had made Y's. IMPLEMENTATION.md 1.13 says where the choice is made:
+one constant.
 
 **Implementation consequence:** `blob_thumbnail_overrides` joins the semantic
 tables, with at most one row per Blob. DESIGN.md section 4.2 now specifies the
