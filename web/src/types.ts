@@ -476,7 +476,7 @@ export interface StatementLine {
   role: string | null;
   record: number | null;
   entry: string | null;
-  /** The JSON value the line names: its entry, or its record; null when larger than 4 KiB (`value_omitted`). */
+  /** The JSON value the line names: its entry, or its record; null when omitted (`value_omitted`): larger than 4 KiB, or beyond what one response inlines (the first 1,000 links and 256 KiB). */
   value: unknown;
   value_omitted: boolean;
   verified_in_scan: number | null;
@@ -516,7 +516,7 @@ export interface Link {
   role: string | null;
   record: number | null;
   entry: string | null;
-  /** The JSON value the link names: its entry, or its record; null when larger than 4 KiB (`value_omitted`). */
+  /** The JSON value the link names: its entry, or its record; null when omitted (`value_omitted`): larger than 4 KiB, or beyond what one response inlines (the first 1,000 links and 256 KiB). */
   value: unknown;
   value_omitted: boolean;
 }
