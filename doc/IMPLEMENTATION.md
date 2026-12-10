@@ -1723,9 +1723,20 @@ field was added.
   unlisted directories and for waiting for the bundles declared there
   apply, through the parts the two dialogs share (`bundleDialogs.tsx`).
   The UI is the submitter, its configuration naming the path and whether
-  it declared a bundle. *Link a file…* on a record submits a one-line
-  statement: a verified file picked by path, the record, and optionally
-  an entry and a role.
+  it declared a bundle. The dialog's other choice, **the manifest as a
+  whole describes the files below the base**, is §12.4's statement about
+  the item metadata (`crab_meta.xml`), whose lines name no record: every
+  file below the base that resolves, on a line without `record`, with
+  the same preview of files that would not resolve (nothing is submitted
+  while one would not), the same bundle box and replacement offer, and
+  the same rules for unlisted directories. The files that hold the
+  manifest itself are left out, a reading of §12.4: its record
+  "describes every file of the item", and a file linked to the manifest
+  it holds says nothing; in a bundle, which lists every file for its
+  layout, the manifest's file has a line like the others. *Link a file…*
+  on a record submits a one-line statement: a verified file picked by
+  path, the record, and optionally an entry and a role; on the manifest
+  itself, the same without a record, to the manifest as a whole.
 * **What links name, where links show.** The file pane, the Blob panel,
   and a statement's lines in the Bundles tab give each link's manifest,
   record, entry, and value, compact and expandable, or that the value was

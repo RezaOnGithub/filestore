@@ -3,11 +3,12 @@
 // records, and linking one file to a record by hand.
 
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, api } from "./api";
 import { BundlesHere, DirPicker, IncompleteDirs, RejectedLines, UnresolvedFiles, incompleteOf, submitter, useBundlesAt } from "./bundleDialogs";
 import { PathPicker } from "./dialogs";
 import { useApi, useApp } from "./state";
-import type { Entry, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
+import type { Entry, FilesBelow, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
 import { baseName, byNameNewestFirst, displayPath, jsonText, parentPath, plural, shortId } from "./util";
 import { ErrorBox, Loading, Modal, PathLink } from "./widgets";
 
@@ -291,6 +292,10 @@ function Few<T>({ items, show }: { items: T[]; show(t: T): string }) {
  */
 export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: RecordView[]; onClose(): void }) {
   const { runScan, toast, pollNow, go } = useApp();
+  // Each record names a file, or the manifest as a whole describes every
+  // file below the base (DESIGN.md §12.4's item metadata).
+  const [mode, setMode] = useState<"records" | "whole">("records");
+  const byRecord = mode === "records";
   const [base, setBase] = useState<string | null>(m.paths.length ? parentPath(m.paths[0]) : null);
   const [picking, setPicking] = useState(base == null);
   // The key choices come from the records the view shows, or else the
@@ -344,19 +349,34 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
     return { resolving, unresolvable, absent, unmatched, named, unnamed, several };
   }, [values.values, d, path]);
 
+  // As a whole: every file below the base but those that hold the
+  // manifest itself, which describes them, not itself.
+  const whole = useMemo(() => {
+    const own = new Set(m.paths);
+    const at = (p: string) => (base ? `${base}/${p}` : p);
+    const files = d?.files ?? [];
+    const itself = files.filter((f) => own.has(at(f.path)));
+    const others = files.filter((f) => !own.has(at(f.path)));
+    return { itself, resolving: others.filter((f) => !f.reason), unresolvable: others.filter((f) => f.reason) };
+  }, [d, base, m.paths]);
+
   const here = bundles.here;
   const replaceable = (s: { manifest: string | null }) => !s.manifest;
   const replaces = bundle && here.length === 1 && replaceable(here[0]) && replace ? here[0].id : undefined;
   const { unlisted, listable } = incompleteOf(d);
-  const ready = values.done && !!d;
-  const mustVerify = ready && (bundle ? d.unresolved > 0 : match.unresolvable.length > 0);
+  const ready = (!byRecord || values.done) && !!d;
+  const mustVerify = ready && (bundle ? d.unresolved > 0 : byRecord ? match.unresolvable.length > 0 : whole.unresolvable.length > 0);
   const blocked =
     !ready ||
     base == null ||
     d.truncated ||
     mustVerify ||
-    (bundle ? d.total === 0 || !bundles.loaded : match.resolving.length === 0);
-  const configuration = `link files to the records of a manifest: the value at ${path} of each record is a file's path relative to base${bundle ? "; and declare every current file below base a bundle" : ""}`;
+    (bundle ? d.total === 0 || !bundles.loaded : (byRecord ? match.resolving.length : whole.resolving.length) === 0);
+  const configuration =
+    (byRecord
+      ? `link files to the records of a manifest: the value at ${path} of each record is a file's path relative to base`
+      : "link every current file below base, but the manifest's own, to the manifest as a whole") +
+    (bundle ? "; and declare every current file below base a bundle" : "");
 
   const verify = async () => {
     if (base == null) return;
@@ -372,10 +392,12 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
       const header = { filestore_links: 1, manifest: m.id, submitter: submitter(configuration), base, ...(bundle ? { bundle: true } : {}), ...(replaces ? { replaces } : {}) };
       const lines = bundle
         ? d.files.map((f) => {
-            const records = match.named.get(f.path);
+            const records = byRecord ? match.named.get(f.path) : undefined;
             return records ? { path: f.path, record: records[0] } : { path: f.path };
           })
-        : [...match.resolving].sort((a, b) => a.ordinal - b.ordinal).map((r) => ({ path: r.path, record: r.ordinal }));
+        : byRecord
+          ? [...match.resolving].sort((a, b) => a.ordinal - b.ordinal).map((r) => ({ path: r.path, record: r.ordinal }))
+          : whole.resolving.map((f) => ({ path: f.path }));
       const r = await api.submitStatement(header, lines);
       toast(
         `${bundle ? "Declared bundle" : "Recorded statement"} ${shortId(r.id)}: ${plural(r.links, "link")} to ${shortId(m.id)}${r.replaces ? `, replacing ${shortId(r.replaces)}` : ""}`,
@@ -394,10 +416,36 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
   };
 
   return (
-    <Modal title={`Link files to the records of ${shortId(m.id)}`} onClose={onClose} wide>
+    <Modal title={`Link files to ${shortId(m.id)}`} onClose={onClose} wide>
+      <div className="inline-form">
+        <label className="radio inline">
+          <input
+            type="radio"
+            checked={byRecord}
+            onChange={() => {
+              setMode("records");
+              setRejected(null);
+            }}
+          />{" "}
+          each record names a file
+        </label>
+        <label className="radio inline">
+          <input
+            type="radio"
+            checked={!byRecord}
+            onChange={() => {
+              setMode("whole");
+              setRejected(null);
+            }}
+          />{" "}
+          the manifest as a whole describes the files below the base
+        </label>
+      </div>
       <p className="muted small">
-        Each record names a file by a path relative to a base directory. This links each file a record names to that record, in one link statement that names this manifest; the
-        file's views then show the record. It changes no file, can be withdrawn, and stays in history.
+        {byRecord
+          ? "Each record names a file by a path relative to a base directory. This links each file a record names to that record, in one link statement that names this manifest; the file's views then show the record."
+          : `This links every file below a base directory to the manifest as a whole, with no record, in one link statement that names it: for a manifest about all of them, such as an item's metadata. The manifest's own file is left out.`}{" "}
+        It changes no file, can be withdrawn, and stays in history.
       </p>
       <div className="inline-form">
         <span>Base directory</span> <span className="mono">{base == null ? "choose a directory" : displayPath(base)}</span>
@@ -414,6 +462,7 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
           }}
         />
       )}
+      {byRecord && (
       <form
         className="inline-form"
         onSubmit={(e) => {
@@ -442,14 +491,46 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
         ))}
         {values.error && <span className="field-error">{values.error}</span>}
       </form>
+      )}
       {first.error && <ErrorBox error={first.error} />}
       <ErrorBox error={files.error ?? error} />
       {base == null ? (
-        <p className="note">Choose the directory the records' paths are relative to.</p>
-      ) : !path ? (
+        <p className="note">Choose the {byRecord ? "directory the records' paths are relative to" : "directory whose files the manifest describes"}.</p>
+      ) : byRecord && !path ? (
         <p className="note">Give the JSON path at which each record names its file.</p>
-      ) : !values.done || !d ? (
-        values.error ? null : <Loading what={values.total != null ? `the records (${values.values.length.toLocaleString()} of ${values.total.toLocaleString()})` : "the records and files"} />
+      ) : !ready ? (
+        byRecord && values.error ? null : (
+          <Loading what={byRecord && values.total != null ? `the records (${values.values.length.toLocaleString()} of ${values.total.toLocaleString()})` : `the files below ${displayPath(base)}`} />
+        )
+      ) : !byRecord ? (
+        <>
+          <table className="mini preview">
+            <tbody>
+              <tr>
+                <td className="num">{whole.resolving.length}</td>
+                <td>{whole.resolving.length === 1 ? "file resolves" : "files resolve"}: linked to the manifest as a whole</td>
+              </tr>
+              <tr className={whole.unresolvable.length ? "warn" : ""}>
+                <td className="num">{whole.unresolvable.length}</td>
+                <td>{whole.unresolvable.length === 1 ? "file would" : "files would"} not resolve: Verify first</td>
+              </tr>
+              <tr>
+                <td className="num">{whole.itself.length}</td>
+                <td>
+                  {whole.itself.length === 1 ? "file holds" : "files hold"} the manifest itself: {bundle ? "on a line of the bundle, for its layout" : "left out"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          {whole.unresolvable.length > 0 && <UnresolvedFiles files={whole.unresolvable} />}
+          {d.truncated && <p className="note">There are more files below the base than the UI can list ({d.files.length.toLocaleString()} listed). Use <span className="mono">filestore link</span>.</p>}
+          <IncompleteDirs d={d} effect="they will not be linked." />
+          <BundleBox d={d} bundle={bundle} setBundle={(on) => (setBundle(on), setRejected(null))} text={`every current file below ${displayPath(base)}, on lines without a record`}>
+            <BundlesHere here={here} canReplace={replaceable} replace={replace} setReplace={setReplace} />
+            {!bundles.loaded && !bundles.error && <p className="muted small">Looking up the bundles declared here…</p>}
+            <ErrorBox error={bundles.error && `Cannot tell whether a bundle is declared here already: ${bundles.error}`} />
+          </BundleBox>
+        </>
       ) : (
         <>
           <table className="mini preview">
@@ -510,30 +591,11 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
           )}
           {d.truncated && <p className="note">There are more files below the base than the UI can list ({d.files.length.toLocaleString()} listed). Use <span className="mono">filestore link</span>.</p>}
           <IncompleteDirs d={d} effect={bundle ? "they will not be part of the bundle, and records that name them match nothing." : "records that name them match nothing."} />
-          <label className="block">
-            <input
-              type="checkbox"
-              checked={bundle}
-              onChange={(e) => {
-                setBundle(e.target.checked);
-                setRejected(null);
-              }}
-            />{" "}
-            Declare the layout as a bundle too: every current file below {displayPath(base)}, with the records on the lines that matched
-          </label>
-          {bundle && (
-            <>
-              {d.unresolved > 0 && (
-                <>
-                  <p className="small warn">A bundle names every file below the base, and {plural(d.unresolved, "file")} would not resolve:</p>
-                  <UnresolvedFiles files={d.files} />
-                </>
-              )}
-              {!bundles.loaded && !bundles.error && <p className="muted small">Looking up the bundles declared here…</p>}
-              <ErrorBox error={bundles.error && `Cannot tell whether a bundle is declared here already: ${bundles.error}`} />
-              <BundlesHere here={here} canReplace={replaceable} replace={replace} setReplace={setReplace} />
-            </>
-          )}
+          <BundleBox d={d} bundle={bundle} setBundle={(on) => (setBundle(on), setRejected(null))} text={`every current file below ${displayPath(base)}, with the records on the lines that matched`}>
+            <BundlesHere here={here} canReplace={replaceable} replace={replace} setReplace={setReplace} />
+            {!bundles.loaded && !bundles.error && <p className="muted small">Looking up the bundles declared here…</p>}
+            <ErrorBox error={bundles.error && `Cannot tell whether a bundle is declared here already: ${bundles.error}`} />
+          </BundleBox>
         </>
       )}
       {rejected && <RejectedLines rejected={rejected} remedy="the evidence changed since this preview was made." />}
@@ -550,29 +612,72 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
           </button>
         )}
         <button className={mustVerify ? "" : "primary"} disabled={blocked || pending || !!rejected} onClick={submit}>
-          {bundle ? (unlisted.length > 0 ? "Declare the bundle without them" : "Link and declare the bundle") : `Link ${plural(match.resolving.length, "file")}`}
+          {bundle
+            ? unlisted.length > 0
+              ? "Declare the bundle without them"
+              : "Link and declare the bundle"
+            : byRecord
+              ? `Link ${plural(match.resolving.length, "file")}`
+              : `Link ${plural(whole.resolving.length, "file")} to the manifest as a whole`}
         </button>
       </div>
     </Modal>
   );
 }
 
-/** Link one file, picked by path, to record `record`, optionally to an entry in it and with a role. */
-export function LinkRecordDialog({ m, record, onClose }: { m: Manifest; record: number; onClose(): void }) {
+/**
+ * The box that makes the statement a bundle of every file below the base,
+ * and what goes with it: the files that would not resolve, and `children`
+ * (the bundles declared there, which one may be replaced).
+ */
+function BundleBox({ d, bundle, setBundle, text, children }: { d: FilesBelow; bundle: boolean; setBundle(on: boolean): void; text: string; children: ReactNode }) {
+  return (
+    <>
+      <label className="block">
+        <input type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} /> Declare the layout as a bundle too: {text}
+      </label>
+      {bundle && (
+        <>
+          {d.unresolved > 0 && (
+            <>
+              <p className="small warn">A bundle names every file below the base, and {plural(d.unresolved, "file")} would not resolve:</p>
+              <UnresolvedFiles files={d.files} />
+            </>
+          )}
+          {children}
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Link one file, picked by path, to record `record`, optionally to an
+ * entry in it, or with `record` null to the manifest as a whole; with a
+ * role if given.
+ */
+export function LinkRecordDialog({ m, record, onClose }: { m: Manifest; record: number | null; onClose(): void }) {
   const { toast, pollNow } = useApp();
   const [pick, setPick] = useState<Entry | null>(null);
   const [entry, setEntry] = useState("");
   const [role, setRole] = useState("");
   const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const what = record != null ? `record ${record}` : "the manifest as a whole";
   const submit = async () => {
     if (!pick) return;
     setError(null);
     setRejected(null);
     try {
-      const line = { path: pick.path, record, ...(entry.trim() ? { entry: entry.trim() } : {}), ...(role.trim() ? { role: role.trim() } : {}) };
-      const r = await api.submitStatement({ filestore_links: 1, manifest: m.id, submitter: submitter("link one file to a record, by hand") }, [line]);
-      toast(`Linked ${displayPath(pick.path)} to record ${record} of ${shortId(m.id)} (statement ${shortId(r.id)})`);
+      const line = {
+        path: pick.path,
+        ...(record != null ? { record } : {}),
+        ...(record != null && entry.trim() ? { entry: entry.trim() } : {}),
+        ...(role.trim() ? { role: role.trim() } : {}),
+      };
+      const how = record != null ? "link one file to a record, by hand" : "link one file to the manifest as a whole, by hand";
+      const r = await api.submitStatement({ filestore_links: 1, manifest: m.id, submitter: submitter(how) }, [line]);
+      toast(`Linked ${displayPath(pick.path)} to ${what} of ${shortId(m.id)} (statement ${shortId(r.id)})`);
       pollNow();
       onClose();
     } catch (e) {
@@ -582,22 +687,26 @@ export function LinkRecordDialog({ m, record, onClose }: { m: Manifest; record: 
     }
   };
   return (
-    <Modal title={`Link a file to record ${record} of ${shortId(m.id)}`} onClose={onClose} wide>
+    <Modal title={record != null ? `Link a file to record ${record} of ${shortId(m.id)}` : `Link a file to ${shortId(m.id)} as a whole`} onClose={onClose} wide>
       <p className="muted small">
-        A statement of one line that names this manifest and links the content verified at the file you pick to this record, or to an entry in it. It changes no file, can be withdrawn,
-        and stays in history.
+        A statement of one line that names this manifest and links the content verified at the file you pick to{" "}
+        {record != null ? "this record, or to an entry in it" : "the manifest as a whole, with no record"}. It changes no file, can be withdrawn, and stays in history.
       </p>
       <PathPicker pick={pick} onPick={setPick} />
       <div className="inline-form">
-        <span>Entry (optional)</span>
-        <input className="mono" value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="$.formats[0]" title="A SQLite JSON path inside the record; it must name an element of it" />
+        {record != null && (
+          <>
+            <span>Entry (optional)</span>
+            <input className="mono" value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="$.formats[0]" title="A SQLite JSON path inside the record; it must name an element of it" />
+          </>
+        )}
         <span>Role (optional)</span>
         <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="original" />
       </div>
       {pick && (
         <p className="small">
-          Links <PathLink path={pick.path} /> to record {record}
-          {entry.trim() ? <span className="mono"> {entry.trim()}</span> : ""}
+          Links <PathLink path={pick.path} /> to {what}
+          {record != null && entry.trim() ? <span className="mono"> {entry.trim()}</span> : ""}
           {role.trim() ? ` as ${role.trim()}` : ""}.
         </p>
       )}

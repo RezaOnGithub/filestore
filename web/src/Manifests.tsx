@@ -135,7 +135,7 @@ const NO_FILTER: Filter = { path: "", equals: "", contains: "" };
 function ManifestPanel({ id }: { id: string }) {
   const { nav } = useApp();
   const m = useApi(() => api.manifest(id), [id]);
-  const [dialog, setDialog] = useState<null | "link" | { record: number }>(null);
+  const [dialog, setDialog] = useState<null | "link" | { record: number | null }>(null);
   // The records on screen: *Link files…* offers their keys without
   // fetching records again, which for a record of many megabytes costs.
   const [sample, setSample] = useState<RecordView[]>([]);
@@ -195,8 +195,11 @@ function ManifestPanel({ id }: { id: string }) {
         </tbody>
       </table>
       <div className="toolbar">
-        <button onClick={() => setDialog("link")} title="Link the files that the records name, by a path in each record, to those records">
+        <button onClick={() => setDialog("link")} title="Link the files that the records name, by a path in each record, to those records; or every file below a directory to the manifest as a whole">
           Link files…
+        </button>
+        <button onClick={() => setDialog({ record: null })} title="Link one file to the manifest as a whole, by hand">
+          Link a file…
         </button>
       </div>
       <Statements manifest={d} focus={nav.statement} />

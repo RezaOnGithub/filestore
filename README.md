@@ -214,7 +214,10 @@ instead of the embedded copy.
    file that resolves; tick *Declare the layout as a bundle too*, and the
    new bundle names the manifest and replaces the one declared before.
    Each file's pane, its Blob, and the bundle's lines now show the
-   record that describes it. Sidecars work the same way with the built-in
+   record that describes it. The item's metadata, `crab_meta.xml`, is
+   one record about every file: render it with a converter of its own,
+   and **Link files…** with *the manifest as a whole describes the files
+   below the base* links each file to it. Sidecars work the same way with the built-in
    `json` and `jsonl`: select `a.info.json`, `b.json`, … in Browse and
    **Treat as manifests…** with `json`; then a suggestion proposes
    linking each sidecar to the file beside it (`a.mp4`, `b.mp4`), and
