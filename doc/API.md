@@ -144,7 +144,8 @@ sent as `path=50%2525.txt`. `curl -G --data-urlencode "path=…"` does that.
 * **Public IDs** are 128 random bits in lowercase base32 after a type
   prefix: `blob_`, `scan_`, `lin_` (Lineage), `rev_` (revision), `tag_`,
   `hier_` (tag hierarchy), `op_` (semantic operation), `stmt_` (link
-  statement), `epoch_`, `archive_`. They reveal nothing about content.
+  statement), `manifest_`, `epoch_`, `archive_`. They reveal nothing
+  about content. A converter has none: its name and version name it.
 * **Scans** are addressed in routes by their numeric `id`, the scan
   sequence, which also orders them; `public_id` (`scan_…`) is informative.
 * **Suggestion IDs** are `sug_` and 20 hex characters, derived from the
@@ -2523,4 +2524,206 @@ $ curl -s -H "$H" "$BASE/api/history" | jq -c ".[] | {kind, summary, changes}"
 {"kind":"undo_bundle_check_dismissal","summary":"Undid the dismissal of the check of bundle stmt_kxnd5c6vozzmwz4bvecinjowee at archive/ia (scan #10)","changes":[{"after":null,"before":{"scan":10},"entity":{"base":"archive/ia","bundle":"stmt_kxnd5c6vozzmwz4bvecinjowee"}}]}
 {"kind":"dismiss_bundle_check","summary":"Dismissed the check of bundle stmt_kxnd5c6vozzmwz4bvecinjowee at archive/ia (scan #10)","changes":[{"after":{"scan":10},"before":null,"entity":{"base":"archive/ia","bundle":"stmt_kxnd5c6vozzmwz4bvecinjowee"}}]}
 {"kind":"submit_link_statement","summary":"Declared bundle stmt_kxnd5c6vozzmwz4bvecinjowee with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_kxnd5c6vozzmwz4bvecinjowee"}]}
+```
+
+### Make a file list a manifest and link to its records
+
+Run from the repository, which holds `examples/converters/ia_files.py`,
+against a server for another tree: `ROOT` is its root directory, which
+holds the item `mirror/crab` of DESIGN.md §12.4 with random bytes for the
+video files, a small SQLite database, and a `crab_files.xml` that lists
+them as Archive.org does, with their real sizes and checksums. `uv` had
+the converter's dependency, pydantic, cached; on a first run it downloads
+it, within the converter's deadline. The outputs are pasted from that
+run.
+
+```
+$ cd "$ROOT/mirror/crab" && stat -c "%8s  %n" * && cd - > /dev/null
+    2048  __ia_thumb.jpg
+ 3145728  crab.mp4
+ 1572864  crab.ogv
+      70  crab_archive.torrent
+    1838  crab_files.xml
+    8192  crab_meta.sqlite
+     172  crab_meta.xml
+$ sed -n '1,10p;/"crab_files.xml"/,$p' "$ROOT/mirror/crab/crab_files.xml"
+<?xml version="1.0" encoding="UTF-8"?>
+<files>
+  <file name="crab.mp4" source="original">
+    <mtime>1701388800</mtime>
+    <size>3145728</size>
+    <md5>39b6d0414e7f8f444f1d14ecca03988e</md5>
+    <crc32>38950a9f</crc32>
+    <sha1>f4e95dbf06b6d04784fc5665d17cebf909581cee</sha1>
+    <format>MPEG4</format>
+  </file>
+  <file name="crab_files.xml" source="original">
+    <format>Metadata</format>
+  </file>
+</files>
+```
+
+Register the converter. Registering runs nothing; the catalog keeps the
+text, which `GET /api/converters/{name}/{version}` gives back:
+
+```
+$ jq -n --rawfile script examples/converters/ia_files.py '{name: "ia-files", version: "1", script: $script, request_id: "ia-1"}' | curl -s -H "$H" -H "content-type: application/json" -d @- "$BASE/api/converters"; echo
+{"name":"ia-files","op":"op_p7ub7zj6tjixp4zb27h44lgzhm","version":"1"}
+$ curl -s -H "$H" "$BASE/api/converters" | jq -c '.[]'
+{"bytes":2634,"created_at":1796931809585,"manifests":0,"name":"ia-files","op":"op_p7ub7zj6tjixp4zb27h44lgzhm","version":"1"}
+$ curl -s -H "$H" "$BASE/api/converters/ia-files/1" | jq -r .script | head -4
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pydantic==2.14.4"]
+# ///
+```
+
+Verify the item, asking for its file list to be rendered by the
+converter. The converter runs once, on the open file, and the manifest's
+identity names it; the file list's path leads to the manifest:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}, {"path": "mirror/crab/crab_files.xml", "kind": "file", "manifests": [{"converter": "ia-files", "version": "1"}]}]}' "$BASE/api/scans"; echo
+{"id":1,"public_id":"scan_mo3b7uf3bocutdjnnu6cztfd4u"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/1" | jq -c '{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures, manifests}), manifests: .scan.policy.manifests, diagnostics}'
+{"outcome":"succeeded","counts":{"files_verified":7,"extractor_runs":1,"extractor_failures":0,"manifests":1},"manifests":[{"config":"{}","kind":"converter","name":"ia-files","version":"1"}],"diagnostics":[]}
+$ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq .
+[
+  {
+    "blob": "blob_bu2dkv7xq4ryvzecusrsdhlcya",
+    "config": "{}",
+    "converter": {
+      "name": "ia-files",
+      "version": "1"
+    },
+    "created_at": 1796931809950,
+    "id": "manifest_dv7tgpjz7jlxe54v747hmy3kua",
+    "kind": "converter",
+    "name": "ia-files",
+    "paths": [
+      "mirror/crab/crab_files.xml"
+    ],
+    "records": 7,
+    "scan": 1,
+    "version": "1"
+  }
+]
+```
+
+The records, one per `<file>`, as the converter printed them: a page,
+those whose `source` is `"derivative"`, those whose text contains
+`Metadata`, and a malformed path:
+
+```
+$ M=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq -r ".[0].id")
+$ curl -s -H "$H" "$BASE/api/manifests/$M/records?limit=2" | jq -c '{manifest, total, offset, limit}, .records[]'
+{"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","total":7,"offset":0,"limit":2}
+{"ordinal":0,"data":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"}}
+{"ordinal":1,"data":{"name":"crab.ogv","source":"derivative","format":"Ogg Video","original":"crab.mp4","mtime":1701388860,"size":1572864,"md5":"70301f341366b7bb297a26fdbad9fcd5","crc32":"8c8a5e65","sha1":"b67a43516be016fcd89ed63cfde055f22c903f48"}}
+$ curl -s -G -H "$H" --data-urlencode 'path=$.source' --data-urlencode 'equals="derivative"' "$BASE/api/manifests/$M/records" | jq -c '{total, records}'
+{"total":1,"records":[{"ordinal":1,"data":{"name":"crab.ogv","source":"derivative","format":"Ogg Video","original":"crab.mp4","mtime":1701388860,"size":1572864,"md5":"70301f341366b7bb297a26fdbad9fcd5","crc32":"8c8a5e65","sha1":"b67a43516be016fcd89ed63cfde055f22c903f48"}}]}
+$ curl -s -G -H "$H" --data-urlencode 'contains=Metadata' "$BASE/api/manifests/$M/records" | jq -c '{total, names: [.records[] | .data.name]}'
+{"total":3,"names":["crab_meta.xml","crab_meta.sqlite","crab_files.xml"]}
+$ curl -s -G -H "$H" --data-urlencode 'path=$.files[' "$BASE/api/manifests/$M/records"; echo
+{"error":"\"$.files[\" is not a JSON path: an array index that is not a number, `#`, or `#-N` at offset 7"}
+```
+
+Declare the item a bundle that names the manifest, its lines pointing at
+the records that describe the files, and the derivative's line at the
+entry that names its original. A record that does not exist and an entry
+that resolves to nothing reject the statement. Each line then carries the
+value it names, the whole record or the entry:
+
+```
+$ cat crab-bad.jsonl
+{"filestore_links": 1, "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"path": "crab.mp4", "record": 0, "entry": "$.sha256", "role": "original"}
+{"path": "crab_files.xml", "record": 7}
+$ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab-bad.jsonl "$BASE/api/link-statements" | jq .
+{
+  "error": "the statement was rejected and nothing was recorded; 2 lines failed: line 2: entry_unresolved: $.sha256 names nothing in record 0; line 3: unknown_record: the manifest has 7 records, numbered from 0; record 7 does not exist",
+  "failures": [
+    {
+      "line": 2,
+      "message": "$.sha256 names nothing in record 0",
+      "path": "crab.mp4",
+      "reason": "entry_unresolved"
+    },
+    {
+      "line": 3,
+      "message": "the manifest has 7 records, numbered from 0; record 7 does not exist",
+      "path": "crab_files.xml",
+      "reason": "unknown_record"
+    }
+  ],
+  "failures_total": 2
+}
+$ cat crab.jsonl
+{"filestore_links": 1, "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"path": "crab.mp4", "record": 0, "role": "original"}
+{"path": "crab.ogv", "record": 1, "entry": "$.original", "role": "derivative"}
+{"path": "__ia_thumb.jpg", "record": 2, "role": "thumbnail"}
+{"path": "crab_meta.xml", "record": 3}
+{"path": "crab_meta.sqlite", "record": 4}
+{"path": "crab_archive.torrent", "record": 5}
+{"path": "crab_files.xml", "record": 6}
+$ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
+{"bundle":true,"evaluated_seq":1,"id":"stmt_umhuihm2yzmhmusjvu3cbsusjy","links":7,"op":"op_min4m3jeq26i53v2grs6e575b4","replaces":null}
+$ STMT=$(curl -s -H "$H" "$BASE/api/link-statements" | jq -r ".[0].id")
+$ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq -c '{bundle, manifest, links}, (.lines[] | {path, record, entry, value_omitted, value})'
+{"bundle":true,"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","links":7}
+{"path":"crab.mp4","record":0,"entry":null,"value_omitted":false,"value":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"}}
+{"path":"crab.ogv","record":1,"entry":"$.original","value_omitted":false,"value":"crab.mp4"}
+{"path":"__ia_thumb.jpg","record":2,"entry":null,"value_omitted":false,"value":{"name":"__ia_thumb.jpg","source":"original","format":"Item Tile","mtime":1701388920,"size":2048,"md5":"6202fb6471e1c2e280b8e98d5f6351f0","crc32":"426d5b05","sha1":"d06f6039ff438838b55e4c42a45401db0a7a4f37"}}
+{"path":"crab_meta.xml","record":3,"entry":null,"value_omitted":false,"value":{"name":"crab_meta.xml","source":"original","format":"Metadata","mtime":1701388980,"size":172,"md5":"b78cf4acee4a88b136e97d4d6cc79806","crc32":"0ddddbf3","sha1":"0f25cb66a3075bee38cb41fec4e5ee04677c9cdd"}}
+{"path":"crab_meta.sqlite","record":4,"entry":null,"value_omitted":false,"value":{"name":"crab_meta.sqlite","source":"original","format":"Metadata","mtime":1701389040,"size":8192,"md5":"62204defae726a4c63099406c7cb6bed","crc32":"46e89836","sha1":"294ab199510982a9772f8415837f1fd60c7f0b3e"}}
+{"path":"crab_archive.torrent","record":5,"entry":null,"value_omitted":false,"value":{"name":"crab_archive.torrent","source":"metadata","format":"Archive BitTorrent","mtime":1701389100,"size":70,"md5":"4b0bbb15d9fca36efd8823584e424b62","crc32":"6d5fceb3","sha1":"ddc5d141736da554999912ba596a8882d32245c1"}}
+{"path":"crab_files.xml","record":6,"entry":null,"value_omitted":false,"value":{"name":"crab_files.xml","source":"original","format":"Metadata"}}
+```
+
+The video's Blob shows its link with the entry's value. The file list's
+own Blob has the manifest; it is linked to the bundle only by its own
+line:
+
+```
+$ B=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.ogv" "$BASE/api/location" | jq -r .current.blob)
+$ curl -s -H "$H" "$BASE/api/blobs/$B" | jq '.links[] | {statement, bundle, manifest, path, role, record, entry, value}'
+{
+  "statement": "stmt_umhuihm2yzmhmusjvu3cbsusjy",
+  "bundle": true,
+  "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua",
+  "path": "crab.ogv",
+  "role": "derivative",
+  "record": 1,
+  "entry": "$.original",
+  "value": "crab.mp4"
+}
+$ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/location" | jq -c '{manifests: [.manifests[] | {id, kind, name, version, records}], links: [.links[] | {statement, record, applies}]}'
+{"manifests":[{"id":"manifest_dv7tgpjz7jlxe54v747hmy3kua","kind":"converter","name":"ia-files","version":"1","records":7}],"links":[{"statement":"stmt_umhuihm2yzmhmusjvu3cbsusjy","record":6,"applies":true}]}
+```
+
+Check the bundle: the check reads no manifest records, and the converter
+does not run again for content that has its manifest. The history has
+both operations:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
+{"id":2,"public_id":"scan_wh4dkivxhrvszr7bcbowqsw6pi"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/2" | jq -c '{extractor_runs: .scan.summary.counts.extractor_runs, check: (.bundle_check | {base, state, counts})}'
+{"extractor_runs":0,"check":{"base":"mirror/crab","state":"intact","counts":{"added":0,"changed":0,"expected":7,"missing":0,"sample_match":0,"unresolved":0,"verified_match":7}}}
+$ curl -s -H "$H" "$BASE/api/history" | jq -c '.[] | {kind, summary, changes}'
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_umhuihm2yzmhmusjvu3cbsusjy with 7 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":1,"links":7,"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_umhuihm2yzmhmusjvu3cbsusjy"}]}
+{"kind":"register_converter","summary":"Registered converter ia-files version 1 (2634 bytes)","changes":[{"after":{"bytes":2634,"lines":75},"before":null,"entity":{"converter":"ia-files","version":"1"}}]}
+```
+
+Stop the server. The command line lists the converter, and a rebuild of
+the projection leaves the manifest, which is evidence, as it was:
+
+```
+$ filestore converter list --catalog "$CATALOG"
+ia-files 1  2634 bytes, 1 manifest(s), registered 2026-12-10 19:43 UTC (op_p7ub7zj6tjixp4zb27h44lgzhm)
+$ filestore rebuild --catalog "$CATALOG"
+rebuilt 10 occurrences and 1 bundle checks in 6.45ms; identical to the incremental projection
 ```
