@@ -285,6 +285,10 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     std::fs::create_dir_all(s.root.join("docs/sub")).unwrap();
     std::fs::write(s.root.join("docs/sub/d.txt"), b"delta\n").unwrap();
     std::os::unix::fs::symlink("a.txt", s.root.join("docs/link")).unwrap();
+    // Siblings that sort after the directory's prefix `docs/`: not below it.
+    std::fs::create_dir_all(s.root.join("docs2")).unwrap();
+    std::fs::write(s.root.join("docs2/x.txt"), b"x-ray\n").unwrap();
+    std::fs::write(s.root.join("e.txt"), b"echo\n").unwrap();
     let srv = Server::start(&s);
     scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
     scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs/a.txt", "kind": "file"}, {"path": "docs/sub/d.txt", "kind": "file"}]}));
@@ -337,7 +341,7 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     // Below the root, paths are root-relative; the cap.
     let root = srv.get_json("/api/files?path=");
     let paths: Vec<&str> = root["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
-    assert_eq!(paths, vec!["c.txt", "docs/a.txt", "docs/b.txt", "docs/sub/d.txt"]);
+    assert_eq!(paths, vec!["c.txt", "docs/a.txt", "docs/b.txt", "docs/sub/d.txt", "docs2/x.txt", "e.txt"]);
     let cut = srv.get_json("/api/files?path=docs&limit=1");
     assert_eq!(cut["files"], json!([{"path": "a.txt", "reason": null, "message": null}]));
     assert_eq!((cut["total"].as_u64(), cut["unresolved"].as_u64(), cut["truncated"].as_bool()), (Some(3), Some(2), Some(true)));
