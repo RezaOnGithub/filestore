@@ -289,11 +289,11 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     std::fs::create_dir_all(s.root.join("docs2")).unwrap();
     std::fs::write(s.root.join("docs2/x.txt"), b"x-ray\n").unwrap();
     std::fs::write(s.root.join("e.txt"), b"echo\n").unwrap();
-    // A directory that cannot be listed.
-    use std::os::unix::fs::PermissionsExt;
+    // A directory that cannot be listed; its mode is restored however the
+    // test ends, or the scratch tree could not be removed.
     std::fs::create_dir_all(s.root.join("docs/locked")).unwrap();
     std::fs::write(s.root.join("docs/locked/z.txt"), b"zulu\n").unwrap();
-    std::fs::set_permissions(s.root.join("docs/locked"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let _locked = Locked::new(s.root.join("docs/locked"));
     let srv = Server::start(&s);
     scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
     scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs/a.txt", "kind": "file"}, {"path": "docs/sub/d.txt", "kind": "file"}]}));
@@ -371,7 +371,25 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     let msg = srv.authed("GET", "/api/files?path=nowhere").send().assert_error(StatusCode::NOT_FOUND);
     assert_eq!(msg, "not found: current directory \"nowhere\"");
     srv.request("GET", "/api/files?path=docs").send().assert_error(StatusCode::UNAUTHORIZED);
-    std::fs::set_permissions(s.root.join("docs/locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A directory at mode 000 while this lives, at 755 again when it is
+/// dropped, also when a test fails.
+struct Locked(std::path::PathBuf);
+
+impl Locked {
+    fn new(dir: std::path::PathBuf) -> Locked {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Locked(dir)
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
 }
 
 #[test]
