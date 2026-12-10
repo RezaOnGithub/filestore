@@ -84,7 +84,8 @@ What this protects, and its limits:
 ### Requests and responses
 
 * Request bodies are JSON and need `Content-Type: application/json`
-  (a `charset` parameter is allowed). At most 2 MiB. The one exception is
+  (a `charset` parameter is allowed). At most 2 MiB, but 8 MiB for
+  [`POST /api/converters`](#post-apiconverters). The one exception is
   [`POST /api/link-statements`](#post-apilink-statements), whose body is
   JSON Lines, of up to 64 MiB.
 * Every successful response is `200 OK` with a JSON body, except an
@@ -117,8 +118,8 @@ first failing lines as data, and `failures_total`.
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
-| 413 | The body is larger than 2 MiB, or 64 MiB for a link statement. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a converter's name and version registered with another script, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
+| 413 | The body is larger than 2 MiB, 8 MiB for a converter, or 64 MiB for a link statement. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON (JSON Lines for `POST /api/link-statements`). |
 | 500 | A database or I/O failure inside the server. |
 
@@ -161,7 +162,8 @@ integers in bytes. Day counts are integers.
 
 ### List limits
 
-Lists are cut at a fixed length; none is paginated.
+Lists are cut at a fixed length. Only a manifest's
+[records](#get-apimanifestsidrecords) come in pages.
 
 | Route | Limit | Order |
 | --- | --- | --- |
@@ -175,6 +177,8 @@ Lists are cut at a fixed length; none is paginated.
 | `GET /api/blobs/{id}` | 500 occurrences | current first, then by path |
 | `GET /api/history` | 500 | newest first |
 | `GET /api/files` | 100,000 files, or `limit` (`truncated` says so); 1,000 directories (`incomplete_total` counts all) | by path (bytewise) |
+| `GET /api/manifests` | 2,000 | newest first |
+| `GET /api/manifests/{id}/records` | a page of `limit` (at most 1,000; `total` counts all that match) | by ordinal |
 | Suggestions | 200 evidence items each (`evidence_total` counts all) | |
 
 Link statements, their lines and links, and bundle checks and their
@@ -182,14 +186,14 @@ reports are not cut.
 
 ### Request IDs and retries
 
-Seven mutations accept an optional `request_id` (any non-empty string; a
+Eight mutations accept an optional `request_id` (any non-empty string; a
 UUID is a good choice): `POST /api/scans`,
 `POST /api/suggestions/{id}/accept`, `POST /api/lineages`,
 `POST /api/lineages/{id}/revisions`,
 `POST /api/link-statements/{id}/dismiss`,
-`POST /api/link-statements/{id}/undo-dismiss`, and
-`POST /api/link-statements`, which takes it as a query parameter because
-its body is the statement.
+`POST /api/link-statements/{id}/undo-dismiss`, `POST /api/converters`,
+and `POST /api/link-statements`, which takes it as a query parameter
+because its body is the statement.
 The first successful request records its result together with the
 operation, atomically. Then:
 
@@ -782,6 +786,12 @@ of:
 | [`POST /api/lineages/{id}/revisions`](#post-apilineagesidrevisions) | Add a revision |
 | [`PATCH /api/revisions/{id}`](#patch-apirevisionsid) | Edit a revision |
 | [`DELETE /api/revisions/{id}`](#delete-apirevisionsid) | Remove a revision |
+| [`GET /api/converters`](#get-apiconverters) | Registered converters |
+| [`POST /api/converters`](#post-apiconverters) | Register a converter |
+| [`GET /api/converters/{name}/{version}`](#get-apiconvertersnameversion) | One converter with its script |
+| [`GET /api/manifests`](#get-apimanifests) | Manifests: all, of a Blob, or of the file at a path |
+| [`GET /api/manifests/{id}`](#get-apimanifestsid) | One manifest |
+| [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) | A manifest's records, a page at a time, filtered |
 | [`GET /api/files`](#get-apifiles) | The files below a directory, and whether each would resolve |
 | [`POST /api/link-statements`](#post-apilink-statements) | Submit a link statement |
 | [`GET /api/link-statements`](#get-apilink-statements) | Link statements |
@@ -1250,6 +1260,80 @@ records that differ from the stored ones are an
 `extractor_output_conflict` that keeps the first. Identical bytes found
 elsewhere have the same manifest. `filestore rebuild` leaves manifests
 alone: they are evidence, like a Blob's metadata.
+
+#### `GET /api/converters`
+
+Every registered converter, by name and then version (bytewise):
+`{name, version, created_at, op, bytes, manifests}`, where `op` is its
+`register_converter` operation in the [history](#get-apihistory), `bytes`
+the size of its script, and `manifests` the number it has rendered. The
+scripts are left out.
+
+#### `POST /api/converters`
+
+Body: `{"name": string, "version": string, "script": string,
+"request_id": string}`, `request_id` optional
+([retries](#request-ids-and-retries)). Registers `script`, the text of a
+Python script with PEP 723 inline metadata, as converter `name` version
+`version` (DESIGN.md §12.1). Registering runs nothing: neither the
+script nor `uv`. The text is stored and never changes; a changed script
+is a new version. Response: `{"name", "version", "op": "op_…"}`, or
+`{"op": null}` with the name and version when the converter is
+registered with this text already, which changes and logs nothing. A
+semantic operation, `register_converter`, with the change
+`{"entity": {"converter": name, "version": version}, "before": null, "after": {"bytes": B, "lines": L}}`;
+the text is in the converter, which `GET /api/converters/{name}/{version}`
+shows. 400 for a name or version that is not 1 to 64 lowercase ASCII
+letters, digits, `.`, `_`, and `-`, starting with a letter or digit, and
+for a script that is empty or blank or larger than 1 MiB (in UTF-8); 409
+when `name` and `version` are registered with another script.
+
+#### `GET /api/converters/{name}/{version}`
+
+A converter as listed, with `script`, its text. 404 if unknown.
+
+#### `GET /api/manifests`
+
+Query: `blob` (optional, a Blob ID) or `path` (optional, a
+[path](#paths)), not both (400). The [manifests](#manifest) of that Blob,
+or of the content of the current file at `path`, as the location view
+shows it: the Blob the file is `verified`, `modified`, or `plausible` as;
+none while it is unidentified or ruled out (`changed`). Without either,
+every manifest. Newest first, at most 2,000. 404 for an unknown Blob or a
+path with no current occurrence. This is how a tool finds the ID that a
+[link statement](#link-statements) names.
+
+#### `GET /api/manifests/{id}`
+
+A [Manifest](#manifest). 404 if unknown.
+
+#### `GET /api/manifests/{id}/records`
+
+Query, all optional: `offset` (records to skip, default 0), `limit`
+(1 to 1,000, default 100), and filters that a record must pass:
+
+* `path`: a SQLite JSON path (`$.files[0].name`, `$."a key"`,
+  `$.list[#-1]`) that must name an element of the record, a JSON `null`
+  included;
+* `equals` (only with `path`): a JSON value that the element must equal:
+  of the same JSON type, integers and reals counting as different, as do
+  `true` and `1`, and with the same value, strings compared after
+  unescaping, arrays and objects as their minified text. A string needs
+  its quotes: `equals="crab.mp4"`, URL-encoded;
+* `contains`: text that the record's minified JSON must contain, case
+  and all.
+
+| Field | Type | |
+| --- | --- | --- |
+| `manifest` | string | `manifest_…` |
+| `total` | integer | Records that pass the filters. |
+| `offset`, `limit` | integer | As used. |
+| `records` | object[] | By ordinal: `{ordinal, data}`, `data` the record's JSON as stored, its numbers and key order included. |
+
+400 for a `path` that is not a JSON path (checked as SQLite reads one,
+also beyond a step that finds nothing), an `equals` that is not JSON or
+comes without `path`, an `offset` below 0, or a `limit` out of range; 404
+for an unknown manifest.
 
 ### Link statements
 

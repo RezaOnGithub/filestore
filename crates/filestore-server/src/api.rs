@@ -19,7 +19,8 @@ use filestore::scan::{self, Operation, ScanRequest, Target};
 use filestore::semantic::{self, NewRevision};
 use filestore::extract::ExtractorRequest;
 use filestore::links::{self, Submission};
-use filestore::{Error, advise, artifacts, bundles, catalog, ledger, query};
+use filestore::manifest::{self, RecordQuery};
+use filestore::{Error, advise, artifacts, bundles, catalog, converter, ledger, query};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -182,6 +183,9 @@ fn ok<T: serde::Serialize>(v: T) -> ApiResult {
 /// The largest link statement `POST /api/link-statements` takes. Other
 /// bodies keep Axum's 2 MiB; a bundle's statement has a line per file.
 pub const STATEMENT_BODY_LIMIT: usize = 64 << 20;
+/// The largest body `POST /api/converters` takes: a script of up to 1 MiB,
+/// as a JSON string, whose escapes can make it several times longer.
+pub const CONVERTER_BODY_LIMIT: usize = 8 << 20;
 
 /// The API, under `/api`.
 pub fn router(h: Handle) -> Router {
@@ -228,6 +232,14 @@ fn routes(h: Handle) -> Router {
         .route("/link-statements/{id}/dismiss", post(dismiss_check))
         .route("/link-statements/{id}/undo-dismiss", post(undo_dismissal))
         .route("/bundle-checks/{scan}", get(bundle_check))
+        .route(
+            "/converters",
+            get(converters).post(register_converter).layer(DefaultBodyLimit::max(CONVERTER_BODY_LIMIT)),
+        )
+        .route("/converters/{name}/{version}", get(converter_detail))
+        .route("/manifests", get(manifests))
+        .route("/manifests/{id}", get(manifest_detail))
+        .route("/manifests/{id}/records", get(manifest_records))
         .route("/history", get(history))
         .route("/root/adopt", post(adopt_root))
         .route("/settings", get(settings).put(put_settings))
@@ -736,6 +748,63 @@ async fn undo_dismissal(State(h): State<Handle>, ApiPath(id): ApiPath<String>, A
 
 async fn bundle_check(State(h): State<Handle>, ApiPath(scan): ApiPath<i64>) -> ApiResult {
     ok(h.call(move |w| bundles::check_detail(&w.cat.conn, scan)).await?)
+}
+
+async fn converters(State(h): State<Handle>) -> ApiResult {
+    ok(h.call(move |w| converter::list(&w.cat.conn)).await?)
+}
+
+async fn converter_detail(State(h): State<Handle>, ApiPath((name, version)): ApiPath<(String, String)>) -> ApiResult {
+    ok(h.call(move |w| converter::detail(&w.cat.conn, &name, &version)).await?)
+}
+
+#[derive(Deserialize)]
+struct ConverterBody {
+    name: String,
+    version: String,
+    script: String,
+    request_id: Option<String>,
+}
+
+/// Register a converter's script, through the ledger. It runs nothing.
+async fn register_converter(State(h): State<Handle>, ApiJson(b): ApiJson<ConverterBody>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            let payload = json!({"name": b.name, "version": b.version, "script": b.script});
+            let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "register_converter", &payload, |cat| {
+                converter::register(&cat.conn, &b.name, &b.version, &b.script)
+            })?;
+            if fresh && !v["op"].is_null() {
+                w.changed();
+            }
+            Ok(v)
+        })
+        .await?)
+}
+
+#[derive(Deserialize)]
+struct ManifestsQuery {
+    blob: Option<String>,
+    path: Option<String>,
+}
+
+async fn manifests(State(h): State<Handle>, ApiQuery(q): ApiQuery<ManifestsQuery>) -> ApiResult {
+    ok(h.call(move |w| manifest::list(&w.cat.conn, q.blob.as_deref(), q.path.as_deref())).await?)
+}
+
+async fn manifest_detail(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
+    ok(h.call(move |w| manifest::detail(&w.cat.conn, &id)).await?)
+}
+
+/// A page of a manifest's records. Answered as serialized, not through
+/// `ok`, so that each record's JSON reaches the client as stored, numbers
+/// included.
+async fn manifest_records(
+    State(h): State<Handle>,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(q): ApiQuery<RecordQuery>,
+) -> Result<Json<manifest::RecordsPage>, ApiError> {
+    Ok(Json(h.call(move |w| manifest::records(&w.cat.conn, &id, &q)).await?))
 }
 
 async fn history(State(h): State<Handle>) -> ApiResult {
