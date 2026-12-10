@@ -477,8 +477,9 @@ fn a_verify_of_an_unchanged_tree_is_no_newer_evidence() {
 
 #[test]
 fn each_kind_of_change_is_newer_evidence() {
-    // (what is done to the tree, the scan that sees it)
-    let changes: [(&str, fn(&Env)); 4] = [
+    /// What is done to the tree, and the scan that sees it.
+    type Change = (&'static str, fn(&Env));
+    let changes: [Change; 4] = [
         ("an edit, then a plain Check", |e| {
             let mut mp4 = big(1, BIG);
             mp4[0] ^= 1;
