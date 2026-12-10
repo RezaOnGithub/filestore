@@ -1292,7 +1292,10 @@ field was added.
   file detail pane lists the links of the file's Blob, those of a bundle
   that occurs at the file's location first, with that bundle's base and
   state, or "not checked" where it applies on the declaration alone; dimmed,
-  like tags, unless the file is verified. The Blob panel lists the Blob's
+  like tags, unless the file is verified. Browse's *Last check* column
+  shows a comparison with another Blob than the file's own (a bundle's or
+  a request's) muted, as "other Blob: …", with which one in its tooltip:
+  a size mismatch with another Blob says nothing against a verified file. The Blob panel lists the Blob's
   current links by statement. Scans show the bundle a scan names and the
   state it found. History renders the summaries of link statement
   operations from their recorded change (the bundle, its files and base,

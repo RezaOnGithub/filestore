@@ -393,7 +393,9 @@ function DirPane() {
                     ))}
                 </td>
                 <td>{e.verified_at ? <Ago ms={e.verified_at} /> : ""}</td>
-                <td>{e.check ? <span className={`check ck-${e.check.result}`}>{e.check.result.replace("_", " ")}</span> : ""}</td>
+                <td>
+                  <LastCheck e={e} />
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
@@ -416,4 +418,25 @@ function DirPane() {
       {dialog === "bundle" && <DeclareBundleDialog path={nav.path} onClose={() => setDialog(null)} />}
     </section>
   );
+}
+
+/**
+ * The Last check cell. A comparison with another Blob than the one the
+ * file's evidence is about (named by a request or a bundle) says nothing
+ * about that evidence: it is shown muted, and its tooltip says which.
+ */
+function LastCheck({ e }: { e: Entry }) {
+  const c = e.check;
+  if (!c) return null;
+  const result = c.result.replace("_", " ");
+  if (c.blob && e.blob && c.blob !== e.blob)
+    return (
+      <span
+        className="check muted"
+        title={`The latest check compared this file with another Blob, ${c.blob}, which a request or a bundle named, not with ${e.blob}: ${result}. It does not change this file's evidence.`}
+      >
+        other Blob: {result}
+      </span>
+    );
+  return <span className={`check ck-${c.result}`}>{result}</span>;
 }
