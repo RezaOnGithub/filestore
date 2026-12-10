@@ -4,7 +4,7 @@ import { useApi, useApp } from "./state";
 import { LazyArtifactImage } from "./thumbs";
 import type { Entry, LineageView, ProposedRevision, Suggestion } from "./types";
 import { baseName, displayPath, naturalCompare, plural, shortId } from "./util";
-import { BlobLink, ErrorBox, Modal, PathLink } from "./widgets";
+import { BlobLink, ErrorBox, Modal, PathLink, usePending } from "./widgets";
 
 const stem = (name: string) => name.replace(/\.[A-Za-z0-9]{1,5}$/, "");
 
@@ -29,6 +29,7 @@ export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(
     if (!hier && tags.data?.length) setHier(tags.data[0].id);
   }, [tags.data, hier]);
 
+  const { pending, run } = usePending();
   const createHier = async () => {
     try {
       const r = await api.createHierarchy(newHier);
@@ -89,7 +90,7 @@ export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(
           {tags.data?.length === 0 && <div className="muted">No hierarchies yet.</div>}
           <div className="inline-form">
             <input placeholder="New hierarchy, e.g. Topic" value={newHier} onChange={(e) => setNewHier(e.target.value)} />
-            <button disabled={!newHier.trim()} onClick={createHier}>
+            <button disabled={!newHier.trim() || pending} onClick={() => run(createHier)}>
               Create
             </button>
           </div>
@@ -118,7 +119,7 @@ export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(
                     </option>
                   ))}
                 </select>
-                <button disabled={!newTag.trim()} onClick={createTag}>
+                <button disabled={!newTag.trim() || pending} onClick={() => run(createTag)}>
                   Create
                 </button>
               </div>
@@ -128,7 +129,7 @@ export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(
       </div>
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={!hier || tag === undefined} onClick={apply}>
+        <button className="primary" disabled={!hier || tag === undefined || pending} onClick={() => run(apply)}>
           Apply
         </button>
       </div>
@@ -203,6 +204,7 @@ export function ThumbnailOverrideDialog({ blob, onClose }: { blob: string; onClo
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string | null>(null);
   const chosen = pasted.trim() || pick?.blob || null;
+  const { pending, run } = usePending();
   const apply = async () => {
     if (!chosen) return;
     try {
@@ -251,7 +253,7 @@ export function ThumbnailOverrideDialog({ blob, onClose }: { blob: string; onClo
       )}
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={!chosen || chosen === blob} onClick={apply}>
+        <button className="primary" disabled={!chosen || chosen === blob || pending} onClick={() => run(apply)}>
           Use its thumbnail
         </button>
       </div>
@@ -301,6 +303,7 @@ export function LineageDialog({ items, onClose }: { items: Item[]; onClose(): vo
     r.splice(i + d, 0, x);
     setRows(r);
   };
+  const { pending, run } = usePending();
   const submit = async () => {
     try {
       if (mode === "new") {
@@ -407,7 +410,7 @@ export function LineageDialog({ items, onClose }: { items: Item[]; onClose(): vo
       </table>
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={rows.length === 0 || (mode === "new" ? !title.trim() : !lineage)} onClick={submit}>
+        <button className="primary" disabled={rows.length === 0 || (mode === "new" ? !title.trim() : !lineage) || pending} onClick={() => run(submit)}>
           {mode === "new" ? "Create Lineage" : "Add revisions"}
         </button>
       </div>
@@ -424,6 +427,7 @@ export function ReviewDialog({ s, onClose, onDone }: { s: Suggestion; onClose():
   const [title, setTitle] = useState(a.type === "create_lineage" ? a.title : "");
   const [rows, setRows] = useState(proposed.map((r) => ({ ...r, label: r.label ?? stem(baseName(r.path)), include: true })));
 
+  const { pending, run } = usePending();
   const accept = async () => {
     try {
       if (a.type === "create_lineage") {
@@ -509,7 +513,7 @@ export function ReviewDialog({ s, onClose, onDone }: { s: Suggestion; onClose():
       {a.type === "create_lineage" && <p className="muted small">Included revisions form a chain in the order shown (first is earliest).</p>}
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={a.type === "create_lineage" && (rows.filter((r) => r.include).length === 0 || !title.trim())} onClick={accept}>
+        <button className="primary" disabled={(a.type === "create_lineage" && (rows.filter((r) => r.include).length === 0 || !title.trim())) || pending} onClick={() => run(accept)}>
           Accept
         </button>
       </div>

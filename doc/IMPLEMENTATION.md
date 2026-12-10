@@ -1577,6 +1577,9 @@ field was added.
   open the URL that `filestore serve` printed. It keeps polling
   `/api/status`; opening that URL, also in a tab that shows the message,
   recovers.
+* **Submitting.** Every dialog that submits does it once at a time
+  (`usePending`): its button is disabled while the request is pending,
+  and a second click meanwhile does nothing.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
   the catalog" instead of failing.

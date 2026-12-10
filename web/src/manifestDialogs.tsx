@@ -10,7 +10,7 @@ import { PathPicker } from "./dialogs";
 import { useApi, useApp } from "./state";
 import type { Entry, FilesBelow, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
 import { baseName, byNameNewestFirst, displayPath, jsonText, parentPath, plural, shortId } from "./util";
-import { ErrorBox, Loading, Modal, PathLink } from "./widgets";
+import { ErrorBox, Loading, Modal, PathLink, usePending } from "./widgets";
 
 // ----- treat as manifest ------------------------------------------------------
 
@@ -681,6 +681,7 @@ export function LinkRecordDialog({ m, record, onClose }: { m: Manifest; record: 
   const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const what = record != null ? `record ${record}` : "the manifest as a whole";
+  const { pending, run } = usePending();
   const submit = async () => {
     if (!pick) return;
     setError(null);
@@ -731,7 +732,7 @@ export function LinkRecordDialog({ m, record, onClose }: { m: Manifest; record: 
       <ErrorBox error={error} />
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={!pick} onClick={submit}>
+        <button className="primary" disabled={!pick || pending} onClick={() => run(submit)}>
           Link
         </button>
       </div>

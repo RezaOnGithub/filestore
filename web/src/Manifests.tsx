@@ -8,7 +8,7 @@ import { LinkFilesDialog, LinkRecordDialog, RegisterConverterDialog } from "./ma
 import { useApi, useApp } from "./state";
 import type { Manifest, RecordLink, RecordQuery, RecordView, Statement } from "./types";
 import { byNameNewestFirst, displayPath, fmtBytes, plural, shortId } from "./util";
-import { Ago, BlobLink, ErrorBox, JsonValue, LinkTarget, Loading, Modal, PathLink, PrettyJson, Rendering, StatementLink } from "./widgets";
+import { Ago, BlobLink, ErrorBox, JsonValue, LinkTarget, Loading, Modal, PathLink, PrettyJson, Rendering, StatementLink, usePending } from "./widgets";
 
 export function Manifests() {
   const { nav, go } = useApp();
@@ -346,6 +346,7 @@ function StatementLines({ id }: { id: string }) {
 
 function WithdrawDialog({ s, onClose }: { s: Statement; onClose(): void }) {
   const { toast, pollNow } = useApp();
+  const { pending, run } = usePending();
   const withdraw = async () => {
     try {
       await api.withdrawStatement(s.id);
@@ -364,7 +365,7 @@ function WithdrawDialog({ s, onClose }: { s: Statement; onClose(): void }) {
       </p>
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={withdraw}>
+        <button className="primary" disabled={pending} onClick={() => run(withdraw)}>
           Withdraw
         </button>
       </div>

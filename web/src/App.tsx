@@ -12,7 +12,7 @@ import { Tags } from "./Tags";
 import { AppProvider, useApi, useApp, useStatus } from "./state";
 import type { Tab } from "./state";
 import { fmtBytes } from "./util";
-import { Ago, Modal } from "./widgets";
+import { Ago, Modal, usePending } from "./widgets";
 
 export function App() {
   return (
@@ -177,6 +177,7 @@ function RootBanner() {
   const { toast, pollNow } = useApp();
   const { status } = useStatus();
   const [confirm, setConfirm] = useState(false);
+  const adopting = usePending();
   const pending = status?.info?.pending_root_change;
   if (!pending) return null;
   const adopt = async () => {
@@ -206,7 +207,7 @@ function RootBanner() {
           <p className="muted small">This prototype offers no candidate comparison report before adoption (see README).</p>
           <div className="modal-foot">
             <button onClick={() => setConfirm(false)}>Cancel</button>
-            <button className="primary" onClick={adopt}>
+            <button className="primary" disabled={adopting.pending} onClick={() => adopting.run(adopt)}>
               Adopt
             </button>
           </div>

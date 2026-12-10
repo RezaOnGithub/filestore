@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useApp } from "./state";
 import type { Assignment, BundleCheck, Link, Manifest, Status } from "./types";
@@ -95,6 +95,28 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       </div>
     </div>
   );
+}
+
+/**
+ * One submission at a time: `run(f)` does nothing while an earlier one is
+ * pending, and `pending` disables the button that submits, so a double
+ * click submits once.
+ */
+export function usePending(): { pending: boolean; run(f: () => Promise<unknown>): Promise<void> } {
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const run = useCallback(async (f: () => Promise<unknown>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      await f();
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }, []);
+  return { pending, run };
 }
 
 export function ErrorBox({ error }: { error: string | null | undefined }) {

@@ -9,7 +9,7 @@ import { CheckAtDialog } from "./bundleDialogs";
 import { useApi, useApp } from "./state";
 import type { BundleCheck, BundleReport, Statement } from "./types";
 import { OUTCOME_LABEL, displayPath, fmtTime, plural, shortId } from "./util";
-import { Ago, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, ManifestLink, Modal, PathLink, StatementLink } from "./widgets";
+import { Ago, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, ManifestLink, Modal, PathLink, StatementLink, usePending } from "./widgets";
 
 /** A base where a bundle occurs: where it was declared, and where it was checked. */
 export interface BundleBase {
@@ -159,6 +159,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
   const st = useApi(() => api.statement(id), [id], false, version);
   const [dialog, setDialog] = useState<null | "check-at" | "withdraw" | { dismiss: BundleBase }>(null);
   const [allLines, setAllLines] = useState(false);
+  const { pending, run } = usePending();
   if (!st.data) return st.error ? <ErrorBox error={st.error} /> : <Loading what="bundle" />;
   const s = st.data;
   const current = s.status === "current";
@@ -265,7 +266,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
                       </button>
                     )}
                     {b.check?.dismissed && (
-                      <button onClick={() => undo(b)} title="Show the bundle here again">
+                      <button disabled={pending} onClick={() => run(() => undo(b))} title="Show the bundle here again">
                         Undo dismissal
                       </button>
                     )}
@@ -329,7 +330,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
           </p>
           <div className="modal-foot">
             <button onClick={() => setDialog(null)}>Cancel</button>
-            <button className="primary" onClick={() => dismiss(dialog.dismiss)}>
+            <button className="primary" disabled={pending} onClick={() => run(() => dismiss(dialog.dismiss))}>
               Dismiss
             </button>
           </div>
@@ -343,7 +344,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
           </p>
           <div className="modal-foot">
             <button onClick={() => setDialog(null)}>Cancel</button>
-            <button className="primary" onClick={withdraw}>
+            <button className="primary" disabled={pending} onClick={() => run(withdraw)}>
               Withdraw
             </button>
           </div>

@@ -8,7 +8,7 @@ import { ApiError, api } from "./api";
 import { useApi, useApp } from "./state";
 import type { FilesBelow, Statement, StatementFailure, TreeNode } from "./types";
 import { FAILURE_REASON, displayPath, plural, shortId } from "./util";
-import { Ago, ErrorBox, Loading, Modal, StatementLink } from "./widgets";
+import { Ago, ErrorBox, Loading, Modal, StatementLink, usePending } from "./widgets";
 
 /**
  * How the UI identifies itself as the submitter of the statements it makes
@@ -356,6 +356,7 @@ export function CheckAtDialog({ bundle, label, onClose }: { bundle: string; labe
   const { runScan } = useApp();
   const [picked, setPicked] = useState<string | null>(null);
   const [operation, setOperation] = useState<"check" | "verify">("check");
+  const { pending, run: once } = usePending();
   const run = async () => {
     if (picked == null) return;
     await runScan(operation, [{ path: picked, kind: "dir", depth: null }], bundle);
@@ -381,7 +382,7 @@ export function CheckAtDialog({ bundle, label, onClose }: { bundle: string; labe
       </div>
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={picked == null} onClick={run}>
+        <button className="primary" disabled={picked == null || pending} onClick={() => once(run)}>
           {operation === "check" ? "Check" : "Verify"} the bundle here
         </button>
       </div>
