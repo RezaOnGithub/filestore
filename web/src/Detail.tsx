@@ -8,7 +8,7 @@ import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
 import type { Entry } from "./types";
 import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime, plural } from "./util";
-import { Ago, Badge, BlobLink, CheckState, ErrorBox, Loading, ManifestLink, PathLink, Rendering, StatementLink, TagChips, ThumbnailToggle } from "./widgets";
+import { Ago, Badge, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, ManifestLink, PathLink, Rendering, StatementLink, TagChips, ThumbnailToggle } from "./widgets";
 
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
@@ -226,7 +226,7 @@ export function Detail({ path }: { path: string }) {
               .sort((a, b) => Number(b.applies) - Number(a.applies))
               .map((l) => (
                 <li key={`${l.statement}:${l.ordinal}`}>
-                  {l.bundle ? "bundle" : "statement"} <StatementLink id={l.statement} />
+                  {l.bundle ? "bundle" : "statement"} <StatementLink id={l.statement} bundle={l.bundle} manifest={l.manifest} />
                   {l.path && (
                     <>
                       {" "}
@@ -237,6 +237,11 @@ export function Detail({ path }: { path: string }) {
                   <span className="muted small" title={`configuration: ${l.submitter.configuration}`}>
                     by {l.submitter.name} {l.submitter.version}
                   </span>
+                  {l.manifest && (
+                    <div className="small">
+                      <LinkTarget link={l} />
+                    </div>
+                  )}
                   <div className="small">
                     {l.applies && l.bundle_base != null ? (
                       <>

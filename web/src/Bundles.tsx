@@ -9,7 +9,7 @@ import { CheckAtDialog } from "./bundleDialogs";
 import { useApi, useApp } from "./state";
 import type { BundleCheck, BundleReport, Statement } from "./types";
 import { OUTCOME_LABEL, displayPath, fmtTime, plural, shortId } from "./util";
-import { Ago, BlobLink, CheckState, ErrorBox, Loading, Modal, PathLink, StatementLink } from "./widgets";
+import { Ago, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, ManifestLink, Modal, PathLink, StatementLink } from "./widgets";
 
 /** A base where a bundle occurs: where it was declared, and where it was checked. */
 export interface BundleBase {
@@ -188,7 +188,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
   const withdraw = async () => {
     try {
       await api.withdrawStatement(s.id);
-      toast(`Withdrew bundle ${shortId(s.id)}; it stays in history`);
+      toast(`Withdrew ${s.bundle ? "bundle" : "statement"} ${shortId(s.id)}; it stays in history`);
       setDialog(null);
       pollNow();
     } catch (e) {
@@ -199,7 +199,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
   return (
     <div className="detail">
       <h3>
-        Bundle <span className="mono">{shortId(s.id)}</span>
+        {s.bundle ? "Bundle" : "Statement"} <span className="mono">{shortId(s.id)}</span>
       </h3>
       <div className="muted mono small">{s.id}</div>
       <p>
@@ -214,7 +214,13 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
             <b>Superseded</b> by {s.replaced_by && <StatementLink id={s.replaced_by} />}: its links no longer count.
           </>
         )}{" "}
-        Declared <Ago ms={s.created_at} /> by <span title={`configuration: ${s.submitter.configuration}`}>{submitterText(s)}</span>, {plural(s.links, "file")}
+        {s.bundle ? "Declared" : "Recorded"} <Ago ms={s.created_at} /> by <span title={`configuration: ${s.submitter.configuration}`}>{submitterText(s)}</span>, {plural(s.links, s.bundle ? "file" : "link")}
+        {s.manifest && (
+          <>
+            , about manifest <ManifestLink id={s.manifest} />
+          </>
+        )}
+        {!s.bundle && s.base != null ? `, paths relative to ${displayPath(s.base)}` : ""}
         {s.evaluated_seq != null ? `, paths resolved against publication #${s.evaluated_seq}` : ""}
         {s.replaces && (
           <>
@@ -225,61 +231,75 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
       </p>
       {current && (
         <div className="toolbar">
-          <button onClick={() => setDialog("check-at")} title="Check or Verify the bundle at a directory you choose, for example where it was moved">
-            Check at…
-          </button>
+          {s.bundle && (
+            <button onClick={() => setDialog("check-at")} title="Check or Verify the bundle at a directory you choose, for example where it was moved">
+              Check at…
+            </button>
+          )}
           <button onClick={() => setDialog("withdraw")}>Withdraw…</button>
+        </div>
+      )}
+      {s.bundle && (
+        <div className="card">
+          <div className="card-head">
+            <b>Where it occurs</b> <span className="muted">(where it was declared, and where it was checked)</span>
+          </div>
+          {bases.length === 0 && hidden === 0 && <p className="muted">Declared without a base and never checked. Use Check at… to check it at a directory.</p>}
+          {hidden > 0 && <p className="muted small">{plural(hidden, "base whose check was dismissed is", "bases whose checks were dismissed are")} not shown; “show history” lists them.</p>}
+          {bases.map((b) => (
+            <div key={b.base} className="base-row">
+              <div>
+                <DirLink path={b.base} /> <CheckState check={b.check} />
+                {b.declared && <span className="muted small"> · declared here</span>}
+                {current && (
+                  <span className="toolbar inline">
+                    <button onClick={() => runScan("check", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Compare each file with the bundle's Blob: full reads up to 1 MiB, samples above">
+                      Check
+                    </button>
+                    <button onClick={() => runScan("verify", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Read every file of the bundle in full">
+                      Verify
+                    </button>
+                    {b.check && !b.check.dismissed && (b.check.state === "damaged" || b.check.state === "unresolved") && (
+                      <button onClick={() => setDialog({ dismiss: b })} title="Stop showing the bundle here, for a check at the wrong directory or one the bundle left">
+                        Dismiss…
+                      </button>
+                    )}
+                    {b.check?.dismissed && (
+                      <button onClick={() => undo(b)} title="Show the bundle here again">
+                        Undo dismissal
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+              {b.check ? <CheckReport check={b.check} /> : <p className="muted small">Not checked here: no state is claimed until a check of the bundle at this directory.</p>}
+            </div>
+          ))}
         </div>
       )}
       <div className="card">
         <div className="card-head">
-          <b>Where it occurs</b> <span className="muted">(where it was declared, and where it was checked)</span>
-        </div>
-        {bases.length === 0 && hidden === 0 && <p className="muted">Declared without a base and never checked. Use Check at… to check it at a directory.</p>}
-        {hidden > 0 && <p className="muted small">{plural(hidden, "base whose check was dismissed is", "bases whose checks were dismissed are")} not shown; “show history” lists them.</p>}
-        {bases.map((b) => (
-          <div key={b.base} className="base-row">
-            <div>
-              <DirLink path={b.base} /> <CheckState check={b.check} />
-              {b.declared && <span className="muted small"> · declared here</span>}
-              {current && (
-                <span className="toolbar inline">
-                  <button onClick={() => runScan("check", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Compare each file with the bundle's Blob: full reads up to 1 MiB, samples above">
-                    Check
-                  </button>
-                  <button onClick={() => runScan("verify", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Read every file of the bundle in full">
-                    Verify
-                  </button>
-                  {b.check && !b.check.dismissed && (b.check.state === "damaged" || b.check.state === "unresolved") && (
-                    <button onClick={() => setDialog({ dismiss: b })} title="Stop showing the bundle here, for a check at the wrong directory or one the bundle left">
-                      Dismiss…
-                    </button>
-                  )}
-                  {b.check?.dismissed && (
-                    <button onClick={() => undo(b)} title="Show the bundle here again">
-                      Undo dismissal
-                    </button>
-                  )}
-                </span>
-              )}
-            </div>
-            {b.check ? <CheckReport check={b.check} /> : <p className="muted small">Not checked here: no state is claimed until a check of the bundle at this directory.</p>}
-          </div>
-        ))}
-      </div>
-      <div className="card">
-        <div className="card-head">
-          <b>Lines</b> <span className="muted">path → Blob, and the files that hold it where the bundle occurs</span>
+          <b>Lines</b>{" "}
+          <span className="muted">
+            {s.bundle ? "path → Blob" : "Blob"}
+            {s.manifest ? ", the record it names and its value" : ""}
+            {s.bundle ? ", and the files that hold it where the bundle occurs" : ""}
+          </span>
         </div>
         <table className="mini wide">
           <tbody>
             {lines.map((l) => (
               <tr key={l.ordinal}>
-                <td className="small">{l.path}</td>
+                {s.bundle && <td className="small">{l.path}</td>}
                 <td>
                   <BlobLink id={l.blob} />
                 </td>
                 <td className="small muted">{l.role ?? ""}</td>
+                {s.manifest && (
+                  <td className="small">
+                    <LinkTarget link={{ ...l, manifest: s.manifest }} withManifest={false} limit={70} />
+                  </td>
+                )}
                 <td className="small">
                   {l.files.map((f) => (
                     <div key={f}>
@@ -316,10 +336,10 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
         </Modal>
       )}
       {dialog === "withdraw" && (
-        <Modal title={`Withdraw bundle ${shortId(s.id)}?`} onClose={() => setDialog(null)}>
+        <Modal title={`Withdraw ${s.bundle ? "bundle" : "statement"} ${shortId(s.id)}?`} onClose={() => setDialog(null)}>
           <p>
-            Its links stop counting: files no longer show them, and the bundle can no longer be checked. Nothing in the tree changes, and the statement is not deleted: it stays in history
-            with its checks (the History tab, and here with “show history”).
+            Its links stop counting: files no longer show them{s.bundle ? ", and the bundle can no longer be checked" : ""}. Nothing in the tree changes, and the statement is not
+            deleted: it stays in history{s.bundle ? " with its checks (the History tab, and here with “show history”)" : " (the History tab)"}.
           </p>
           <div className="modal-foot">
             <button onClick={() => setDialog(null)}>Cancel</button>

@@ -3,9 +3,9 @@ import { api } from "./api";
 import { LineageDialog, TagDialog, ThumbnailOverrideDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
-import { END_REASON, baseName, displayPath, fmtBytes, fmtTime } from "./util";
+import { END_REASON, baseName, displayPath, fmtBytes, fmtTime, plural } from "./util";
 import type { Status } from "./types";
-import { Ago, Badge, BlobLink, ErrorBox, Loading, PathLink, StatementLink, TagChips } from "./widgets";
+import { Ago, Badge, BlobLink, ErrorBox, LinkTarget, Loading, ManifestLink, PathLink, Rendering, StatementLink, TagChips } from "./widgets";
 import type { Link } from "./types";
 
 const FILTERS: [string, string][] = [
@@ -198,17 +198,39 @@ export function BlobPanel({ id }: { id: string }) {
         <ul className="plain links">
           {[...byStatement].map(([id, ls]) => (
             <li key={id}>
-              {ls[0].bundle ? "bundle" : "statement"} <StatementLink id={id} />{" "}
+              {ls[0].bundle ? "bundle" : "statement"} <StatementLink id={id} bundle={ls[0].bundle} manifest={ls[0].manifest} />{" "}
               <span className="muted small" title={`configuration: ${ls[0].submitter.configuration}`}>
-                {ls[0].base != null ? `declared at ${displayPath(ls[0].base)}, ` : ""}by {ls[0].submitter.name} {ls[0].submitter.version}
+                {ls[0].base != null ? `${ls[0].bundle ? "declared" : "made"} at ${displayPath(ls[0].base)}, ` : ""}by {ls[0].submitter.name} {ls[0].submitter.version}
               </span>
-              <div className="small">
-                {ls.map((l) => `${l.path ?? `line ${l.ordinal + 2}`}${l.role ? ` (${l.role})` : ""}`).join(", ")}
-              </div>
+              {ls.map((l) => (
+                <div key={l.ordinal} className="small">
+                  {l.path ?? `line ${l.ordinal + 2}`}
+                  {l.role ? ` (${l.role})` : ""}
+                  {l.manifest && (
+                    <>
+                      : <LinkTarget link={l} />
+                    </>
+                  )}
+                </div>
+              ))}
             </li>
           ))}
         </ul>
       </div>
+      {d.manifests.length > 0 && (
+        <div className="card">
+          <div className="card-head">
+            <b>Manifests</b> <span className="muted">(this content rendered as JSON records)</span>
+          </div>
+          <ul className="plain">
+            {d.manifests.map((m) => (
+              <li key={m.id}>
+                <ManifestLink id={m.id} /> <Rendering m={m} />, {plural(m.records, "record")} <span className="muted small">made <Ago ms={m.created_at} /> by scan #{m.scan}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="card">
         <div className="card-head">
           <b>Locations</b> <span className="muted">(current first)</span>
