@@ -160,16 +160,19 @@ export function BundleStateBadge({ check }: { check: BundleCheck | null | undefi
   );
 }
 
-/** Marks a check that later scans have seen the bundle's files since. */
+/** Marks a check after which later scans changed what the catalog holds about the bundle's files. */
 export function NewerEvidence() {
   return (
-    <span className="newer" title="A scan published after this check observed or ended a file at one of the bundle's paths here. The check may be out of date: check the bundle again.">
-      newer evidence since
+    <span
+      className="newer"
+      title="A scan published after this check changed what the catalog holds about a file at one of the bundle's paths here: a file appeared or went, or its metadata or content evidence changed. The check may be out of date: check the bundle again."
+    >
+      changed since
     </span>
   );
 }
 
-/** A bundle's latest check at a base: state, when, and whether newer evidence exists. */
+/** A bundle's latest check at a base: state, when, and whether its files changed since. */
 export function CheckState({ check }: { check: BundleCheck | null | undefined }) {
   return (
     <span className="check-state">

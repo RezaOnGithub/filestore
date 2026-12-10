@@ -416,7 +416,7 @@ export interface BundleCheck {
   checked_at: number | null;
   state: BundleState;
   counts: BundleCounts;
-  /** A later publication observed or ended an occurrence at one of the bundle's paths under `base`. */
+  /** A later publication changed what the catalog holds about one of the bundle's paths under `base`. */
   newer_evidence: boolean;
 }
 
