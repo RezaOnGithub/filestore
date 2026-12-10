@@ -1318,6 +1318,10 @@ pub struct ScanDetail {
     /// For a published scan that named a bundle: its check, without the
     /// report.
     pub bundle_check: Option<bundles::CheckSummary>,
+    /// The manifests its reads made, oldest first, at most
+    /// `manifest::OF_SCAN_LIMIT`.
+    pub manifests: Vec<crate::manifest::ManifestView>,
+    pub manifests_total: i64,
 }
 
 pub fn scan_detail(conn: &Connection, id: i64) -> Result<ScanDetail> {
@@ -1354,6 +1358,8 @@ pub fn scan_detail(conn: &Connection, id: i64) -> Result<ScanDetail> {
         diagnostics_total,
         proposal: proposal.and_then(|p| serde_json::from_str(&p).ok()),
         bundle_check: bundles::check_of_scan(conn, id)?,
+        manifests: crate::manifest::of_scan(conn, id)?,
+        manifests_total: conn.query_row("SELECT count(*) FROM manifests WHERE scan_id = ?1", [id], |r| r.get(0))?,
     })
 }
 

@@ -52,6 +52,14 @@ fn a_manifest_is_made_and_read_through_the_api() {
         (&json!("builtin"), &json!("jsonl"), &json!("1"), &json!("{}"), &json!(3), &Value::Null, &json!(["docs/files.jsonl"]))
     );
     let blob = m["blob"].as_str().unwrap().to_owned();
+    // The scan's view lists the manifests it made.
+    assert_eq!((&detail["manifests"][0]["id"], &detail["manifests_total"]), (&json!(mid), &json!(1)));
+    assert_eq!(detail["manifests"].as_array().unwrap().len(), 1);
+    // One that renders nothing lists none, and says why.
+    let failed = scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs/files.jsonl", "kind": "file", "manifests": [{"extractor": "json"}]}]}));
+    let failed = srv.get_json(&format!("/api/scans/{failed}"));
+    assert_eq!((&failed["manifests"], &failed["manifests_total"]), (&json!([]), &json!(0)));
+    assert!(failed["diagnostics"][0]["message"].as_str().unwrap().starts_with("json: no manifest: "), "{failed}");
     assert_eq!(srv.get_json(&format!("/api/manifests?blob={blob}"))[0]["id"], mid);
     assert_eq!(srv.get_json("/api/manifests").as_array().unwrap().len(), 1);
     assert_eq!(srv.get_json(&format!("/api/manifests/{mid}"))["records"], 3);

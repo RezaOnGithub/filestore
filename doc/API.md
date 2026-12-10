@@ -173,7 +173,7 @@ Lists are cut at a fixed length. Only a manifest's
 | `GET /api/search` | 500 | by path |
 | `GET /api/blobs` | 2,000 | newest first |
 | `GET /api/scans` | 500 | newest first |
-| `GET /api/scans/{id}` | 1,000 diagnostics (`diagnostics_total` counts all) | as recorded |
+| `GET /api/scans/{id}` | 1,000 diagnostics (`diagnostics_total` counts all), 1,000 manifests (`manifests_total`) | as recorded |
 | `GET /api/location` | 200 occurrences, 300 events, 20 same-inode paths | newest first |
 | `GET /api/blobs/{id}` | 500 occurrences | current first, then by path |
 | `GET /api/history` | 500 | newest first |
@@ -1046,6 +1046,8 @@ error here: the scan reports it as a `target_unresolved` gap.
 | `diagnostics_total` | integer | |
 | `proposal` | object \| null | For a scan requested by accepting a suggestion: that [Suggestion](#suggestion) as it was accepted. |
 | `bundle_check` | [Bundle check](#bundle-check) \| null | For a published scan that named a `bundle`: its check, without the report. |
+| `manifests` | [Manifest](#manifest)[] | The manifests its reads made, oldest first, at most 1,000: renderings of content that had no manifest under that identity. A rendering that made none says why in a diagnostic (`<extractor>: no manifest: …`). |
+| `manifests_total` | integer | All of them. |
 
 #### `POST /api/scans/{id}/cancel`
 

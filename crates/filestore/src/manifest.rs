@@ -623,6 +623,15 @@ pub fn of_blob(conn: &Connection, blob: i64) -> Result<Vec<ManifestView>> {
 /// Manifests listed at most.
 pub const LIST_LIMIT: i64 = 2000;
 
+/// Manifests a scan's view lists at most.
+pub const OF_SCAN_LIMIT: i64 = 1000;
+
+/// The manifests that scan `scan`'s reads made, oldest first, at most
+/// `OF_SCAN_LIMIT`.
+pub fn of_scan(conn: &Connection, scan: i64) -> Result<Vec<ManifestView>> {
+    views(conn, &format!("m.scan_id = ?1 ORDER BY m.id LIMIT {OF_SCAN_LIMIT}"), &[&scan])
+}
+
 /// Manifests, newest first: every one, those of a Blob (a public ID), or
 /// those of the content of the current file at a path (the text form),
 /// as views of the file show it: verified or plausible. A path with no
