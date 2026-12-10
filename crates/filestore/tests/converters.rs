@@ -309,6 +309,22 @@ fn a_converter_named_json_is_not_the_built_in() {
 }
 
 #[test]
+fn records_of_two_converters_may_differ_in_shape() {
+    let mut e = env();
+    fake_uv(&mut e);
+    add(&e, "lines", "while read -r l; do printf '\"%s\"\\n' \"$l\"; done < /dev/fd/3\n");
+    add(&e, "words", "printf '{\"words\": %s}\\n' \"$(wc -w < /dev/fd/3)\"\n");
+    e.write("list.txt", b"crab one\ncrab two\n");
+    let out = e.verify(vec![file_as(
+        "list.txt",
+        vec![common::converter("lines", "1", json!({})), common::converter("words", "1", json!({}))],
+    )]);
+    assert_eq!(out.summary["counts"]["manifests"], 2);
+    assert_eq!(e.records_at("list.txt", "converter", "lines"), ["\"crab one\"", "\"crab two\""]);
+    assert_eq!(e.records_at("list.txt", "converter", "words"), ["{\"words\":4}"]);
+}
+
+#[test]
 fn a_request_names_a_registered_version() {
     let mut e = env();
     fake_uv(&mut e);
