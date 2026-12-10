@@ -144,7 +144,7 @@ pub struct CheckSummary {
     pub state: String,
     pub counts: Value,
     /// Computed when read, not stored: a publication after this check's
-    /// observed, or ended, an occurrence at one of the bundle's paths under
+    /// changed what the catalog holds about one of the bundle's paths under
     /// the base, so the check may be out of date (`newer_evidence`).
     pub newer_evidence: bool,
 }
@@ -206,43 +206,49 @@ const AT_PATHS: &str = "manifest_links k
     JOIN occurrences o ON o.location_id = l.id
     WHERE k.statement_id = ?1 AND k.relative_path IS NOT NULL";
 
-/// Whether a publication after `seq` observed, or ended, an occurrence at
-/// one of the bundle's paths under `base`, in any epoch. The bundle check
-/// at `seq` may then be out of date; nothing says how. One query.
+/// Whether a publication after `seq` changed what the catalog holds about
+/// one of the bundle's paths under `base`, in any epoch: an occurrence there
+/// began or ended, or its kind, size, timestamps, content state or Blob, the
+/// Blobs ruled out there, or its issue changed (`occurrences.changed_seq`).
+/// A scan that observes the same files and reaches the same conclusions is
+/// not newer evidence. The bundle check at `seq` may then be out of date;
+/// nothing says how. One query.
 pub(crate) fn newer_evidence(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT EXISTS (SELECT 1 FROM {AT_PATHS} AND (o.last_seq > ?3 OR o.ended_seq > ?3))"
+            "SELECT EXISTS (SELECT 1 FROM {AT_PATHS} AND (o.changed_seq > ?3 OR o.ended_seq > ?3))"
         ))?
         .query_row(params![statement, base, seq], |r| r.get(0))?)
 }
 
-/// What a publication after a check saw at one of its bundle's paths.
+/// What changed after a check at one of its bundle's paths.
 pub(crate) struct Seen {
     /// Root-relative.
     pub path: Vec<u8>,
-    /// The newest such occurrence's last observation, and its end.
-    pub last_seq: i64,
+    /// The newest such occurrence: when it began, when what it holds last
+    /// changed, and its end.
+    pub first_seq: i64,
+    pub changed_seq: i64,
     pub ended_seq: Option<i64>,
     pub end_reason: Option<String>,
 }
 
-/// What a publication after `seq` saw at the bundle's paths under `base`,
-/// by path.
+/// What changed after `seq` at the bundle's paths under `base`, by path.
 pub(crate) fn newer_at(conn: &Connection, statement: i64, base: &[u8], seq: i64) -> Result<Vec<Seen>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT l.path, o.last_seq, o.ended_seq, o.end_reason FROM {AT_PATHS}
-           AND (o.last_seq > ?3 OR o.ended_seq > ?3)
+        "SELECT l.path, o.first_seq, o.changed_seq, o.ended_seq, o.end_reason FROM {AT_PATHS}
+           AND (o.changed_seq > ?3 OR o.ended_seq > ?3)
            AND o.id = (SELECT max(o2.id) FROM occurrences o2 WHERE o2.location_id = l.id
-                       AND (o2.last_seq > ?3 OR o2.ended_seq > ?3))
+                       AND (o2.changed_seq > ?3 OR o2.ended_seq > ?3))
          ORDER BY l.path"
     ))?;
     let rows = stmt.query_map(params![statement, base, seq], |r| {
         Ok(Seen {
             path: r.get(0)?,
-            last_seq: r.get(1)?,
-            ended_seq: r.get(2)?,
-            end_reason: r.get(3)?,
+            first_seq: r.get(1)?,
+            changed_seq: r.get(2)?,
+            ended_seq: r.get(3)?,
+            end_reason: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

@@ -99,6 +99,10 @@ fn newer_evidence_since_the_declaration_proposes_a_check() {
     e.scan(Operation::Verify, vec![dir("", None)]);
     let stmt = declare(&e, "c");
     let seq = e.count("SELECT max(publication_seq) FROM scans");
+    // Seeing the files again unchanged is not newer evidence.
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert!(proposed(&e).is_empty());
+    touch_later(&e, "c/crab_meta.xml");
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), stmt.clone())]);
     let s = proposals(&e).pop().unwrap();
@@ -106,9 +110,9 @@ fn newer_evidence_since_the_declaration_proposes_a_check() {
     assert!(s.title.contains(&stmt[..13]) && s.title.contains("at /c") && s.title.contains("since its declaration"), "{}", s.title);
     assert!(s.reason.contains(&format!("publication #{seq}")) && s.reason.contains("by test"), "{}", s.reason);
     let paths: Vec<(&str, &str)> = s.evidence.iter().map(|x| (x.path.as_str(), x.detail.as_str())).collect();
-    let now = format!("observed in publication #{}", seq + 1);
-    assert_eq!(paths, vec![("c/__ia_thumb.jpg", now.as_str()), ("c/crab.mp4", now.as_str()), ("c/crab_meta.xml", now.as_str())]);
-    assert_eq!(s.evidence_total, 3);
+    let now = format!("changed in publication #{}", seq + 2);
+    assert_eq!(paths, vec![("c/crab_meta.xml", now.as_str())], "only the file that changed");
+    assert_eq!(s.evidence_total, 1);
     // The same proposal keeps its ID; accepted, it checks the bundle.
     assert_eq!(proposals(&e).pop().unwrap().id, s.id);
     assert_eq!(accept(&e), "plausibly_intact");
@@ -260,6 +264,7 @@ fn only_current_bundles_are_proposed() {
     crab(&e, "c");
     e.scan(Operation::Verify, vec![dir("", None)]);
     let stmt = declare(&e, "c");
+    touch_later(&e, "c/crab_meta.xml");
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert_eq!(proposed(&e).len(), 1);
     links::withdraw(&e.cat.conn, &stmt).unwrap();
@@ -301,6 +306,7 @@ fn proposing_bundle_checks_writes_nothing_and_runs_nothing() {
     crab(&e, "d");
     e.scan(Operation::Verify, vec![dir("d", None)]);
     declare(&e, "d");
+    touch_later(&e, "d/crab_meta.xml");
     e.scan(Operation::Inventory, vec![dir("d", Some(0))]);
     assert_eq!(proposed(&e).len(), 2, "a Verify at c and a Check at d: {:?}", proposed(&e));
     let scans = e.count("SELECT count(*) FROM scans");
@@ -329,6 +335,7 @@ fn a_bundle_that_names_its_blobs_counts_from_the_publication_before_it() {
         Submission::Rejected(r) => panic!("{}", r.message()),
     };
     assert!(proposed(&e).is_empty(), "the Verify before the declaration is not newer evidence");
+    touch_later(&e, "c/crab_meta.xml");
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), stmt)]);
 }
@@ -349,4 +356,159 @@ fn a_superseded_bundle_is_not_proposed() {
     touch_later(&e, "c/crab_meta.xml");
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), new)], "only the bundle that replaced it");
+}
+
+/// Declare a bundle of `paths` under `base`.
+fn declare_paths(e: &Env, base: &str, paths: &[&str]) -> String {
+    let mut text = format!(
+        "{{\"filestore_links\": 1, \"submitter\": {{\"name\": \"test\", \"version\": \"1\", \"configuration\": \"c\"}}, \"base\": \"{base}\", \"bundle\": true}}"
+    );
+    for p in paths {
+        text.push_str(&format!("\n{{\"path\": \"{p}\"}}"));
+    }
+    match links::submit(&e.cat.conn, &text).unwrap() {
+        Submission::Accepted(a) => a.id,
+        Submission::Rejected(r) => panic!("{}", r.message()),
+    }
+}
+
+/// Accept every bundle proposal, round after round, until none is left;
+/// the number of rounds that had proposals.
+fn settle(e: &Env) -> usize {
+    for round in 0..6 {
+        let props = proposals(e);
+        if props.is_empty() {
+            return round;
+        }
+        for s in props {
+            // Another acceptance this round may have made it stale.
+            if let Ok(r) = advise::accept_scan(&e.cat, &s.id) {
+                scan::run(&e.cat, r.id, &NoHooks).unwrap();
+            }
+        }
+    }
+    panic!("still proposing after 6 rounds: {:?}", proposed(e));
+}
+
+fn newer_at(e: &Env, stmt: &str, base: &str) -> bool {
+    let row: i64 = e.cat.conn.query_row("SELECT id FROM link_statements WHERE public_id = ?1", [stmt], |r| r.get(0)).unwrap();
+    bundles::latest_check_at(&e.cat.conn, row, base.as_bytes()).unwrap().unwrap().newer_evidence
+}
+
+/// x holds a.txt and a file over 1 MiB below x/sub: sampled by a Check.
+fn nested(e: &Env) {
+    e.write("x/a.txt", b"alpha");
+    e.write("x/sub/c.txt", b"charlie");
+    e.write("x/sub/big.bin", &big(7, BIG));
+}
+
+#[test]
+fn nested_bundles_converge() {
+    let e = env();
+    nested(&e);
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let outer = declare_paths(&e, "x", &["a.txt", "sub/c.txt", "sub/big.bin"]);
+    let inner = declare_paths(&e, "x/sub", &["c.txt", "big.bin"]);
+    // A check of one observes the other's files: that is no reason to
+    // check the other.
+    assert_eq!(check(&e, Operation::Check, &outer, "x"), "plausibly_intact");
+    assert_eq!(check(&e, Operation::Check, &inner, "x/sub"), "plausibly_intact");
+    assert_eq!(settle(&e), 0, "nothing changed");
+    // A file of both is touched: each is checked once, and that is all.
+    touch_later(&e, "x/sub/big.bin");
+    e.scan(Operation::Inventory, vec![dir("x", None)]);
+    assert_eq!(proposed(&e).len(), 2);
+    assert!(settle(&e) <= 1, "converges within a round");
+    assert!(!newer_at(&e, &outer, "x") && !newer_at(&e, &inner, "x/sub"));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn two_bundles_at_one_base_converge() {
+    let e = env();
+    nested(&e);
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let one = declare_paths(&e, "x", &["a.txt", "sub/big.bin"]);
+    let two = declare_paths(&e, "x", &["a.txt", "sub/c.txt", "sub/big.bin"]);
+    check(&e, Operation::Check, &one, "x");
+    check(&e, Operation::Verify, &two, "x");
+    assert_eq!(settle(&e), 0);
+    touch_later(&e, "x/sub/big.bin");
+    touch_later(&e, "x/a.txt");
+    e.scan(Operation::Inventory, vec![dir("x", None)]);
+    assert_eq!(proposed(&e).len(), 2);
+    assert!(settle(&e) <= 1);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_root_bundle_with_nested_ones_converges() {
+    let e = env();
+    nested(&e);
+    e.write("top.txt", b"top");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let root = declare_paths(&e, "", &["top.txt", "x/a.txt", "x/sub/c.txt", "x/sub/big.bin"]);
+    let x = declare_paths(&e, "x", &["a.txt", "sub/big.bin"]);
+    let sub = declare_paths(&e, "x/sub", &["c.txt", "big.bin"]);
+    for (stmt, base) in [(&root, ""), (&x, "x"), (&sub, "x/sub")] {
+        check(&e, Operation::Check, stmt, base);
+    }
+    assert_eq!(settle(&e), 0);
+    touch_later(&e, "x/sub/big.bin");
+    e.scan(Operation::Inventory, vec![dir("", None)]);
+    assert_eq!(proposed(&e).len(), 3);
+    assert!(settle(&e) <= 1);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_verify_of_an_unchanged_tree_is_no_newer_evidence() {
+    let e = env();
+    crab(&e, "c");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "c");
+    assert_eq!(check(&e, Operation::Verify, &stmt, "c"), "intact");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    e.scan(Operation::Check, vec![dir("", None)]);
+    e.scan(Operation::Inventory, vec![dir("", None)]);
+    assert!(!newer_at(&e, &stmt, "c"), "every file read, sampled, and listed again, unchanged");
+    assert!(proposed(&e).is_empty());
+}
+
+#[test]
+fn each_kind_of_change_is_newer_evidence() {
+    // (what is done to the tree, the scan that sees it)
+    let changes: [(&str, fn(&Env)); 4] = [
+        ("an edit, then a plain Check", |e| {
+            let mut mp4 = big(1, BIG);
+            mp4[0] ^= 1;
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            fs::write(e.root.join("c/crab.mp4"), &mp4).unwrap();
+            e.scan(Operation::Check, vec![file("c/crab.mp4")]);
+        }),
+        ("a deletion, then an Inventory", |e| {
+            fs::remove_file(e.root.join("c/__ia_thumb.jpg")).unwrap();
+            e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+        }),
+        ("a touch, then an Inventory", |e| {
+            touch_later(e, "c/crab.mp4");
+            e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+        }),
+        ("a chmod, then an Inventory", |e| {
+            fs::set_permissions(e.root.join("c/crab_meta.xml"), fs::Permissions::from_mode(0o600)).unwrap();
+            e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+        }),
+    ];
+    for (what, change) in changes {
+        let e = env();
+        crab(&e, "c");
+        e.scan(Operation::Verify, vec![dir("", None)]);
+        let stmt = declare(&e, "c");
+        assert_eq!(check(&e, Operation::Verify, &stmt, "c"), "intact");
+        change(&e);
+        assert!(newer_at(&e, &stmt, "c"), "{what}");
+        assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), stmt.clone())], "{what}");
+        assert!(settle(&e) <= 1, "{what}");
+        e.assert_rebuild_matches();
+    }
 }

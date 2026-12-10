@@ -612,7 +612,7 @@ The advisors and their heuristics:
 | `lineage-successor` | Create a Lineage or add a revision | A path verified as Blob A and later as Blob B, now verified as B, with no existing revision B after A. At most 50. |
 | `name-sequence` | Create a Lineage | Files in one directory whose names are equal after removing bracketed parts and replacing digit runs with `#`, the stem keeping at least 6 letters. Groups of 2–20 distinct Blobs, none already in a Lineage, ordered by natural sort. At most 100. A heuristic: it also proposes "Part 8 / Part 9"-style series. |
 | `thumbnail-backfill` | Verify, naming the `thumbnail` extractor | Verified files whose content lacks a thumbnail, once thumbnails are in use; the rules follow. The lowest priority of all. |
-| `bundle-checks` | Check or Verify that names a bundle, of one base | A base of a current bundle with newer evidence, or whose latest check is unresolved; the rules follow. After every advisor about files whose content is in doubt, before the thumbnail backfill. |
+| `bundle-checks` | Check or Verify that names a bundle, of one base | A base of a current bundle where its files changed since its latest check, or whose latest check is unresolved; the rules follow. After every advisor about files whose content is in doubt, before the thumbnail backfill. |
 
 The backfill advisor (`thumbnail-backfill`; PLANS.md section 5, step 6)
 follows rules set after the review of the thumbnail backend:
@@ -662,12 +662,17 @@ checks current, under rules the coordinator set:
   (its `base`) or has been checked.
 * **A Check where newer evidence exists.** When a publication after the
   bundle's latest check at the base, or at a declared base never
-  checked, after its declaration, observed or ended a file at one of its
-  paths under the base (`newer_evidence`, 1.17), it proposes a bundle
-  Check of the base. The declaration's publication is the statement's
-  `evaluated_seq`, or, for a statement that named every Blob and so
-  resolved nothing, the last publication of a scan that finished before
-  it was accepted.
+  checked, after its declaration, changed what the catalog holds about
+  one of its paths under the base (`newer_evidence`, 1.17), it proposes
+  a bundle Check of the base. The declaration's publication is the
+  statement's `evaluated_seq`, or, for a statement that named every Blob
+  and so resolved nothing, the last publication of a scan that finished
+  before it was accepted. A scan that sees the files again unchanged, of
+  any kind, is not newer evidence: a routine Verify of a tree proposes
+  no bundle check, and bundles that nest or overlap do not set each
+  other off. (04b's rule counted any later observation of the paths;
+  with nested bundles, each one's check was newer evidence for the other,
+  for ever.)
 * **Else a Verify where the latest check is unresolved.** Some path
   could not be decided: a read failed or was unstable, a location could
   not be confirmed, a directory was not listed usably. A Verify reads
@@ -688,8 +693,8 @@ checks current, under rules the coordinator set:
   and which it then left is the same case, so the rule covers every base
   where nothing of the bundle is.
 * **The suggestion.** One per bundle and base. Its evidence is, for a
-  Check, the paths seen since with the publication that observed them or
-  ended their file, and for a Verify, the unresolved paths with the
+  Check, the paths that changed since, with the publication of the
+  change, of a new file there, or of its end, and for a Verify, the unresolved paths with the
   report's reasons. Priority 5: after the advisors about files whose
   content is in doubt (1 to 4), before the thumbnail backfill (7). Its
   action is a scan whose `bundle` names the statement, with the base as
@@ -944,9 +949,29 @@ ID suffices.
   not published has none. Views show the latest check at each base, by
   publication sequence. Scans that do not name the bundle never update
   it, so every view of a check adds `newer_evidence`, computed when read
-  and never stored: whether a later publication observed, or ended, an
-  occurrence at one of the bundle's paths under the base. It says that
-  the check may be out of date, not what changed.
+  and never stored: whether a later publication changed what the catalog
+  holds about one of the bundle's paths under the base. It says that the
+  check may be out of date, not what changed.
+* **What "changed" means** (DESIGN.md §10: "an expected path of a bundle
+  holds different content"). An occurrence at the path began or ended, or
+  its kind, size, or timestamps, its content state (verified, plausible,
+  changed, unidentified) or Blob, the metadata of the read behind that
+  content evidence (which decides *modified?*), the Blobs ruled out there,
+  or its issue changed. Observing the file again with the same metadata
+  and reaching the same conclusion is no change, whatever the scan; so is
+  recording another comparison (`check_result`), which otherwise would
+  let overlapping bundles that expect different Blobs at one path set
+  each other off. The projection keeps, per occurrence, the publication
+  of its last such change (`occurrences.changed_seq`, set when it begins
+  and when `project.rs` changes one of those columns to another value),
+  and `newer_evidence` is one query, as before: an occurrence at one of
+  the bundle's paths whose `changed_seq` or `ended_seq` follows the
+  check. What the catalog held at the check is thus established from
+  published evidence in publication order, never from times, and
+  `project::rebuild` gives the same column (the snapshot compares it).
+  Re-deriving it at query time from evidence rows instead would mean
+  re-running the content rules of 1.9 per path. A schema change: an
+  older catalog needs a fresh one.
 * **Where a bundle occurs.** §12.2 marks the links of "a bundle that
   occurs at the file's Location" without saying when a bundle occurs at a
   directory. The location view marks a bundle's link when the file sits
@@ -1204,8 +1229,8 @@ field was added.
   shown by its base paths, the short form of its statement ID, and its
   submitter. The list gives each current bundle its bases (where it was
   declared and where it was checked), its number of files, submitter,
-  age, and the latest check at each base: state, age, and "newer
-  evidence since" when `newer_evidence` is set; "not checked" at a
+  age, and the latest check at each base: state, age, and "changed
+  since" when `newer_evidence` is set; "not checked" at a
   declared base never checked. A toggle adds withdrawn and superseded
   statements. The tab counts the current bundles that are damaged where
   last checked, and the list says so in a banner: no scan repairs them,

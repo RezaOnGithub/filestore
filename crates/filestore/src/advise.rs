@@ -790,9 +790,9 @@ fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
 /// Keeps bundle checks current. For each current bundle and each base where
 /// it was declared or checked: a bundle Check where a publication after
 /// its latest check there (or, without one, after its declaration)
-/// observed or ended a file at its paths; else a bundle Verify where that
-/// check is unresolved, unless nothing of the bundle is at the base any
-/// more. IMPLEMENTATION.md 1.11 gives the rules.
+/// changed what the catalog holds about a file at its paths; else a bundle
+/// Verify where that check is unresolved, unless nothing of the bundle is
+/// at the base any more. IMPLEMENTATION.md 1.11 gives the rules.
 fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
     let conn = ctx.conn;
     // Current bundles, each with the publication its declaration follows:
@@ -846,24 +846,25 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
                         path: pathenc::encode(&seen.path),
                         detail: match seen.ended_seq.filter(|e| *e > since) {
                             Some(e) => format!("gone since publication #{e}: {}", ended_why(seen.end_reason.as_deref())),
-                            None => format!("observed in publication #{}", seen.last_seq),
+                            None if seen.first_seq > since => format!("a new file here since publication #{}", seen.first_seq),
+                            None => format!("changed in publication #{}", seen.changed_seq),
                         },
                     })
                     .collect();
                 let reason = match check {
                     Some(_) => format!(
-                        "Scans published after the latest check of this bundle at {at} (publication #{since}) observed or ended files at its paths there, so that check may be out of date. Bundle by {submitter}."
+                        "Scans published after the latest check of this bundle at {at} (publication #{since}) changed what the catalog holds about files at its paths there, so that check may be out of date. Bundle by {submitter}."
                     ),
                     None => format!(
-                        "Scans published after this bundle was declared (publication #{since}) observed or ended files at its paths under {at}, where it was declared and never checked. Bundle by {submitter}."
+                        "Scans published after this bundle was declared (publication #{since}) changed what the catalog holds about files at its paths under {at}, where it was declared and never checked. Bundle by {submitter}."
                     ),
                 };
                 out.push(make(
                     "bundle-checks",
                     priority::BUNDLE_CHECKS,
-                    format!("Check the bundle {short} at {at}: newer evidence since its {}", if check.is_some() { "latest check" } else { "declaration" }),
+                    format!("Check the bundle {short} at {at}: its files changed since its {}", if check.is_some() { "latest check" } else { "declaration" }),
                     &reason,
-                    "Newer evidence says only that a later scan saw the bundle's files there, not that anything changed: an Inventory that found everything as before counts too. A Check samples files over 1 MiB, which then match only plausibly.",
+                    "What changed may be metadata only, a timestamp or a permission: whether the content did is what the Check finds out. A Check samples files over 1 MiB, which then match only plausibly.",
                     &format!("Records the bundle's state at {at} as of now, with the paths that changed or are missing and the files it does not list."),
                     Action::Scan {
                         operation: Operation::Check,

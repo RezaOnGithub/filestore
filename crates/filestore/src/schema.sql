@@ -395,7 +395,13 @@ CREATE TABLE occurrences (
     listing_entries   INTEGER,
     listing_stale     INTEGER NOT NULL DEFAULT 0,
     listing_issue     TEXT,
-    listing_issue_at  INTEGER
+    listing_issue_at  INTEGER,
+    -- The publication that last changed what this occurrence holds: its
+    -- start, its kind, size, or timestamps, its content state or Blob, a
+    -- Blob newly ruled out, or an issue set or cleared. Observing it again
+    -- unchanged, or recording another comparison, does not (newer evidence
+    -- for a bundle check, IMPLEMENTATION.md 1.17).
+    changed_seq       INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX occurrences_current ON occurrences(epoch_id, location_id) WHERE ended_seq IS NULL;
 -- Full (not partial) so foreign-key checks on parent_occ_id can use it.

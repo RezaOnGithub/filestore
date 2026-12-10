@@ -497,7 +497,7 @@ A bundle's state at a base directory, as one scan found it (see
 | `checked_at` | integer \| null | When the scan finished. |
 | `state` | string | A [bundle state](#bundle-states). |
 | `counts` | object | Integers: `expected`, `verified_match`, `sample_match`, `changed`, `missing`, `unresolved` (the expected paths by [outcome](#report-outcomes)), and `added`. |
-| `newer_evidence` | boolean | Computed when the check is read, never stored: true when a publication after `publication_seq` observed an occurrence at one of the bundle's paths under `base`, or ended one there, in any epoch. A later scan has then seen something at the bundle's files, so the check may be out of date; it does not say what changed, or whether anything did (an Inventory that found everything as before sets it too). It does not count what never reached an occurrence there: a read that failed before it observed the file, or a read or listing whose location could not be confirmed at the path (its observations are not attached); nor what a later scan saw at paths the bundle does not list, such as an added file. A newer bundle check at the base is the remedy, and its own `newer_evidence` starts false. |
+| `newer_evidence` | boolean | Computed when the check is read, never stored: true when a publication after `publication_seq` changed what the catalog holds about one of the bundle's paths under `base`, in any epoch: a file's occurrence there began or ended, or its type, size, or timestamps, its [status](#entry-statuses) or Blob, the Blobs ruled out there, or its `issue` changed. A later scan that sees the same files with the same metadata and reaches the same conclusions does not set it, whatever kind of scan it is (a Verify of an unchanged tree, another bundle's check of a shared file). The check may then be out of date; this does not say what changed, and the change may be metadata only (a touch, a `chmod`). It does not count paths the bundle does not list, such as an added file, nor a read or listing whose location could not be confirmed at the path. A newer bundle check at the base is the remedy, and its own `newer_evidence` starts false. |
 
 ## Enumerations
 
@@ -1356,7 +1356,8 @@ published (failed, cancelled before it started) has no check.
 a bundle at each base is in [its statement](#get-apilink-statementsid).
 A scan that does not name the bundle never changes a stored check, even
 when it finds one of its files changed; a check's `newer_evidence` says
-that a later scan has seen the bundle's files since.
+that a later scan changed what the catalog holds about the bundle's
+files since.
 
 #### `GET /api/bundle-checks/{scan}`
 

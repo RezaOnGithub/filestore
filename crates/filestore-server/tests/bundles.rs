@@ -369,6 +369,10 @@ fn a_bundle_check_suggestion_is_accepted_through_the_api() {
     let srv = Server::start(&s);
     scan(&srv, json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}]}));
     let id = declare(&srv)["id"].as_str().unwrap().to_owned();
+    // a.txt touched: what the catalog holds about it changes.
+    let f = std::fs::File::options().write(true).open(s.root.join("docs/a.txt")).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    drop(f);
     scan(&srv, json!({"operation": "inventory", "targets": [{"path": "docs", "kind": "dir", "depth": 0}]}));
     let all = srv.get_json("/api/suggestions");
     let sug = all.as_array().unwrap().iter().find(|s| s["advisor"] == "bundle-checks").unwrap_or_else(|| panic!("{all}"));
@@ -376,7 +380,7 @@ fn a_bundle_check_suggestion_is_accepted_through_the_api() {
         sug["action"],
         json!({"type": "scan", "operation": "check", "targets": [{"path": "docs", "kind": "dir"}], "extractors": [], "bundle": id})
     );
-    assert_eq!(sug["evidence_total"], 2);
+    assert_eq!(sug["evidence"], json!([{"path": "docs/a.txt", "detail": "changed in publication #2"}]));
     // Every other scan suggestion names no bundle.
     assert!(all.as_array().unwrap().iter().filter(|s| s["advisor"] != "bundle-checks" && s["action"]["type"] == "scan").all(|s| s["action"]["bundle"].is_null()));
 

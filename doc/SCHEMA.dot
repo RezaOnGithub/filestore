@@ -268,6 +268,7 @@ digraph filestore_schema {
     <TR><TD PORT="listing_stale" ALIGN="LEFT" CELLPADDING="3">listing_stale <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
     <TR><TD PORT="listing_issue" ALIGN="LEFT" CELLPADDING="3">listing_issue <FONT COLOR="#94A3B8" POINT-SIZE="8">text</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
     <TR><TD PORT="listing_issue_at" ALIGN="LEFT" CELLPADDING="3">listing_issue_at <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT> <FONT COLOR="#94A3B8">?</FONT></TD></TR>
+    <TR><TD PORT="changed_seq" ALIGN="LEFT" CELLPADDING="3">changed_seq <FONT COLOR="#94A3B8" POINT-SIZE="8">integer</FONT></TD></TR>
   </TABLE>>];
   bundle_checks [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" COLOR="#64748B" BGCOLOR="white">
     <TR><TD BGCOLOR="#0E7490" ALIGN="LEFT" CELLPADDING="6"><FONT COLOR="white" POINT-SIZE="12"><B>bundle_checks</B></FONT><BR/><FONT COLOR="#CFFAFE" POINT-SIZE="8">a published scan's check of a bundle at its base · recomputed by rebuild</FONT></TD></TR>

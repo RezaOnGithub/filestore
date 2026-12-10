@@ -93,6 +93,12 @@ fn a_bundle_is_intact_after_verify_and_plausibly_intact_after_check() {
     e.assert_rebuild_matches();
 }
 
+/// Give a file a later modification time.
+fn touch(path: &std::path::Path) {
+    let f = fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+}
+
 fn statement_row(e: &Env, stmt: &str) -> i64 {
     e.cat.conn.query_row("SELECT id FROM link_statements WHERE public_id = ?1", [stmt], |r| r.get(0)).unwrap()
 }
@@ -418,7 +424,11 @@ fn a_check_says_when_newer_evidence_exists_at_its_paths() {
     e.scan(Operation::Inventory, vec![dir("elsewhere", None)]);
     assert!(!newer(&e), "a scan that observed none of the bundle's paths");
 
-    // A plain Inventory of the base observes its files again.
+    // A plain Inventory of the base sees its files again, unchanged: not
+    // newer evidence. A touched file is.
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert!(!newer(&e), "seen again, unchanged");
+    touch(&e.root.join("c/crab_meta.xml"));
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert!(newer(&e));
     assert_eq!(bundles::latest_checks(&e.cat.conn, row).unwrap()[0].state, "intact", "what is stored is unchanged");
@@ -481,6 +491,8 @@ fn newer_evidence_finds_names_that_are_not_utf8_and_bundles_at_the_root() {
         assert_eq!(state(&c), "intact");
         assert!(!c.summary.newer_evidence);
     }
+    touch(&e.root.join("c").join(OsStr::from_bytes(b"caf\xe9.txt")));
+    touch(&e.root.join("top.txt"));
     e.scan(Operation::Inventory, vec![dir("", None)]);
     for (stmt, base) in [(&in_c, b"c".as_slice()), (&at_root, b"".as_slice())] {
         let at = bundles::latest_check_at(&e.cat.conn, statement_row(&e, stmt), base).unwrap().unwrap();

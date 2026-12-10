@@ -287,7 +287,7 @@ pub fn snapshot(conn: &Connection) -> Result<Vec<String>> {
                 o.ended_seq, o.end_reason, o.content, o.content_blob_id, o.content_read_id,
                 o.ev_size, o.verified_blob_id, o.verified_read_id, o.check_result, o.check_blob_id,
                 o.check_read_id, o.prev_blob_id, o.ruled_out, o.issue, o.issue_read_id, o.listing_enum_id,
-                o.listing_seq, o.listing_stale, o.listing_issue
+                o.listing_seq, o.listing_stale, o.listing_issue, o.changed_seq
          FROM occurrences o
          JOIN locations l ON l.id = o.location_id
          LEFT JOIN occurrences po ON po.id = o.parent_occ_id
@@ -409,7 +409,9 @@ impl Projector<'_> {
                 self.conn
                     .prepare_cached(
                         "UPDATE occurrences SET meta_issue = ?2, last_seq = ?3, last_at = ?4,
-                                last_obs_id = ?5 WHERE id = ?1",
+                                last_obs_id = ?5,
+                                changed_seq = CASE WHEN meta_issue IS NOT ?2 THEN ?3 ELSE changed_seq END
+                         WHERE id = ?1",
                     )?
                     .execute(params![c.id, o.error, self.seq, o.observed_at, o.id])?;
                 return Ok(Some(c.id));
@@ -426,7 +428,10 @@ impl Projector<'_> {
                         "UPDATE occurrences SET last_obs_id = ?2, last_seq = ?3, last_at = ?4,
                                 size = ?5, mtime_ns = ?6, ctime_ns = ?7, mode = ?8, boundary = ?9,
                                 meta_issue = NULL,
-                                listing_stale = CASE WHEN ?10 THEN 1 ELSE listing_stale END
+                                listing_stale = CASE WHEN ?10 THEN 1 ELSE listing_stale END,
+                                changed_seq = CASE WHEN size IS NOT ?5 OR mtime_ns IS NOT ?6 OR ctime_ns IS NOT ?7
+                                                        OR meta_issue IS NOT NULL
+                                                   THEN ?3 ELSE changed_seq END
                          WHERE id = ?1",
                     )?
                     .execute(params![
@@ -473,8 +478,8 @@ impl Projector<'_> {
                 "INSERT INTO occurrences
                    (epoch_id, location_id, parent_occ_id, kind, ino, first_obs_id, first_seq, first_at,
                     last_obs_id, last_seq, last_at, size, mtime_ns, ctime_ns, mode, boundary,
-                    meta_issue, prev_blob_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    meta_issue, prev_blob_id, changed_seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?7)",
             )?
             .execute(params![
                 self.epoch_id,
@@ -595,10 +600,15 @@ impl Projector<'_> {
                                 content_read_id = ?3, content_at = ?4, ev_size = ?5, ev_mtime_ns = ?6,
                                 ev_ctime_ns = ?7, verified_blob_id = ?2, verified_read_id = ?3,
                                 verified_at = ?4, issue = NULL, issue_detail = NULL, issue_at = NULL,
-                                issue_read_id = NULL, ruled_out = NULL
+                                issue_read_id = NULL, ruled_out = NULL,
+                                changed_seq = CASE WHEN content != 'verified' OR content_blob_id IS NOT ?2
+                                                        OR ev_size IS NOT ?5 OR ev_mtime_ns IS NOT ?6
+                                                        OR ev_ctime_ns IS NOT ?7 OR ruled_out IS NOT NULL
+                                                        OR issue IS NOT NULL
+                                                   THEN ?8 ELSE changed_seq END
                          WHERE id = ?1",
                     )?
-                    .execute(params![occ_id, r.recognized_blob_id, r.id, r.finished_at, ev.0, ev.1, ev.2])?;
+                    .execute(params![occ_id, r.recognized_blob_id, r.id, r.finished_at, ev.0, ev.1, ev.2, self.seq])?;
             }
             "sample_match" | "sample_mismatch" | "size_mismatch" => {
                 let occ = self.current(r.location_id)?.expect("just attached");
@@ -635,10 +645,14 @@ impl Projector<'_> {
                     self.conn
                         .prepare_cached(
                             "UPDATE occurrences SET content = ?2, content_blob_id = ?3, content_read_id = ?4,
-                                    content_at = ?5, ev_size = ?6, ev_mtime_ns = ?7, ev_ctime_ns = ?8
+                                    content_at = ?5, ev_size = ?6, ev_mtime_ns = ?7, ev_ctime_ns = ?8,
+                                    changed_seq = CASE WHEN content IS NOT ?2 OR content_blob_id IS NOT ?3
+                                                            OR ev_size IS NOT ?6 OR ev_mtime_ns IS NOT ?7
+                                                            OR ev_ctime_ns IS NOT ?8
+                                                       THEN ?9 ELSE changed_seq END
                              WHERE id = ?1",
                         )?
-                        .execute(params![occ_id, content, r.compared_blob_id, r.id, r.finished_at, ev.0, ev.1, ev.2])?;
+                        .execute(params![occ_id, content, r.compared_blob_id, r.id, r.finished_at, ev.0, ev.1, ev.2, self.seq])?;
                     self.set_check(occ_id, r)?;
                 }
             }
@@ -665,8 +679,8 @@ impl Projector<'_> {
         all.push(blob);
         all.sort_unstable();
         self.conn
-            .prepare_cached("UPDATE occurrences SET ruled_out = ?2 WHERE id = ?1")?
-            .execute(params![occ_id, serde_json::to_string(&all)?])?;
+            .prepare_cached("UPDATE occurrences SET ruled_out = ?2, changed_seq = ?3 WHERE id = ?1")?
+            .execute(params![occ_id, serde_json::to_string(&all)?, self.seq])?;
         Ok(())
     }
 
@@ -684,23 +698,25 @@ impl Projector<'_> {
                         issue_read_id = CASE WHEN resolved THEN NULL ELSE issue_read_id END,
                         issue_detail = CASE WHEN resolved THEN NULL ELSE issue_detail END,
                         issue_at = CASE WHEN resolved THEN NULL ELSE issue_at END,
-                        issue = CASE WHEN resolved THEN NULL ELSE issue END
+                        issue = CASE WHEN resolved THEN NULL ELSE issue END,
+                        changed_seq = CASE WHEN resolved THEN ?7 ELSE changed_seq END
                  FROM (SELECT (issue = 'open_failed' OR issue LIKE 'location_%'
                                OR (?6 AND issue = 'unstable')) AS resolved
                        FROM occurrences WHERE id = ?1)
                  WHERE id = ?1",
             )?
-            .execute(params![occ_id, r.content, r.compared_blob_id, r.id, r.finished_at, stable_read])?;
+            .execute(params![occ_id, r.content, r.compared_blob_id, r.id, r.finished_at, stable_read, self.seq])?;
         Ok(())
     }
 
     fn set_issue(&self, occ_id: i64, issue: &str, detail: Option<&str>, r: &ReadRow) -> Result<()> {
         self.conn
             .prepare_cached(
-                "UPDATE occurrences SET issue = ?2, issue_detail = ?3, issue_at = ?4, issue_read_id = ?5
+                "UPDATE occurrences SET issue = ?2, issue_detail = ?3, issue_at = ?4, issue_read_id = ?5,
+                        changed_seq = CASE WHEN issue IS NOT ?2 THEN ?6 ELSE changed_seq END
                  WHERE id = ?1",
             )?
-            .execute(params![occ_id, issue, detail, r.finished_at, r.id])?;
+            .execute(params![occ_id, issue, detail, r.finished_at, r.id, self.seq])?;
         Ok(())
     }
 }
