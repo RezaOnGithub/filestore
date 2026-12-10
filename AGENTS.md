@@ -32,6 +32,7 @@ target/release/filestore serve --catalog .local/cat --root <dir>   # http://127.
 target/release/filestore rebuild --catalog .local/cat              # projection must come out identical
 target/release/filestore scan --catalog .local/cat verify --extractor thumbnail   # also make thumbnails
 target/release/filestore link --catalog .local/cat < statement.jsonl # submit a link statement
+target/release/filestore converter add --catalog .local/cat --name ia-files --version 1 < examples/converters/ia_files.py
 python3 doc/schema_dot.py > doc/SCHEMA.dot                         # after any schema change
 ```
 
@@ -45,8 +46,8 @@ These are the design's guarantees. Each is protected by tests;
 scenarios.
 
 1. **Evidence is append-only and closed.** Rows owned by a scan (observations,
-   enumerations, reads, results, diagnostics, derived metadata) are inserted
-   only while the scan runs. They are never updated or deleted, and listing
+   enumerations, reads, results, diagnostics, derived metadata, manifests and
+   their records) are inserted only while the scan runs. They are never updated or deleted, and listing
    entries cannot be added after the listing's result. Triggers in
    `schema.sql` enforce this. Never weaken them; add triggers for new
    evidence tables.
@@ -80,9 +81,9 @@ scenarios.
    records its provenance atomically with the resulting scan request or
    semantic operation.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
-   revisions, thumbnail overrides, link statements, or bundle check
-   dismissals writes a `semantic_ops` row with before/after values in the
-   same atomic section.
+   revisions, thumbnail overrides, link statements, bundle check
+   dismissals, or converters writes a `semantic_ops` row with before/after
+   values in the same atomic section.
    Revisions' content identity is immutable; identities are tombstoned,
    never deleted. Link statements are immutable except for withdrawal.
 10. **The scanner never modifies the managed tree** and never follows
@@ -145,6 +146,16 @@ scenarios.
   tools report. A run that fails records a diagnostic and an
   `extractor_failures` row (Blob and identity), which the backfill advisor
   reads.
+* **Manifests and converters** (`manifest.rs`, `converter.rs`;
+  IMPLEMENTATION.md 1.18). A file becomes a manifest only because a
+  Verify's file target asks for it (`Target::manifests`). The built-in
+  `json` and `jsonl` render from the bytes the read loop keeps;
+  converters are registered scripts in a namespace of their own, run as
+  seeking extractors with `uv run --script` through `tool::run`, never
+  given a path. Admission is all or nothing, in the read's savepoint, one
+  manifest per Blob and identity, compared by a hash of the records that
+  never leaves the catalog. Tests substitute a script for `uv`
+  (`fake_uv`); the example converter runs with the real one.
   Large outputs are files under `<catalog>/artifacts/<blob id>/`
   (`artifacts.rs`), written before the row that refers to them commits;
   opening a catalog removes files no row refers to. Tests substitute
@@ -162,7 +173,9 @@ scenarios.
   statement and `GET /api/files` (what declaring a directory would
   submit) apply. The `bundle-checks` advisor proposes scans that name a
   bundle (`Action::Scan::bundle`); its rules are in IMPLEMENTATION.md
-  1.11.
+  1.11. A statement may name a manifest; a line's `entry` is checked by
+  `manifest::check_path` and looked up in its record by
+  `manifest::lookup`, and bundle checks never read manifest records.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
   catalog and root under `.local/test-tmp`. Build real trees and run real
   scans. Prefer an integration test over mocking the filesystem. A bug in

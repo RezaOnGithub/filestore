@@ -16,7 +16,10 @@ content. The interface makes the strength of each piece of evidence visible:
 Requirements: Linux 5.6+ (for `openat2`), Rust 1.88+, Node 20+. Thumbnails
 need ImageMagick 7 (`magick`), `pdftoppm` (Poppler), and `ffmpeg` with
 `ffprobe` on the `PATH`; without one of them the formats it handles get
-none, and the rest works.
+none, and the rest works. Converters, which render manifests in formats
+other than JSON, need [`uv`](https://docs.astral.sh/uv/) on the `PATH`,
+and network access the first time each one runs, to install its
+dependencies.
 
 ```sh
 cd web && npm install && npm run build && cd ..
@@ -79,9 +82,12 @@ catalog lock, so it cannot run while the server holds that catalog.
 ```sh
 filestore init    --catalog DIR --root DIR
 filestore scan    --catalog DIR inventory|verify|check [PATH ...] [--depth N] [--extractor NAME[=SETTINGS]]
+                  [--manifest json|jsonl|converter:NAME@VERSION[=CONFIG]]
 filestore suggest --catalog DIR      # print the advisors' suggestions
 filestore rebuild --catalog DIR      # recompute the projection, compare with the incremental one
 filestore link    --catalog DIR < STATEMENT.jsonl   # submit a link statement, e.g. declare a bundle
+filestore converter add  --catalog DIR --name NAME --version VERSION < SCRIPT.py   # register a converter
+filestore converter list --catalog DIR
 ```
 
 `filestore link` reads a link statement (doc/API.md, "Link statements")
@@ -92,6 +98,24 @@ one records nothing, and every failing line is listed, with exit status 1.
 PDF, and audio or video file read, if it has none yet;
 `--extractor 'thumbnail={"size":128}'` chooses another size than 256 pixels.
 Through the API, a Verify request names it in `extractors` (doc/API.md).
+
+`--manifest` (Verify only) makes the files named **manifests**
+(doc/API.md, "Manifests"): their content is rendered as JSON records,
+kept in the catalog and queryable through the API, and link statements
+can then say which records describe which files. `--manifest jsonl` takes
+a JSON Lines file as one record per line, `--manifest json` a JSON
+document as one record. Any other format needs a converter, a Python
+script with PEP 723 inline metadata that reads the file from descriptor 3
+and prints JSON Lines; register it once, then name it:
+
+```sh
+filestore converter add --catalog DIR --name ia-files --version 1 < examples/converters/ia_files.py
+filestore scan --catalog DIR verify mirror/crab/crab_files.xml --manifest converter:ia-files@1
+```
+
+A rendering that fails leaves an ordinary file and says why after the
+counts. `examples/converters/ia_files.py` renders an Archive.org
+`_files.xml`, one record per file.
 
 For UI development, run `npm run dev` in `web/`. It proxies `/api` to a
 server on the default port. The UI keeps the token per origin, and the
@@ -186,9 +210,9 @@ targets, results, gaps, diagnostics, and the accepted proposal it came from.
 | Extractors (§4.2) | `sniff` (format detection) on every full read; `thumbnail` when a Verify names it: ImageMagick, `pdftoppm`, or `ffmpeg` on the open file, stored under `<catalog>/artifacts/`, shown in Browse and the Blob panel, and proposed by an advisor for content without one |
 | Thumbnail override (§11) | ✔; an override to a Blob without a thumbnail is refused (Q18) |
 | Verification horizon (§6.4) | setting plus *overdue* status and advisor; no score |
-| Link statements and bundles (§12.2–12.3) | ✔ without manifests: statements declaring bundles through the API, the UI (from a directory), or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base, a Bundles tab, links shown on files and Blobs, and an advisor that proposes checking a bundle again |
+| Link statements and bundles (§12.2–12.3) | ✔: statements declaring bundles through the API, the UI (from a directory), or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base, a Bundles tab, links shown on files and Blobs, and an advisor that proposes checking a bundle again; statements that name a manifest, with `record` and `entry`, through the API and `filestore link` |
 | A file target's comparison Blob (§6.1) | ✔ |
-| Manifests and converters (§12.1) | ✘ |
+| Manifests and converters (§12.1) | ✔ without a UI: `json` and `jsonl`, converters registered as scripts and run with `uv`, a Verify that marks a file target as a manifest, records read and filtered through the API; the sidecar advisor is not built |
 | Candidate bindings and the restore comparison report (§3.3) | ✘; the classification it needs is built for bundles |
 
 ## Where the prototype departs from the design
@@ -209,7 +233,8 @@ with their effect on use cases and operation. Planned features, in order
   request and session (one session per request, Q15). Root bindings and
   activations are reduced to identity epochs, and adoption appends a new
   epoch. Extractor runs are folded into `derived_metadata` and the scan's
-  recorded policy, and large outputs are files beside the database.
+  recorded policy, and large outputs are files beside the database; a
+  manifest records its identity, kind included, on its own row.
   Assignments live in one `tag_assignments` table. Semantic changes are
   stored as JSON on `semantic_ops`. Occurrences are a materialized
   projection table, not a cache keyed by query. Public IDs are 128 random
@@ -246,6 +271,7 @@ crates/filestore/          synchronous core: catalog, scanner, projection, queri
   tests/                   scanner, projection, advisor, semantic, regression, and known-limitation tests
 crates/filestore-server/   `filestore` binary: CLI, Axum API, single worker thread
 web/                       Vite + React + TypeScript UI (built into web/dist, embedded by release builds)
+examples/converters/       converter scripts: ia_files.py renders an Archive.org file list
 doc/DESIGN.md              the design (proposal); OPEN_QUESTIONS.md and IDEAS.md beside it
 doc/IMPLEMENTATION.md      deviations, edge cases, and design decisions of this prototype
 doc/API.md                 HTTP API reference with curl examples
