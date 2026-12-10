@@ -78,8 +78,8 @@ scenarios.
    and cancellation bypass it, through shared memory.
 8. **Advisors read the catalog only.** They read no file content and write
    nothing (`generating_suggestions_writes_nothing`). Accepting a suggestion
-   records its provenance atomically with the resulting scan request or
-   semantic operation.
+   records its provenance atomically with the resulting scan request,
+   semantic operation, or link statements.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
    revisions, thumbnail overrides, link statements, bundle check
    dismissals, or converters writes a `semantic_ops` row with before/after
@@ -163,7 +163,13 @@ scenarios.
   savepoint, one manifest per Blob and identity, compared by a hash of
   the records that never leaves the catalog. Tests substitute a script
   for `uv` (`fake_uv`); those that run the real one keep their catalogs
-  at fixed paths (`env_named`), so that uv's cache does not grow.
+  at fixed paths (`env_named`), so that uv's cache does not grow. A page
+  of records carries the links that name each record, so a view needs
+  one request per page; `select` gives one element of each record
+  instead. The UI treats files as manifests, shows them in a Manifests
+  tab, and links files to records (`web/src/Manifests.tsx`,
+  `manifestDialogs.tsx`, sharing the Declare dialog's parts in
+  `bundleDialogs.tsx`).
 * **Link statements and bundles** (`links.rs`, `bundles.rs`,
   `report.rs`; IMPLEMENTATION.md 1.17). A statement is accepted or
   rejected whole and resolves paths from the projection only, never the
@@ -176,7 +182,10 @@ scenarios.
   statement and `GET /api/files` (what declaring a directory would
   submit) apply. The `bundle-checks` advisor proposes scans that name a
   bundle (`Action::Scan::bundle`); its rules are in IMPLEMENTATION.md
-  1.11. A statement may name a manifest; a line's `entry` is checked by
+  1.11. The `sidecar-links` advisor proposes link statements
+  (`Action::LinkStatements`): `advise::link` submits them with the
+  acceptance's provenance in one atomic section, and a line that no
+  longer resolves records nothing (409). A statement may name a manifest; a line's `entry` is checked by
   `manifest::check_path` and looked up in its record by
   `manifest::lookup`, and bundle checks never read manifest records.
 * **Tests.** Use the fixture in `tests/common/mod.rs`, which creates a
@@ -185,6 +194,9 @@ scenarios.
   evidence handling gets a regression test in `tests/regressions.rs`.
 * **UI.** Mouse-driven and utilitarian; no component library. Fetch with
   `useApi` (it defers background refreshes while a scan holds the catalog).
+  Views that carry JSON values as stored (records, the values links name)
+  are fetched with `exactly` in `api.ts`, and shown with `jsonText` or
+  `JsonValue`, so that numbers keep their text.
   Send a `request_id` with mutations that go through the ledger (`api.ts`
   does). Show artifacts with `thumbs.tsx`, which fetches them with the
   token: an `<img src="/api/…">` cannot authenticate.

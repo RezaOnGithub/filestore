@@ -634,6 +634,7 @@ The advisors and their heuristics:
 | `name-sequence` | Create a Lineage | Files in one directory whose names are equal after removing bracketed parts and replacing digit runs with `#`, the stem keeping at least 6 letters. Groups of 2–20 distinct Blobs, none already in a Lineage, ordered by natural sort. At most 100. A heuristic: it also proposes "Part 8 / Part 9"-style series. |
 | `thumbnail-backfill` | Verify, naming the `thumbnail` extractor | Verified files whose content lacks a thumbnail, once thumbnails are in use; the rules follow. The lowest priority of all. |
 | `bundle-checks` | Check or Verify that names a bundle, of one base | A base of a current bundle where its files changed since its latest check, or whose latest check is unresolved; the rules follow. After every advisor about files whose content is in doubt, before the thumbnail backfill. |
+| `sidecar-links` | Link statements | A sidecar manifest of one record linked to the one verified file beside it that its name describes; one suggestion per directory, at most 100. The rules follow. With the name sequences, after everything about evidence. |
 
 The backfill advisor (`thumbnail-backfill`; PLANS.md section 5, step 6)
 follows rules set after the review of the thumbnail backend:
@@ -730,6 +731,57 @@ checks current, under rules the coordinator set:
   its one directory target of unlimited depth; `bundle` is part of the
   action and so of the ID, as `extractors` are, and acceptance queues
   the scan with it, in the savepoint that records the provenance.
+
+The sidecar advisor (`sidecar-links`; PLANS.md section 3)
+proposes linking a manifest to the file beside it that it describes,
+under rules the coordinator set:
+
+* **Candidates.** A manifest M whose Blob is held by a current, verified
+  file at `dir/m` (verified, and no failed last read), and a current,
+  verified regular file `dir/f` in the same directory, `f` ≠ `m`, where
+  `f`'s name without its last extension, or `f`'s whole name, equals
+  `m`'s name without its last extension or is a prefix of it that ends
+  at a dot: `x.json`, `x.info.json`, and `x.mp4.json` each describe
+  `x.mp4`; `x.json` does not describe `xy.mp4`. Names compare as bytes,
+  case and all. Two readings of the rules: `m` must have an extension
+  (the part after its last dot, which is not its first byte), and a
+  file whose Blob has any manifest is "itself a manifest" and so never
+  the described file: of two sidecars of one stem, `x.json` and
+  `x.info.json`, each describes `x.mp4` once both are manifests, and
+  while `x.json` is no manifest, `x.info.json` describes two files and
+  nothing is proposed.
+* **Only where the answer is unambiguous and new.** Exactly one `f`
+  qualifies for `m`; a `path` line naming `f` resolves now (the rules of
+  1.17, so that what is proposed is what a statement accepts); and no
+  current statement naming M links `f`'s Blob already, with any line
+  (a record, an entry, or the manifest as a whole). Only a manifest of
+  exactly one record is proposed: the link is to the manifest as a
+  whole, which for one record is unambiguous. **Nothing for a manifest of
+  more than one record** (or of none): a sidecar that lists several
+  things describes them record by record, and which record names `f` is
+  not a question a file name answers; *Link files…* in the UI and
+  *Link a file…* on a record do that.
+* **The action** is `link_statements`: one statement per manifest and
+  file, not a bundle, `base` the directory, one `path` line without
+  `record` or `entry`; the submitter is the advisor, `sidecar-links`
+  and `ADVISOR_VERSION`, with its rule in words as the configuration.
+  One suggestion per directory covers all its pairs, the evidence an
+  item per pair (the described file, and its sidecar), capped as usual.
+  The action names each manifest, base, sidecar, file, and the file's
+  Blob, so the suggestion's ID changes when the file's content does.
+* **Acceptance** (`advise::accept`, `POST /api/suggestions/{id}/accept`)
+  recomputes the suggestions and requires the same ID, as for any
+  suggestion, then submits every statement through `links::submit` in
+  one atomic section with the provenance of the acceptance, each
+  statement's operation naming it. If a line no longer resolves, nothing
+  is recorded, the provenance included, and the acceptance fails as a
+  stale suggestion (409) with each statement's reasons.
+* **Convergence.** Accepted, each pair is linked by a current statement
+  naming its manifest, so it is not proposed again; withdrawing the
+  statement makes the pair eligible again, with the same suggestion ID.
+* Priority 6, that of the name sequences: after everything about
+  evidence and bundle checks, before the thumbnail backfill. It reads the
+  catalog only and runs nothing.
 
 ### 1.12 Command acceptance (§10.1) — Simplified
 
@@ -950,7 +1002,7 @@ ID suffices.
   rule that fails gives the reason. A resolved link records the verifying
   read and the occurrence's latest observation (`last_obs_id`), the one
   that rule compares and so the one that showed the file unchanged;
-  PLANS.md named the verifying read's opened observation, which is the
+  the plan named the verifying read's opened observation, which is the
   same until a later scan observes the file again. The statement records
   the latest publication as `evaluated_seq` when a path was resolved,
   and none when every line named its Blob. `links::files_below`
@@ -1064,7 +1116,7 @@ ID suffices.
 * **What a link names, in views.** A link in Blob detail, the location
   view, and a statement's detail carries its manifest, `record`, and
   `entry`, and the JSON value it names: the entry's, or without an entry
-  the whole record's (an extension: PLANS.md named the entry only, and a
+  the whole record's (an extension: the plan named the entry only, and a
   record-only link names its record), when its text is at most 4 KiB
   (`manifest::VALUE_LIMIT`), else `value_omitted`. A container whose
   stored form exceeds 8 KiB is not rendered to find out. A link to the
@@ -1110,7 +1162,7 @@ below are where they left room.
   or `converter`), `name`, `version`, and the canonical `config`, unique
   per Blob; a converter's manifest also has `converter_id`, which a
   trigger checks against its name and version. The built-ins' version is
-  `1`, and they take no configuration (`{}`). PLANS.md's table had no
+  `1`, and they take no configuration (`{}`). The planned table had no
   `kind`: with it, a converter called `json` is another identity.
 * **Records** (decision 4). A record is one JSON value, parsed strictly
   by serde_json (no comments, trailing commas, `NaN`, unquoted keys).
@@ -1237,7 +1289,18 @@ below are where they left room.
   comparison would take integers beyond 64 bits as floating point; reals
   as floating point), and by a substring of the record's minified text. Blob detail and the location
   view list their content's manifests. Records are not indexed by path;
-  a filter reads every record of the manifest.
+  a filter reads every record of the manifest. A page gives each record
+  the current links that name it (its first 100, by statement and line,
+  with the current paths of each link's Blob), and the links to the
+  manifest as a whole, so that a view of a page of records needs one
+  request, not one per record; a line names a record by `record`, or in
+  a manifest of one record by `entry` alone. With `select`, a JSON path,
+  a page gives instead the element at that path of each record (and
+  whether there is one): what the UI's *Link files…* reads of every
+  record, evaluated by SQLite as statements and filters are, so that the
+  browser needs no second implementation of SQLite's path syntax.
+  `GET /api/link-statements?manifest=` lists the statements that name a
+  manifest, and a scan's view the manifests its reads made.
 * **Privacy.** A manifest's records are a copy of the file, checksums it
   lists included (an Archive.org file list has MD5 and SHA-1 values);
   that is file content, which §12.1 puts inside the catalog, not a
@@ -1245,8 +1308,10 @@ below are where they left room.
   never a path, a name, or a Blob ID; the content digest only selects
   the Blob whose manifest is looked for.
 * **Omitted:** retracting a manifest or a run, removing a converter,
-  indexes on JSON paths, running a converter outside a scan, the UI
-  (PLANS.md section 3 item 6), and the sidecar advisor of item 8.
+  indexes on JSON paths, running a converter outside a scan, and an
+  advisor that proposes making files manifests (every `*.info.json`
+  beside a video, say): a file becomes a manifest only because a user
+  asks.
 
 **Impact.** A Verify can turn any file into queryable records, with the
 same evidence rules as any extractor output, and statements can then say
@@ -1549,6 +1614,81 @@ field was added.
   panel say from which Blob an overriding thumbnail comes, and History
   lists both operations like the others.
 
+* **Treating files as manifests** (`web/src/manifestDialogs.tsx`).
+  *Treat as manifest…*, in the Browse detail pane for a file and in the
+  selection bar for a selection of present files, chooses `json`,
+  `jsonl`, or a registered converter (by name, the newest version first)
+  and, for a converter, a configuration: JSON object text, checked in the
+  browser before it is sent. It submits one Verify with a file target per
+  file, naming the rendering, and opens the scan. The scan's view lists
+  the renderings asked for, the manifests made, and each rendering that
+  made none with its diagnostic, the converter's last lines of standard
+  error in monospace. A scan that made nothing and failed nothing says
+  that the content may have had its manifests already: a rendering
+  stores nothing new, and the scan has no record of it.
+* **Manifests tab** (`web/src/Manifests.tsx`). A narrow list of
+  manifests (2,000, newest first): a current path of the file or the
+  Blob, the rendering (a converter marked ⚙ and linked to its script),
+  a configuration other than `{}`, records, and age; and the selected
+  manifest beside it. Its view gives the statements that name it (with
+  their lines on demand and *withdraw…*), the files linked to the
+  manifest as a whole, and its records: 100 to a page, each on one line
+  cut at 240 characters, a click away from being pretty-printed (cut at
+  256 KiB), with the files or Blobs linked to it beneath, all from one
+  request per page. The filters are the API's; a refused one shows the
+  server's message beside the fields and no stale page. The address can
+  name a record (its page opens with it shown) and a statement. The
+  Converters section lists converters and shows a script read-only, in
+  monospace with line numbers (a CSS counter, so copying takes the code
+  only), and registers one from pasted text or a chosen file; a 409 says
+  to choose a new version.
+* **Linking files to records** (`LinkFilesDialog`). DESIGN.md §12.4's
+  last step, in general. A base directory (by default that of the
+  manifest's file; the *Check at…* picker changes it) and the JSON path
+  at which each record names its file relative to the base (the
+  string-valued top-level keys of the first 20 records are offered,
+  `$.name` first; any path can be typed). The dialog reads the value at
+  the path of every record (`select`, 1,000 a page) and `GET /api/files`
+  for the base, and previews: records that name a file that resolves; a
+  file that would not (with the reasons, and a Verify of the base offered
+  first: nothing is submitted while one would not); no file present; no
+  safe relative path (not a string, empty, absolute, an empty, `.`, or
+  `..` component, a NUL, or not valid Unicode: such a value is listed,
+  never normalized into a path); and the files below the base that no
+  record names. A record's string is compared with the files in the
+  API's text form (`%` written `%25`). Two records that name one file
+  are both linked. Without the bundle box, one statement names the
+  manifest with a `path` and `record` line per matched record. With it,
+  the statement is a bundle of every file below the base, `record` on the
+  lines that matched: a bundle has one line per path, so a file named by
+  several records is linked to the first of them there, and the dialog
+  says so (a gap in the brief, which asked for both). With exactly one
+  current bundle declared at the base that names no manifest, it offers
+  to replace it, checked by default; the Declare dialog's rules for
+  unlisted directories and for waiting for the bundles declared there
+  apply, through the parts the two dialogs share (`bundleDialogs.tsx`).
+  The UI is the submitter, its configuration naming the path and whether
+  it declared a bundle. *Link a file…* on a record submits a one-line
+  statement: a verified file picked by path, the record, and optionally
+  an entry and a role.
+* **What links name, where links show.** The file pane, the Blob panel,
+  and a statement's lines in the Bundles tab give each link's manifest,
+  record, entry, and value, compact and expandable, or that the value was
+  left out, with a link to the record's page. The file pane and Blob
+  panel list the content's manifests. The Bundles tab's panel serves a
+  statement that is no bundle too (no bases, no checks), and a link to
+  such a statement opens it with its manifest in the Manifests tab.
+* **JSON values as stored.** Views that carry records or the values
+  links name are parsed so that a number JavaScript would change (an
+  integer beyond 2^53, `1.50`) keeps its text, where the browser gives a
+  `JSON.parse` reviver the source text (Chromium, recent Firefox and
+  Safari); elsewhere numbers show as JavaScript reads them. Key order is
+  JavaScript's: an object's integer-like keys (`"10"`) come first, and of
+  duplicate keys the last is shown; the API keeps both as stored.
+* **Sidecar suggestions.** A `link_statements` suggestion is listed with
+  the semantic proposals, with its pairs (sidecar and manifest, the file,
+  its Blob) and *Accept: link N files*, which submits them.
+
 ### 3.5 Testing approach
 
 * **Real filesystem.** Integration tests run real scans over trees created
@@ -1578,7 +1718,12 @@ field was added.
   `uv`, skipping, conflicts, a converter named `json`, an unstable read,
   admission whatever the location check finds) and the example converter
   through the real `uv`, skipped, saying so, without it; and
-  `tests/manifest_links.rs` statements that name a manifest, rule by rule.
+  `tests/manifest_links.rs` statements that name a manifest, rule by
+  rule, and the links a page of records gives; `tests/sidecar_advisor.rs`
+  the sidecar advisor rule by rule (each name pattern, near misses,
+  ambiguity, record counts, unverified files, an existing link,
+  withdrawal, acceptance with provenance and convergence, a stale
+  acceptance, writing nothing, priority, the evidence cap).
   The tests that run the real `uv`, here and in the server's tests, keep
   their catalogs at fixed paths under `.local/test-tmp/` (`env_named`,
   `scratch_named`): uv keeps a script's environment by the script's path,
@@ -1601,10 +1746,10 @@ field was added.
   route, the backfill suggestion, and the override routes), `bundles.rs`
   statements, bundle checks, links, the files below a directory, and
   the bundle advisor's suggestion through the API and `filestore link`,
-  `manifests.rs` manifests, records, converters, and statements about a
-  manifest through the API and the CLI (the example converter with the
-  real `uv` when it is installed), and `web.rs` serving the UI with
-  `--web`.
+  `manifests.rs` manifests, records (with their links, and `select`),
+  converters, statements about a manifest, and the sidecar suggestion
+  through the API and the CLI (the example converter with the real `uv`
+  when it is installed), and `web.rs` serving the UI with `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption; then thumbnails:
@@ -1621,8 +1766,22 @@ field was added.
   review, a check at the wrong directory dismissed and shown with the
   history toggle, a directory below that cannot be listed (a warning,
   declared without it), and declaring again where a bundle is
-  (replacing it). Those scripts are scratch and not part of the
-  repository.
+  (replacing it); then manifests, on the `mirror/crab` item with its
+  real `crab_files.xml`, a directory of sidecars, and a JSON Lines file
+  of 3,500 records: registering `examples/converters/ia_files.py` from a
+  file and reading its script back, a registration refused with 409,
+  *Treat as manifest…* on the file list with the converter and on a
+  selection of sidecars with `json`, a configuration refused in the
+  browser, a converter that exits with status 3 and its standard error
+  in the scan's view, the Manifests tab (paging through 3,500 records,
+  each filter, a bad path), *Link files…* with `$.name` with and without
+  the bundle box (replacing the bundle declared without a manifest, then
+  a check, intact), a file that would not resolve, the links and values
+  in the file pane, the Blob panel, and the Bundles tab, a link to its
+  record, a file linked by hand (an entry that names nothing rejected),
+  the sidecar suggestion accepted and not offered again, and a
+  withdrawal that makes it eligible again. Those scripts are scratch and
+  not part of the repository.
 
 ---
 
@@ -1646,7 +1805,8 @@ field was added.
 | uv environments of converters | one per catalog and converter version, under `$UV_CACHE_DIR/environments-v2/` (`~/.cache/uv/…`), named after the converter; Filestore never removes them, and removing them is safe | uv |
 | Records inserted per statement | 100 | `manifest.rs` |
 | A link's value in views | 4 KiB of JSON text; containers over 8 KiB stored are not rendered; per response the first 1,000 links that name a record or an entry, until 256 KiB | `manifest::VALUE_LIMIT`, `VALUES_PER_RESPONSE`, `VALUE_BYTES_PER_RESPONSE` |
-| Manifest records | pages of 100 by default, at most 1,000 | `manifest::RECORDS_DEFAULT`, `RECORDS_LIMIT` |
+| Manifest records | pages of 100 by default, at most 1,000; 100 links listed per record and to the manifest as a whole; 1,000 manifests in a scan's view | `manifest::RECORDS_DEFAULT`, `RECORDS_LIMIT`, `links::RECORD_LINKS_LIMIT`, `manifest::OF_SCAN_LIMIT` |
+| The UI's manifest views | pages of 100 records, each line cut at 240 characters, pretty-printed JSON cut at 256 KiB; *Link files…* reads 1,000 values a request | `web/src/Manifests.tsx`, `widgets.tsx`, `manifestDialogs.tsx` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
 | Files below a directory | 100,000 (a request may ask for fewer); 1,000 incomplete directories | `links::FILES_LIMIT`, `INCOMPLETE_LIMIT` |
@@ -1654,6 +1814,7 @@ field was added.
 | API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries; 2,000 manifests | `api.rs`; `manifest::LIST_LIMIT` |
 | Suggestion evidence | 200 items per suggestion (total count reported) | `advise::EVIDENCE_LIMIT` |
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
+| Sidecar proposals | 100 directories, each with all its pairs | `advise.rs` |
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
 | Request body | 2 MiB at most (Axum's default); a converter 8 MiB; a link statement 64 MiB | `axum::extract::DefaultBodyLimit`, `CONVERTER_BODY_LIMIT` and `STATEMENT_BODY_LIMIT` in `filestore-server/src/api.rs` |

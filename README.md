@@ -100,9 +100,10 @@ PDF, and audio or video file read, if it has none yet;
 Through the API, a Verify request names it in `extractors` (doc/API.md).
 
 `--manifest` (Verify only) makes the files named **manifests**
-(doc/API.md, "Manifests"): their content is rendered as JSON records,
-kept in the catalog and queryable through the API, and link statements
-can then say which records describe which files. `--manifest jsonl` takes
+(doc/API.md, "Manifests"), as *Treat as manifest…* does in the UI: their
+content is rendered as JSON records, kept in the catalog and queryable
+through the API and the Manifests tab, and link statements can then say
+which records describe which files. `--manifest jsonl` takes
 a JSON Lines file as one record per line, `--manifest json` a JSON
 document as one record. Any other format needs a converter, a Python
 script with PEP 723 inline metadata that reads the file from descriptor 3
@@ -193,7 +194,30 @@ instead of the embedded copy.
    counted on the tab. A check made at the wrong directory can be
    dismissed there (**Dismiss…**), and undone. **Withdraw…** ends a
    bundle; it stays in history.
-9. **Restore.** Replace the root directory with a copy (for example
+9. **Manifests: an Archive.org item** (DESIGN.md §12.4). Put an item
+   downloaded from Archive.org, such as `mirror/crab` with its
+   `crab_files.xml`, under the root, Verify it, and **Declare bundle…**
+   to freeze its layout right away. Register the example converter:
+   **Manifests → Converters → Register converter…**, name `ia-files`,
+   version `2`, and the file `examples/converters/ia_files.py`; its script
+   is shown with line numbers. Select `crab_files.xml` in Browse and
+   choose **Treat as manifest…** with `ia-files 2`: a Verify renders the
+   file list as one record per file (the first run installs the
+   converter's dependencies), and the scan's view shows the manifest it
+   made, or why the converter failed, with the end of its standard error.
+   In **Manifests**, page through the records, filter them by a JSON
+   path (`$.source` equal to `"derivative"`) or by text, and open one
+   pretty-printed. **Link files…** takes `$.name` as each record's path
+   relative to the item's directory and previews which records name a
+   file that resolves; tick *Declare the layout as a bundle too*, and the
+   new bundle names the manifest and replaces the one declared before.
+   Each file's pane, its Blob, and the bundle's lines now show the
+   record that describes it. Sidecars work the same way with the built-in
+   `json` and `jsonl`: select `a.info.json`, `b.json`, … in Browse and
+   **Treat as manifests…** with `json`; then a suggestion proposes
+   linking each sidecar to the file beside it (`a.mp4`, `b.mp4`), and
+   **Accept** records one statement each.
+10. **Restore.** Replace the root directory with a copy (for example
    `mv root root.old && cp -a root.old root`). The next scan fails with
    *root replaced* rather than reporting everything deleted. **Review
    adoption…** starts a new identity epoch. **Check** then recovers content
@@ -224,17 +248,17 @@ targets, results, gaps, diagnostics, and the accepted proposal it came from.
 | Extractors (§4.2) | `sniff` (format detection) on every full read; `thumbnail` when a Verify names it: ImageMagick, `pdftoppm`, or `ffmpeg` on the open file, stored under `<catalog>/artifacts/`, shown in Browse and the Blob panel, and proposed by an advisor for content without one |
 | Thumbnail override (§11) | ✔; an override to a Blob without a thumbnail is refused (Q18) |
 | Verification horizon (§6.4) | setting plus *overdue* status and advisor; no score |
-| Link statements and bundles (§12.2–12.3) | ✔: statements declaring bundles through the API, the UI (from a directory), or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base, a Bundles tab, links shown on files and Blobs, and an advisor that proposes checking a bundle again; statements that name a manifest, with `record` and `entry`, through the API and `filestore link` |
+| Link statements and bundles (§12.2–12.3) | ✔: statements declaring bundles through the API, the UI (from a directory), or `filestore link`, path resolution from verified evidence, replacement and withdrawal, bundle checks (*intact*, *plausibly intact*, *damaged*, *unresolved*) at any base, a Bundles tab, links shown on files and Blobs, and an advisor that proposes checking a bundle again; statements that name a manifest, with `record` and `entry`, through the API, `filestore link`, and the UI (a manifest's records linked to the files they name, or one file to a record), with each link's record and value shown |
 | A file target's comparison Blob (§6.1) | ✔ |
-| Manifests and converters (§12.1) | ✔ without a UI: `json` and `jsonl`, converters registered as scripts and run with `uv`, a Verify that marks a file target as a manifest, records read and filtered through the API; the sidecar advisor is not built |
+| Manifests and converters (§12.1) | ✔: `json` and `jsonl`, converters registered as scripts and run with `uv`, a Verify that marks a file target as a manifest (*Treat as manifest…* in the UI), records read and filtered through the API and a Manifests tab, files linked to records from the UI (*Link files…*), and an advisor that links sidecars to the files beside them |
 | Candidate bindings and the restore comparison report (§3.3) | ✘; the classification it needs is built for bundles |
 
 ## Where the prototype departs from the design
 
 The summary below is expanded in [doc/IMPLEMENTATION.md](doc/IMPLEMENTATION.md),
 which covers every deviation and the edge cases the design does not address,
-with their effect on use cases and operation. Planned features, in order
-(manifests, then tag search), and the recipe for new extractors are in
+with their effect on use cases and operation. Planned features (tag search
+and the restore report) and the recipe for new extractors are in
 [doc/PLANS.md](doc/PLANS.md).
 
 * **Sampling (§6.3).** Instead of a logarithmic byte budget with Floyd
@@ -289,7 +313,7 @@ examples/converters/       converter scripts: ia_files.py renders an Archive.org
 doc/DESIGN.md              the design (proposal); OPEN_QUESTIONS.md and IDEAS.md beside it
 doc/IMPLEMENTATION.md      deviations, edge cases, and design decisions of this prototype
 doc/API.md                 HTTP API reference with curl examples
-doc/PLANS.md               scope, ordered plans (manifests to tag search); extractor recipe
+doc/PLANS.md               scope, ordered plans (what is done, then tag search); extractor recipe
 doc/SCHEMA.dot             implemented schema, generated by doc/schema_dot.py
 AGENTS.md                  guidance for coding agents: commands, invariants, conventions
 ```

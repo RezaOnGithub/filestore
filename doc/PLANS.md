@@ -30,10 +30,10 @@ The prototype has these limits by intent. They are not gaps to close:
 2. **Bundles** (done, but for one advisor; §12.2, §12.3; Q13, Q14), with
    the link statements they are declared by. A bundle's manifest is
    optional, so bundles came before manifests. The advisor that proposes
-   a thumbnail override from a link's role is deferred until manifests.
-3. **Manifests and converters** (§12.1; Q12, Q17), then link statements
-   that name a manifest (the backend is done: items 1–5, 7, and the
-   submission of item 8; the UI and the sidecar advisor remain).
+   a thumbnail override from a link's role is deferred; the owner prefers
+   to revisit it as a display rule.
+3. **Manifests and converters** (done; §12.1; Q12, Q17), with link
+   statements that name a manifest, their UI, and the sidecar advisor.
 4. **Later:** tag browsing and search, and the restore comparison report.
 
 Section 5 is the recipe for adding an extractor. Each step that adds
@@ -95,108 +95,37 @@ One item remains:
 1. **A thumbnail override from a link's `role`.** §10 and §12.4 suggest
    an advisor that reads a link whose `role` is `thumbnail` and proposes
    showing that image as the thumbnail of a linked file; accepting sets a
-   thumbnail override (§11, Q18). It is deferred until manifests exist
-   (step 3): until then a role appears only in a statement written by
-   hand. It still needs a rule for which files it targets (the other
-   files of the bundle, only those without a thumbnail of their own,
-   files of a given role such as `original`, …).
+   thumbnail override (§11, Q18). It was deferred until manifests
+   existed (step 3), and they do now. The owner prefers to revisit it as
+   a display rule (a view showing the image a link's role names) rather
+   than as an advisor that writes overrides, so it waits for that
+   decision. Either form still needs a rule for which files it targets
+   (the other files of the bundle, only those without a thumbnail of
+   their own, files of a given role such as `original`, …).
 
 ---
 
 ## 3. Manifests and converters, then links to manifests
 
-DESIGN.md §12.1 defines manifests and converters, and Q12 and Q17 record
-the decisions, the details Q17 had left open included. Items 1 to 5 and 7,
-and the submission part of item 8, are built: IMPLEMENTATION.md 1.18
-describes them and where they depart from what follows, and
-[API.md](API.md) documents their routes ("Manifests"). Item 6 and the
-rest of item 8 remain.
+Done. DESIGN.md §12.1 defines manifests and converters, §12.2 the link
+statements that name one, and Q12 and Q17 record the decisions.
+IMPLEMENTATION.md describes what was built and where it departs from the
+design: the built-in `json` and `jsonl` extractors, converters
+registered as scripts and run through `uv`, manifest requests on a
+Verify's file targets, admission, and reading records (1.18);
+statements with `record` and `entry`, and the values views give (1.17);
+the sidecar advisor, which proposes linking a manifest of one record to
+the file beside it whose name its name extends (1.11); and the UI:
+*Treat as manifest…*, a Manifests tab with records, statements, and
+converters, *Link files…* to link the files a manifest's records name
+(§12.4's last step, in general; the coordinator added it to item 8),
+and links with their records wherever links show (3.4).
+[API.md](API.md) documents the routes ("Manifests", "Link statements").
 
-1. **Built-in JSON extractors** (built). Two streaming extractors (see the recipe
-   in section 5):
-   * `json`: one record;
-   * `jsonl`: one record per line.
-
-   Each buffers at most a configured limit (for example 64 MiB) and fails
-   with a diagnostic beyond it.
-2. **Converters** (built).
-   * **Registration.** A semantic operation (`register_converter`) stores a
-     script's text under a name and version. The pair is unique and the row
-     is immutable; a changed script is a new version.
-   * **Runner.** A seeking extractor that runs the stored text with
-     `uv run` under a deadline. It passes the read handle as
-     `/dev/fd/3`, as section 5 shows for external tools, and reads JSON
-     Lines from standard output. Its identity is the converter's name and
-     version and the canonical configuration. The configuration is the
-     script's only argument (Q17).
-3. **Manifest requests** (built, as a list `manifests` of requests that
-   name a built-in `extractor` or a `converter` with its `version`: the
-   two are separate namespaces, Q17). A file target gets an optional
-   `manifest`:
-
-   ```rust
-   pub struct ManifestRequest { pub extractor: String, pub version: Option<String>, pub config: String }
-   ```
-
-   `extractor` is `json`, `jsonl`, or a registered converter, whose
-   `version` the request names.
-4. **Tables** (built, with a `kind` and a `converter_id` in the identity
-   of a manifest, and a hash of its records):
-
-   ```sql
-   CREATE TABLE converters (
-       id INTEGER PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL,
-       script TEXT NOT NULL,
-       semantic_op_id INTEGER NOT NULL REFERENCES semantic_ops(id),
-       created_at INTEGER NOT NULL, UNIQUE (name, version)) STRICT;
-   CREATE TABLE manifests (
-       id INTEGER PRIMARY KEY, public_id TEXT NOT NULL UNIQUE,
-       blob_id INTEGER NOT NULL REFERENCES blobs(id),
-       extractor TEXT NOT NULL, version TEXT NOT NULL, config TEXT NOT NULL,
-       record_count INTEGER NOT NULL, scan_id INTEGER NOT NULL REFERENCES scans(id),
-       read_id INTEGER NOT NULL REFERENCES reads(id), created_at INTEGER NOT NULL,
-       UNIQUE (blob_id, extractor, version, config)) STRICT;
-   CREATE TABLE manifest_records (
-       manifest_id INTEGER NOT NULL REFERENCES manifests(id),
-       ordinal INTEGER NOT NULL, data BLOB NOT NULL,   -- SQLite JSONB
-       PRIMARY KEY (manifest_id, ordinal)) STRICT;
-   ```
-
-   The closure triggers (insert only while the scan runs) and the immutable
-   and no-delete triggers apply as they do for `derived_metadata`.
-   `converters` gets immutable and no-delete triggers too.
-5. **Admission** (built). In `Run::admit`, a manifest request requires *every*
-   record to be valid JSON; Filestore checks no shape. Admission is all or
-   nothing: if rendering fails, times out, or yields anything that is not a
-   JSON record, no manifest is stored, the Blob stays an ordinary Blob, and
-   a diagnostic says why. Records are inserted with the manifest in the
-   read's savepoint, so they are admitted with the content result and do
-   not depend on publication (§9.3).
-6. **UI.**
-   * The file detail pane gets "Treat as manifest…" (choose `json`,
-     `jsonl`, or a registered converter; this creates a Verify request for
-     that file).
-   * A Manifests tab lists manifests and their records. Records can be
-     filtered with JSON paths (`json_extract`, `json_each`). A manifest's
-     view links to the script of the converter that rendered it.
-   * A Converters list shows every registered converter with its source,
-     and registers new ones.
-7. **Lookup** (built). An API query from a path or a Blob to its
-   manifests, so a frontend or tool can find the manifest ID that a
-   statement names (Q13).
-8. **Link statements that name a manifest.** Submission accepts
-   `manifest`, and lines may then give `record` and `entry`; a named entry
-   must resolve in the actual record (built; the API's links carry the
-   value they name). Blob views show each link's manifest entry. An
-   advisor proposes sidecar links: a verified `x.json` that is a
-   manifest, next to a verified `x.mp4`.
-
-### Risks and open questions
-
-* Large manifests (millions of records) need streaming parsing and
-  batched inserts. The 64 MiB buffer limit is a first guard.
-* `uv run` may install a converter's dependencies on first use. The
-  deadline covers that (Q17); the first run needs network access.
+Not done: retracting a manifest, removing a converter, indexes on JSON
+paths, and proposing that files become manifests. Large manifests
+(millions of records) would need streaming parsing; the 64 MiB limit
+guards against them for now.
 
 ---
 
