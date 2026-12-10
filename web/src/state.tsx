@@ -4,7 +4,7 @@ import { adoptToken, api, onUnauthorized, takeTokenFromUrl } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
 import { loadFlag, plural, saveFlag } from "./util";
 
-export type Tab = "browse" | "suggestions" | "scans" | "blobs" | "bundles" | "lineages" | "tags" | "history" | "settings";
+export type Tab = "browse" | "suggestions" | "scans" | "blobs" | "bundles" | "manifests" | "lineages" | "tags" | "history" | "settings";
 
 export interface Nav {
   tab: Tab;
@@ -18,9 +18,30 @@ export interface Nav {
   tag: string | null;
   /** Selected bundle (its statement) in Bundles. */
   bundle: string | null;
+  /** Selected manifest in Manifests. */
+  manifest: string | null;
+  /** A record of it to show, by ordinal. */
+  record: number | null;
+  /** A statement about it to show. */
+  statement: string | null;
+  /** In Manifests, the converters: "" for the list, or `name/version` for one. */
+  converter: string | null;
 }
 
-const DEFAULT_NAV: Nav = { tab: "browse", path: "", sel: null, blob: null, lineage: null, scan: null, tag: null, bundle: null };
+const DEFAULT_NAV: Nav = {
+  tab: "browse",
+  path: "",
+  sel: null,
+  blob: null,
+  lineage: null,
+  scan: null,
+  tag: null,
+  bundle: null,
+  manifest: null,
+  record: null,
+  statement: null,
+  converter: null,
+};
 
 function readHash(): Nav {
   const p = new URLSearchParams(location.hash.slice(1));
@@ -33,8 +54,13 @@ function readHash(): Nav {
   nav.lineage = p.get("lineage");
   nav.tag = p.get("tag");
   nav.bundle = p.get("bundle");
+  nav.manifest = p.get("manifest");
+  nav.statement = p.get("statement");
+  nav.converter = p.get("converter");
   const scan = p.get("scan");
   nav.scan = scan ? Number(scan) : null;
+  const record = p.get("record");
+  nav.record = record ? Number(record) : null;
   return nav;
 }
 
@@ -47,6 +73,10 @@ function writeHash(nav: Nav) {
   if (nav.lineage) p.set("lineage", nav.lineage);
   if (nav.tag) p.set("tag", nav.tag);
   if (nav.bundle) p.set("bundle", nav.bundle);
+  if (nav.manifest) p.set("manifest", nav.manifest);
+  if (nav.record != null) p.set("record", String(nav.record));
+  if (nav.statement) p.set("statement", nav.statement);
+  if (nav.converter != null) p.set("converter", nav.converter);
   if (nav.scan != null) p.set("scan", String(nav.scan));
   const h = `#${p.toString()}`;
   if (location.hash !== h) history.pushState(null, "", h);

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useApp } from "./state";
-import type { Assignment, BundleCheck, Status } from "./types";
-import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtTime, parentPath, shortId } from "./util";
+import type { Assignment, BundleCheck, Link, Manifest, Status } from "./types";
+import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtBytes, fmtTime, jsonText, parentPath, shortId } from "./util";
 
 export function Badge({ status, issue }: { status: Status; issue?: boolean }) {
   return (
@@ -131,8 +131,12 @@ export function Outcome({ outcome, state }: { outcome: string | null; state?: st
   return <span className={`outcome oc-${label}`}>{label.replaceAll("_", " ")}</span>;
 }
 
-/** A bundle, by the short form of its statement ID; opens it in Bundles. */
-export function StatementLink({ id }: { id: string }) {
+/**
+ * A statement, by the short form of its ID. A bundle opens in Bundles; a
+ * statement that is no bundle, given its manifest, opens with that
+ * manifest in Manifests, and otherwise in the Bundles panel too.
+ */
+export function StatementLink({ id, bundle, manifest }: { id: string; bundle?: boolean; manifest?: string | null }) {
   const { go } = useApp();
   return (
     <a
@@ -142,11 +146,142 @@ export function StatementLink({ id }: { id: string }) {
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        go({ tab: "bundles", bundle: id });
+        if (bundle === false && manifest) go({ tab: "manifests", manifest, statement: id, record: null, converter: null });
+        else go({ tab: "bundles", bundle: id });
       }}
     >
       {shortId(id)}
     </a>
+  );
+}
+
+/** A manifest, by the short form of its ID; opens it in Manifests, at a record if one is given. */
+export function ManifestLink({ id, record, children }: { id: string; record?: number | null; children?: ReactNode }) {
+  const { go } = useApp();
+  return (
+    <a
+      className={children ? "" : "mono blob-link"}
+      href="#"
+      title={record != null ? `${id}, record ${record}` : id}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        go({ tab: "manifests", manifest: id, record: record ?? null, statement: null, converter: null });
+      }}
+    >
+      {children ?? shortId(id)}
+    </a>
+  );
+}
+
+/** A registered converter, by name and version; opens its source in Manifests. */
+export function ConverterLink({ name, version }: { name: string; version: string }) {
+  const { go } = useApp();
+  return (
+    <a
+      href="#"
+      className="converter-name"
+      title={`Converter ${name} version ${version}: show its script`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        go({ tab: "manifests", converter: `${name}/${version}` });
+      }}
+    >
+      ⚙ {name} {version}
+    </a>
+  );
+}
+
+/** How a manifest was rendered: a built-in extractor, or a converter (visibly, with a link to its script). */
+export function Rendering({ m }: { m: Manifest }) {
+  return (
+    <span className="rendering">
+      {m.converter ? <ConverterLink name={m.converter.name} version={m.converter.version} /> : <span className="mono" title={`built-in extractor ${m.name}, version ${m.version}`}>{m.name}</span>}
+      {m.config !== "{}" && (
+        <span className="mono small muted" title="its configuration">
+          {" "}
+          {m.config}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A JSON value compactly on one line, cut at `limit` characters; a click shows it pretty-printed. */
+export function JsonValue({ value, limit = 160 }: { value: unknown; limit?: number }) {
+  const [open, setOpen] = useState(false);
+  const text = jsonText(value);
+  if (open)
+    return (
+      <span className="json-value open">
+        <button className="link" onClick={() => setOpen(false)} title="Show it on one line">
+          ▾
+        </button>
+        <PrettyJson value={value} />
+      </span>
+    );
+  const cut = text.length > limit;
+  return (
+    <span className={cut || /[[{]/.test(text[0] ?? "") ? "json-value mono clickable" : "json-value mono"} onClick={() => setOpen(true)} title="Show it pretty-printed">
+      {cut ? `${text.slice(0, limit)}…` : text}
+    </span>
+  );
+}
+
+/** Pretty-printed JSON text shown at most. */
+const PRETTY_LIMIT = 256 * 1024;
+
+/** A JSON value pretty-printed, in monospace; cut beyond `PRETTY_LIMIT` characters. */
+export function PrettyJson({ value }: { value: unknown }) {
+  const text = jsonText(value, 2);
+  return (
+    <>
+      <pre className="json">{text.length > PRETTY_LIMIT ? `${text.slice(0, PRETTY_LIMIT)}\n…` : text}</pre>
+      {text.length > PRETTY_LIMIT && <div className="muted small">Only the first {fmtBytes(PRETTY_LIMIT)} of its {fmtBytes(text.length)} of text are shown.</div>}
+    </>
+  );
+}
+
+/**
+ * What a link names in its manifest: the manifest, record, and entry, and
+ * the JSON value the link carries, with a link to the record.
+ */
+export function LinkTarget({
+  link,
+  withManifest = true,
+  limit,
+}: {
+  link: Pick<Link, "manifest" | "record" | "entry" | "value" | "value_omitted">;
+  withManifest?: boolean;
+  /** Characters of the value shown on one line. */
+  limit?: number;
+}) {
+  if (!link.manifest) return null;
+  const record = link.record ?? (link.entry != null ? 0 : null);
+  return (
+    <span className="link-target">
+      {withManifest && <ManifestLink id={link.manifest} />}
+      {record == null ? (
+        <span className="muted"> {withManifest ? "as a whole" : "the manifest as a whole"}</span>
+      ) : (
+        <>
+          {" "}
+          <ManifestLink id={link.manifest} record={record}>
+            record {record}
+          </ManifestLink>
+          {link.entry != null && <span className="mono"> {link.entry}</span>}
+          {link.value_omitted ? (
+            <span className="muted"> = (not inlined: too large, or past this view's limit; see the record)</span>
+          ) : (
+            <>
+              {" "}
+              = <JsonValue value={link.value} limit={limit} />
+            </>
+          )}
+        </>
+      )}
+    </span>
   );
 }
 

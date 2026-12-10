@@ -4,6 +4,7 @@ import { Blobs } from "./Blobs";
 import { Browse } from "./Browse";
 import { Bundles, damagedBundles } from "./Bundles";
 import { Lineages } from "./Lineages";
+import { Manifests } from "./Manifests";
 import { History, Settings } from "./Misc";
 import { Scans } from "./Scans";
 import { Suggestions } from "./Suggestions";
@@ -27,6 +28,7 @@ const TABS: [Tab, string][] = [
   ["scans", "Scans"],
   ["blobs", "Blobs"],
   ["bundles", "Bundles"],
+  ["manifests", "Manifests"],
   ["lineages", "Lineages"],
   ["tags", "Tags"],
   ["history", "History"],
@@ -82,6 +84,7 @@ function Shell() {
         {nav.tab === "scans" && <Scans />}
         {nav.tab === "blobs" && <Blobs />}
         {nav.tab === "bundles" && <Bundles />}
+        {nav.tab === "manifests" && <Manifests />}
         {nav.tab === "lineages" && <Lineages />}
         {nav.tab === "tags" && <Tags />}
         {nav.tab === "history" && <History />}

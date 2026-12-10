@@ -1,4 +1,4 @@
-import type { BundleState, Entry, ReportOutcome, Status } from "./types";
+import type { BundleState, Converter, Entry, ReportOutcome, Status } from "./types";
 
 export function fmtBytes(n: number | null | undefined): string {
   if (n == null) return "";
@@ -291,4 +291,9 @@ export function jsonText(value: unknown, indent = 0, depth = 0): string {
   const entries = Object.entries(value as Record<string, unknown>);
   if (entries.length === 0) return "{}";
   return `{${entries.map(([k, v]) => pad + JSON.stringify(k) + sep + jsonText(v, indent, depth + 1)).join(",")}${end}}`;
+}
+
+/** Converters by name, and of one name the newest version first. */
+export function byNameNewestFirst(list: Converter[]): Converter[] {
+  return [...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : b.created_at - a.created_at));
 }
