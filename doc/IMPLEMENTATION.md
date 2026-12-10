@@ -1209,7 +1209,8 @@ below are where they left room.
      dependencies on first use;
   2. `uv python find --no-config --script <that file>` names the
      environment's interpreter;
-  3. that interpreter runs the file, with the configuration as its only
+  3. that interpreter, if it is in the environment uv prepared for the
+     script, runs the file, with the configuration as its only
      argument, the managed file as descriptor 3, `PYTHONHASHSEED=0`,
      `PYTHONUTF8=1`, `PYTHONSAFEPATH=1`, and, as `uv run` would set them,
      `VIRTUAL_ENV` and the environment's `bin` first on `PATH`.
@@ -1247,6 +1248,17 @@ below are where they left room.
   * The configuration's canonical text is the only argument; a fixed hash
     seed and UTF-8 output make the output depend on the bytes alone where
     Python would otherwise vary it; no script directory on `sys.path`.
+  * **Only the script's own environment.** `uv python find --script`
+    names the script environment's interpreter only while that
+    environment exists; otherwise it names a base interpreter, or an
+    active virtual environment's (with `UV_NO_CACHE`, `uv sync` builds the
+    environment in a temporary cache and deletes it, and the converter
+    ran on `/usr/bin/python3` without its dependencies). So the
+    interpreter must be `<env>/bin/python` beside a `<env>/pyvenv.cfg`
+    whose `prompt` is the script's file name, which uv writes into a
+    script's environment; any other is `extractor_failed`, naming the
+    step and the interpreter, with its `extractor_failures` row, and the
+    converter does not run. `UV_NO_CACHE` is therefore not supported.
 
   One deadline, `Settings::converter_deadline` (120 s), covers the three,
   uv resolving and installing dependencies included; the first run of a
@@ -1803,7 +1815,7 @@ field was added.
 | A manifest's bytes | 64 MiB buffered by `json` and `jsonl`, and printed by a converter | `manifest::DEFAULT_LIMIT`, `Settings::manifest_limit` |
 | Converter deadline | 120 s per run, `uv` installing dependencies included; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::CONVERTER_DEADLINE` |
 | Converter script | 1 MiB; names and versions 1 to 64 characters | `converter::MAX_SCRIPT` |
-| uv's configuration for converters | none: no `uv.toml`, `pyproject.toml`, or `.python-version`, the user's own included; the `UV_*` variables of the `filestore` process apply (an index, a proxy, offline mode) | `--no-config` in `converter.rs` |
+| uv's configuration for converters | none: no `uv.toml`, `pyproject.toml`, or `.python-version`, the user's own included; the `UV_*` variables of the `filestore` process apply (an index, a proxy, offline mode), but `UV_NO_CACHE` is not supported (every converter fails) | `--no-config` in `converter.rs` |
 | A converter's Python and dependencies | not part of its identity; pin them in the script (`requires-python`, `dependencies`) | the script's metadata |
 | uv environments of converters | one per catalog and converter version, under `$UV_CACHE_DIR/environments-v2/` (`~/.cache/uv/…`), named after the converter; Filestore never removes them, and removing them is safe | uv |
 | Records inserted per statement | 100 | `manifest.rs` |

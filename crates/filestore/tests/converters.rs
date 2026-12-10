@@ -655,3 +655,32 @@ fn a_scan_cancelled_during_its_last_file_ends_cancelled() {
     assert!(ends(pid_in(&pids)[0]));
     assert_eq!((out.outcome.as_str(), &out.summary["cancelled"]), ("finished_with_gaps", &json!(true)));
 }
+
+#[test]
+fn a_converter_runs_only_in_the_environment_uv_prepared_for_it() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    add(&e, "echo", ECHO);
+    e.write("list.txt", b"crab");
+    // A base interpreter, as `uv python find` names when the script's
+    // environment does not exist, and another environment.
+    let other = uv.join("other-env");
+    std::fs::create_dir_all(other.join("bin")).unwrap();
+    std::fs::write(other.join("pyvenv.cfg"), "home = /usr/bin\nprompt = other.py\n").unwrap();
+    std::fs::copy(uv.join("python"), other.join("bin/python")).unwrap();
+    for (i, python) in [uv.join("python"), other.join("bin/python")].into_iter().enumerate() {
+        std::fs::write(uv.join("find.out"), format!("{}\n", python.display())).unwrap();
+        e.write("list.txt", format!("crab {i}").as_bytes());
+        let out = convert(&e, "list.txt", "echo", json!({}));
+        let message = diagnostic(&e, out.scan_id, "extractor_failed");
+        assert!(
+            message.starts_with(&format!("converter echo 1: no manifest: uv python find named {}, which is not in the environment", python.display())),
+            "{message}"
+        );
+        assert!(!uv.join("python.args").exists(), "the converter ran");
+        assert!(e.manifests_at("list.txt").is_empty());
+        let failures = e.count(&format!("SELECT count(*) FROM extractor_failures WHERE scan_id = {} AND code = 'extractor_failed'", out.scan_id));
+        assert_eq!(failures, 1, "a failure, recorded as one");
+    }
+}
+

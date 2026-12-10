@@ -306,25 +306,47 @@ pub fn fake_tools_in(e: &mut Env, name: &str, version: &str, bodies: &[(&str, &s
 // ----- converters, with a script standing in for `uv` -----------------------
 
 /// Install shell scripts as `uv` and as the interpreter it names. `uv`
-/// appends each command line it gets to `uv.log` in its directory; `uv
-/// sync` succeeds, and `uv python find` names the stand-in interpreter,
-/// which writes its arguments, one per line, to `python.args` and runs the
-/// converter's script (its first argument) with `sh`, passing it the rest:
-/// converters registered in these tests are shell scripts. Returns the
-/// directory that holds them.
+/// appends each command line it gets to `uv.log` in its directory. `uv
+/// sync` succeeds, after sleeping for the seconds in `sync.sleep` if that
+/// file exists. `uv python find --script <file>` names the interpreter of
+/// a stand-in environment for the script, `env-<file name>/bin/python`
+/// beside a `pyvenv.cfg` with the script's file name as its `prompt`, as
+/// uv makes one, or prints what `find.out` holds if that file exists. The
+/// interpreter writes its arguments, one per line, to `python.args`, and
+/// its environment variables and working directory to `python.env`, and
+/// runs the converter's script (its first argument) with `sh`, passing it
+/// the rest: converters registered in these tests are shell scripts.
+/// Returns the directory that holds them all.
 pub fn fake_uv(e: &mut Env) -> PathBuf {
     let dir = e._tmp.path().join("uv");
     fs::create_dir_all(&dir).unwrap();
     let python = dir.join("python");
     let uv = dir.join("uv");
+    let d = dir.display();
     let scripts = [
-        (&python, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/python.args\"\nexec sh \"$@\"\n".to_string()),
+        (
+            &python,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{d}/python.args'\n\
+                 {{ echo \"VIRTUAL_ENV=$VIRTUAL_ENV\"; echo \"PATH0=${{PATH%%:*}}\"; echo \"PYTHONHASHSEED=$PYTHONHASHSEED\"; \
+                 echo \"PYTHONUTF8=$PYTHONUTF8\"; echo \"PYTHONSAFEPATH=$PYTHONSAFEPATH\"; echo \"PWD=$(pwd)\"; }} > '{d}/python.env'\n\
+                 exec sh \"$@\"\n"
+            ),
+        ),
         (
             &uv,
             format!(
-                "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/uv.log\"\n\
-                 case \"$1\" in sync) exit 0;; python) echo '{}'; exit 0;; esac\nexit 2\n",
-                python.display()
+                "#!/bin/sh\necho \"$*\" >> '{d}/uv.log'\n\
+                 case \"$1\" in\n\
+                 sync) [ -f '{d}/sync.sleep' ] && sleep \"$(cat '{d}/sync.sleep')\"; exit 0;;\n\
+                 python) if [ -f '{d}/find.out' ]; then cat '{d}/find.out'; exit 0; fi\n\
+                   for a; do script=$a; done\n\
+                   env='{d}'/env-$(basename \"$script\")\n\
+                   mkdir -p \"$env/bin\"\n\
+                   printf 'home = /usr/bin\\nuv = fake\\nprompt = %s\\n' \"$(basename \"$script\")\" > \"$env/pyvenv.cfg\"\n\
+                   cp '{d}/python' \"$env/bin/python\"\n\
+                   echo \"$env/bin/python\"; exit 0;;\n\
+                 esac\nexit 2\n"
             ),
         ),
     ];

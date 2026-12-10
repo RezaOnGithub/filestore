@@ -121,7 +121,9 @@ counts. `examples/converters/ia_files.py` renders an Archive.org
 * `uv` runs them without its configuration files, yours included
   (`~/.config/uv/uv.toml`). Its environment variables do reach it: give
   `filestore` `UV_INDEX_URL`, `UV_OFFLINE`, `HTTPS_PROXY`, and the like
-  for an index, offline mode, or a proxy.
+  for an index, offline mode, or a proxy. `UV_NO_CACHE` is not
+  supported: converters then fail, as they run only in the environment
+  `uv sync` keeps for them.
 * The Python version is not part of a converter's identity, nor are its
   dependencies: pin both in the script's metadata (`requires-python`,
   `dependencies`), as the example does, so that it renders the same

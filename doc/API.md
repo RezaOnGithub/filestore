@@ -1288,7 +1288,9 @@ Three limits of converters:
   `.python-version`), the user's own included. The `UV_*` environment
   variables of the `filestore` process do reach it, and are the way to
   give it an index (`UV_INDEX_URL`), offline mode (`UV_OFFLINE`), or a
-  proxy (`HTTPS_PROXY`).
+  proxy (`HTTPS_PROXY`). `UV_NO_CACHE` is not supported: the script's
+  environment does not outlive `uv sync` then, and a converter runs only
+  in its own environment, so every run fails.
 * A converter's identity is its name, version, and configuration: not
   the Python version, nor the versions of its dependencies. Pin both in
   the script's metadata (`requires-python`, `dependencies`) so that it

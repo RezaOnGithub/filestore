@@ -236,11 +236,21 @@ fn step(r: std::result::Result<tool::Finished, ToolError>, what: &str) -> std::r
     }
 }
 
-/// The virtual environment that holds interpreter `python`, if it is in
-/// one: `<env>/bin/python`, beside `<env>/pyvenv.cfg`.
-fn environment_of(python: &Path) -> Option<&Path> {
+/// The environment `uv sync` prepared for the script at `script`, if
+/// interpreter `python` is in it: `<env>/bin/python`, beside a
+/// `<env>/pyvenv.cfg` whose `prompt` is the script's file name, which uv
+/// writes into a script's environment. Anything else would run the script
+/// without the dependencies it declares: `uv python find --script` names a
+/// base interpreter when the script's environment does not exist (as
+/// under `UV_NO_CACHE`, where `uv sync` builds it in a cache it then
+/// deletes), and an active virtual environment's when one is set.
+fn script_environment<'a>(python: &'a Path, script: &Path) -> Option<&'a Path> {
     let env = python.parent()?.parent()?;
-    env.join("pyvenv.cfg").is_file().then_some(env)
+    let cfg = std::fs::read_to_string(env.join("pyvenv.cfg")).ok()?;
+    let file = script.file_name()?.to_str()?;
+    cfg.lines()
+        .any(|l| l.split_once('=').is_some_and(|(k, v)| k.trim() == "prompt" && v.trim() == file))
+        .then_some(env)
 }
 
 /// Run converter `name` `version`, whose stored text is `text`, on the open
@@ -291,6 +301,14 @@ pub fn run(
             String::from_utf8_lossy(&found).trim()
         )));
     }
+    // Fail closed: only the environment uv prepared for this script.
+    let Some(env) = script_environment(&python, &path) else {
+        return Err(SeekError::Failed(format!(
+            "uv python find named {}, which is not in the environment uv sync prepared for the script; \
+             the converter does not run without its dependencies (is UV_NO_CACHE set? it is not supported)",
+            python.display()
+        )));
+    };
     let mut cmd = Command::new(&python);
     cmd.arg(&path)
         .arg(config)
@@ -301,13 +319,11 @@ pub fn run(
         .env("PYTHONUTF8", "1")
         .env("PYTHONSAFEPATH", "1");
     // What `uv run` would set: the environment, and its programs first.
-    if let Some(env) = environment_of(&python) {
-        let mut paths = vec![env.join("bin")];
-        paths.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
-        cmd.env("VIRTUAL_ENV", env);
-        if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("PATH", joined);
-        }
+    let mut paths = vec![env.join("bin")];
+    paths.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+    cmd.env("VIRTUAL_ENV", env);
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
     }
     let out = step(tool::run(cmd, Some(file), &limits), "the converter")?;
     manifest::render_jsonl(conn, &out).map_err(|m| SeekError::Failed(format!("its output: {m}")))
