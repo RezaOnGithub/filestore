@@ -2027,7 +2027,7 @@ them as data:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":1,"public_id":"scan_6yd6yvgw7inqmdia7f7wihlhtm"}
+{"id":1,"public_id":"scan_igiruktbj3phxigqhgreegtke4"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab" "$BASE/api/files" | jq -c "{total, unresolved, files: [.files[] | {path, reason}]}"
 {"total":5,"unresolved":5,"files":[{"path":"__ia_thumb.jpg","reason":"occurrence_unidentified"},{"path":"crab.mp4","reason":"occurrence_unidentified"},{"path":"crab.ogv","reason":"occurrence_unidentified"},{"path":"crab_files.xml","reason":"occurrence_unidentified"},{"path":"crab_meta.xml","reason":"occurrence_unidentified"}]}
@@ -2042,7 +2042,7 @@ $ curl -s -i -H "$H" -H "content-type: application/jsonl" --data-binary @crab.js
 HTTP/1.1 400 Bad Request
 content-type: application/json
 content-length: 1232
-date: Sun, 06 Dec 2026 10:02:44 GMT
+date: Thu, 10 Dec 2026 18:27:04 GMT
 
 {"error":"the statement was rejected and nothing was recorded; 5 lines failed: line 2: occurrence_unidentified: the file at mirror/crab/crab.mp4 was never verified; line 3: occurrence_unidentified: the file at mirror/crab/crab.ogv was never verified; line 4: occurrence_unidentified: the file at mirror/crab/crab_meta.xml was never verified; line 5: occurrence_unidentified: the file at mirror/crab/crab_files.xml was never verified; line 6: occurrence_unidentified: the file at mirror/crab/__ia_thumb.jpg was never verified","failures":[{"line":2,"message":"the file at mirror/crab/crab.mp4 was never verified","path":"crab.mp4","reason":"occurrence_unidentified"},{"line":3,"message":"the file at mirror/crab/crab.ogv was never verified","path":"crab.ogv","reason":"occurrence_unidentified"},{"line":4,"message":"the file at mirror/crab/crab_meta.xml was never verified","path":"crab_meta.xml","reason":"occurrence_unidentified"},{"line":5,"message":"the file at mirror/crab/crab_files.xml was never verified","path":"crab_files.xml","reason":"occurrence_unidentified"},{"line":6,"message":"the file at mirror/crab/__ia_thumb.jpg was never verified","path":"__ia_thumb.jpg","reason":"occurrence_unidentified"}],"failures_total":5}
 ```
@@ -2054,7 +2054,7 @@ line's `files` are the files that hold its Blob where the bundle occurs:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}]}' "$BASE/api/scans"; echo
-{"id":2,"public_id":"scan_yojmgcvekmsswyhwkw2hxqslri"}
+{"id":2,"public_id":"scan_qwe54wztnaano6cn7flc6b4ojq"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab" "$BASE/api/files" | jq -c "{total, unresolved, truncated, others, incomplete}"
 {"total":5,"unresolved":0,"truncated":false,"others":0,"incomplete":[]}
@@ -2062,14 +2062,14 @@ $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl
 {
   "bundle": true,
   "evaluated_seq": 2,
-  "id": "stmt_3nwjanwbdqdi4rt2t5s67rlsaa",
+  "id": "stmt_kxnd5c6vozzmwz4bvecinjowee",
   "links": 5,
-  "op": "op_6h3bwiozis7qr2jyw2wqzc2lca",
+  "op": "op_z5bikxozyybf4ryjdzikwsyw7m",
   "replaces": null
 }
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
-{"bundle":true,"evaluated_seq":2,"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","links":5,"op":"op_6h3bwiozis7qr2jyw2wqzc2lca","replaces":null}
-$ STMT=stmt_3nwjanwbdqdi4rt2t5s67rlsaa
+{"bundle":true,"evaluated_seq":2,"id":"stmt_kxnd5c6vozzmwz4bvecinjowee","links":5,"op":"op_z5bikxozyybf4ryjdzikwsyw7m","replaces":null}
+$ STMT=stmt_kxnd5c6vozzmwz4bvecinjowee
 $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluated_seq, links, lines: [.lines[] | {ordinal, path, role, blob, verified_in_scan, files}]}"
 {
   "status": "current",
@@ -2081,7 +2081,7 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 0,
       "path": "crab.mp4",
       "role": "original",
-      "blob": "blob_yvsm2pbxkxa4zd6tug45cwgqe4",
+      "blob": "blob_poqi6qyacf3lvge23rpxa3dida",
       "verified_in_scan": 2,
       "files": [
         "mirror/crab/crab.mp4"
@@ -2091,7 +2091,7 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 1,
       "path": "crab.ogv",
       "role": "derivative",
-      "blob": "blob_cx4hcvbhd2gf2aqytutcp2yk6i",
+      "blob": "blob_2llfkctnvkdo2uvvof3ehna7de",
       "verified_in_scan": 2,
       "files": [
         "mirror/crab/crab.ogv"
@@ -2101,7 +2101,7 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 2,
       "path": "crab_meta.xml",
       "role": null,
-      "blob": "blob_y4lndzmvo3xs6dl7jassymzawe",
+      "blob": "blob_m6zo4ldcd3qxarbnaxvq4mz5sq",
       "verified_in_scan": 2,
       "files": [
         "mirror/crab/crab_meta.xml"
@@ -2111,7 +2111,7 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 3,
       "path": "crab_files.xml",
       "role": null,
-      "blob": "blob_t54nx7jjeo6uuhct25k35vxvzu",
+      "blob": "blob_v5iwq4wbv2okftfs6cgms7qyku",
       "verified_in_scan": 2,
       "files": [
         "mirror/crab/crab_files.xml"
@@ -2121,7 +2121,7 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq "{status, base, evaluat
       "ordinal": 4,
       "path": "__ia_thumb.jpg",
       "role": "thumbnail",
-      "blob": "blob_h2fo5b2ejonprnwasqictqczou",
+      "blob": "blob_y3aw4mhar6y2vopnbfjuztgkdu",
       "verified_in_scan": 2,
       "files": [
         "mirror/crab/__ia_thumb.jpg"
@@ -2137,12 +2137,12 @@ bundle's link as applying there:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":3,"public_id":"scan_d6jqjr3xpadsyxi5xz34y7hlfu"}
+{"id":3,"public_id":"scan_nqbl3tmcmcixj6kz3llqpssvcm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
 {
   "base": "mirror/crab",
-  "checked_at": 1796551365570,
+  "checked_at": 1796927224907,
   "counts": {
     "added": 0,
     "changed": 0,
@@ -2152,6 +2152,7 @@ $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
     "unresolved": 0,
     "verified_match": 5
   },
+  "dismissed": false,
   "newer_evidence": false,
   "operation": "verify",
   "publication_seq": 3,
@@ -2159,7 +2160,7 @@ $ curl -s -H "$H" "$BASE/api/scans/3" | jq .bundle_check
   "state": "intact"
 }
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.mp4" "$BASE/api/location" | jq -c ".links[] | {statement, path, role, applies, bundle_base, state: .check.state}"
-{"statement":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
+{"statement":"stmt_kxnd5c6vozzmwz4bvecinjowee","path":"crab.mp4","role":"original","applies":true,"bundle_base":"mirror/crab","state":"intact"}
 ```
 
 Move the directory. The bundle has no location of its own: check it at
@@ -2169,12 +2170,12 @@ Blobs, so it is `plausibly_intact`; a `verify` makes it `intact`:
 ```
 $ mkdir -p "$ROOT/archive/ia" && mv "$ROOT/mirror/crab" "$ROOT/archive/ia/crab"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":4,"public_id":"scan_npusgwxqxjkrra5lawwdg2huc4"}
+{"id":4,"public_id":"scan_qtas5zda2r3v325jpwhv5m4qly"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/4" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"check","state":"plausibly_intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":2,"unresolved":0,"verified_match":3}}
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":5,"public_id":"scan_tq33okp7yzkjfrkwrsifaws56u"}
+{"id":5,"public_id":"scan_a7r7lsv3nhfywdcx7wajzr7oyu"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/5" | jq -c ".bundle_check | {base, operation, state, counts}"
 {"base":"archive/ia/crab","operation":"verify","state":"intact","counts":{"added":0,"changed":0,"expected":5,"missing":0,"sample_match":0,"unresolved":0,"verified_match":5}}
@@ -2186,7 +2187,7 @@ missing and why:
 ```
 $ cp "$ROOT/archive/ia/crab/crab_meta.xml" . && rm "$ROOT/archive/ia/crab/crab_meta.xml"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":6,"public_id":"scan_sogyb4sfm4jssprofgy75oklje"}
+{"id":6,"public_id":"scan_tpsrvkpq7ckw54mvfnnywsgq2e"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.report.paths[] | select(.outcome != \"verified_match\" and .outcome != \"sample_match\")]}"
 {
@@ -2202,7 +2203,7 @@ $ curl -s -H "$H" "$BASE/api/bundle-checks/6" | jq "{state, counts, missing: [.r
   },
   "missing": [
     {
-      "expected": "blob_y4lndzmvo3xs6dl7jassymzawe",
+      "expected": "blob_m6zo4ldcd3qxarbnaxvq4mz5sq",
       "found": null,
       "kind": null,
       "outcome": "missing",
@@ -2219,7 +2220,7 @@ added file. The statement shows the latest check at each base:
 ```
 $ cp crab_meta.xml "$ROOT/archive/ia/crab/" && echo "seen on 2026-12-06" > "$ROOT/archive/ia/crab/notes.txt"
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"archive/ia/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":7,"public_id":"scan_ndq6zoxnbmiwl44uqxi67kabzy"}
+{"id":7,"public_id":"scan_y7r5x5uqkuqttbgiuj65xubvx4"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/bundle-checks/7" | jq "{state, counts, added: .report.added}"
 {
@@ -2245,23 +2246,23 @@ $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq -c ".checks[] | {base, 
 Edit a file and Inventory the base. The check there now has
 `newer_evidence`, and the `bundle-checks` advisor proposes a bundle
 `check` of that base, whose action names the bundle. Accepting it queues
-that scan, which finds the bundle damaged; with nothing seen since,
+that scan, which finds the bundle damaged; with nothing changed since,
 nothing more is proposed:
 
 ```
 $ echo "<metadata><title>Crab, edited</title></metadata>" > "$ROOT/archive/ia/crab/crab_meta.xml"
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "inventory", "targets": [{"path": "archive/ia/crab", "kind": "dir", "depth": 0}]}' "$BASE/api/scans"; echo
-{"id":8,"public_id":"scan_myy3tlfu2uemgapdcyyxumppf4"}
+{"id":8,"public_id":"scan_muuthko3qzhgrvmo7eljursjbq"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/link-statements" | jq -c ".[] | {id, links, checks: [.checks[] | {base, state, newer_evidence}]}"
-{"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","links":5,"checks":[{"base":"archive/ia/crab","state":"intact","newer_evidence":true},{"base":"mirror/crab","state":"intact","newer_evidence":false}]}
+{"id":"stmt_kxnd5c6vozzmwz4bvecinjowee","links":5,"checks":[{"base":"archive/ia/crab","state":"intact","newer_evidence":true},{"base":"mirror/crab","state":"intact","newer_evidence":false}]}
 $ curl -s -H "$H" "$BASE/api/suggestions" | jq ".[] | select(.advisor == \"bundle-checks\") | {id, priority, title, action, evidence}"
 {
-  "id": "sug_11440e68d84c4aae2757",
+  "id": "sug_5e2c89a9ad3981fc371f",
   "priority": 5,
-  "title": "Check the bundle stmt_3nwjanwb at /archive/ia/crab: newer evidence since its latest check",
+  "title": "Check the bundle stmt_kxnd5c6v at /archive/ia/crab: its files changed since its latest check",
   "action": {
-    "bundle": "stmt_3nwjanwbdqdi4rt2t5s67rlsaa",
+    "bundle": "stmt_kxnd5c6vozzmwz4bvecinjowee",
     "extractors": [],
     "operation": "check",
     "targets": [
@@ -2274,41 +2275,48 @@ $ curl -s -H "$H" "$BASE/api/suggestions" | jq ".[] | select(.advisor == \"bundl
   },
   "evidence": [
     {
-      "detail": "observed in publication #8",
-      "path": "archive/ia/crab/__ia_thumb.jpg"
-    },
-    {
-      "detail": "observed in publication #8",
-      "path": "archive/ia/crab/crab.mp4"
-    },
-    {
-      "detail": "observed in publication #8",
-      "path": "archive/ia/crab/crab.ogv"
-    },
-    {
-      "detail": "observed in publication #8",
-      "path": "archive/ia/crab/crab_files.xml"
-    },
-    {
-      "detail": "observed in publication #8",
+      "detail": "changed in publication #8",
       "path": "archive/ia/crab/crab_meta.xml"
     }
   ]
 }
-$ SUG=sug_11440e68d84c4aae2757
+$ SUG=sug_5e2c89a9ad3981fc371f
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"request_id\": \"crab-2\"}" "$BASE/api/suggestions/$SUG/accept"; echo
-{"id":9,"public_id":"scan_z5egl5stkdbywlohmq3ivgegnq"}
+{"id":9,"public_id":"scan_3txw5nrgyr4yndexxt4z5bt26q"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/9" | jq -c "{advisor: .scan.advisor, bundle: .scan.bundle, check: (.bundle_check | {base, state, newer_evidence})}"
-{"advisor":"bundle-checks","bundle":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","check":{"base":"archive/ia/crab","state":"damaged","newer_evidence":false}}
+{"advisor":"bundle-checks","bundle":"stmt_kxnd5c6vozzmwz4bvecinjowee","check":{"base":"archive/ia/crab","state":"damaged","newer_evidence":false}}
 $ curl -s -H "$H" "$BASE/api/bundle-checks/9" | jq -c ".report.paths[] | select(.outcome == \"changed\")"
-{"expected":"blob_y4lndzmvo3xs6dl7jassymzawe","found":null,"kind":null,"outcome":"changed","path":"crab_meta.xml","reason":"the size differs"}
+{"expected":"blob_m6zo4ldcd3qxarbnaxvq4mz5sq","found":null,"kind":null,"outcome":"changed","path":"crab_meta.xml","reason":"the size differs"}
 $ curl -s -H "$H" "$BASE/api/suggestions" | jq "[.[] | select(.advisor == \"bundle-checks\")] | length"
 0
 ```
 
-Withdraw the statement. It stays stored, and the history has both
-operations:
+Check the bundle at the wrong directory, the parent of its base: every
+path is missing there, and no scan will change that. Dismiss that
+check: it stays, marked `dismissed`, and views stop showing the bundle
+there. Dismissing it again changes nothing; undoing shows it again:
+
+```
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"check\", \"targets\": [{\"path\": \"archive/ia\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
+{"id":10,"public_id":"scan_faw44dt7yh7s4kpyfa4wpieuba"}
+$ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
+$ curl -s -H "$H" "$BASE/api/scans/10" | jq -c ".bundle_check | {base, state, counts, dismissed}"
+{"base":"archive/ia","state":"damaged","counts":{"added":6,"changed":0,"expected":5,"missing":5,"sample_match":0,"unresolved":0,"verified_match":0},"dismissed":false}
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"base\": \"archive/ia\", \"scan\": 10, \"request_id\": \"crab-3\"}" "$BASE/api/link-statements/$STMT/dismiss"; echo
+{"op":"op_xf6gxxs6en4yqs4dtw7gbdvnou"}
+$ curl -s -H "$H" "$BASE/api/link-statements" | jq -c ".[] | {id, checks: [.checks[] | {base, state, dismissed}]}"
+{"id":"stmt_kxnd5c6vozzmwz4bvecinjowee","checks":[{"base":"archive/ia","state":"damaged","dismissed":true},{"base":"archive/ia/crab","state":"damaged","dismissed":false},{"base":"mirror/crab","state":"intact","dismissed":false}]}
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"base\": \"archive/ia\", \"scan\": 10}" "$BASE/api/link-statements/$STMT/dismiss"; echo
+{"op":null}
+$ curl -s -H "$H" -H "content-type: application/json" -d "{\"base\": \"archive/ia\", \"request_id\": \"crab-4\"}" "$BASE/api/link-statements/$STMT/undo-dismiss"; echo
+{"op":"op_kedxzyvi5t2ezfzg7drlx466yu"}
+$ curl -s -H "$H" "$BASE/api/scans/10" | jq -c ".bundle_check | {base, state, dismissed}"
+{"base":"archive/ia","state":"damaged","dismissed":false}
+```
+
+Withdraw the statement. It stays stored, and the history has every
+operation:
 
 ```
 $ curl -s -H "$H" -X POST "$BASE/api/link-statements/$STMT/withdraw"; echo
@@ -2316,8 +2324,10 @@ $ curl -s -H "$H" -X POST "$BASE/api/link-statements/$STMT/withdraw"; echo
 $ curl -s -H "$H" "$BASE/api/link-statements"; echo
 []
 $ curl -s -H "$H" "$BASE/api/link-statements?history=true" | jq -c ".[] | {id, status, withdrawn_at}"
-{"id":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa","status":"withdrawn","withdrawn_at":1796551367493}
+{"id":"stmt_kxnd5c6vozzmwz4bvecinjowee","status":"withdrawn","withdrawn_at":1796927226663}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c ".[] | {kind, summary, changes}"
-{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_3nwjanwbdqdi4rt2t5s67rlsaa","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa"}]}
-{"kind":"submit_link_statement","summary":"Declared bundle stmt_3nwjanwbdqdi4rt2t5s67rlsaa with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_3nwjanwbdqdi4rt2t5s67rlsaa"}]}
+{"kind":"withdraw_link_statement","summary":"Withdrew bundle stmt_kxnd5c6vozzmwz4bvecinjowee","changes":[{"after":{"status":"withdrawn"},"before":{"status":"current"},"entity":"stmt_kxnd5c6vozzmwz4bvecinjowee"}]}
+{"kind":"undo_bundle_check_dismissal","summary":"Undid the dismissal of the check of bundle stmt_kxnd5c6vozzmwz4bvecinjowee at archive/ia (scan #10)","changes":[{"after":null,"before":{"scan":10},"entity":{"base":"archive/ia","bundle":"stmt_kxnd5c6vozzmwz4bvecinjowee"}}]}
+{"kind":"dismiss_bundle_check","summary":"Dismissed the check of bundle stmt_kxnd5c6vozzmwz4bvecinjowee at archive/ia (scan #10)","changes":[{"after":{"scan":10},"before":null,"entity":{"base":"archive/ia","bundle":"stmt_kxnd5c6vozzmwz4bvecinjowee"}}]}
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_kxnd5c6vozzmwz4bvecinjowee with 5 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":2,"links":5,"manifest":null,"observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_kxnd5c6vozzmwz4bvecinjowee"}]}
 ```
