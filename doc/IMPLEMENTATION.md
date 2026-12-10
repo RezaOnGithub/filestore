@@ -677,7 +677,10 @@ checks current, under rules the coordinator set:
   could not be decided: a read failed or was unstable, a location could
   not be confirmed, a directory was not listed usably. A Verify reads
   every file in full and lists every directory. Like a retried read
-  failure, it is proposed again while the cause persists.
+  failure, it is proposed again while the cause persists. Not where the
+  check could not open the base directory itself (no listing attempt of
+  it in the check's scan has an opened observation): a Verify would not
+  either. That listing failure is the `listing-gaps` advisor's to settle.
 * **Else nothing.** In particular a `damaged` bundle with no newer
   evidence gets nothing: no scan repairs it. The Bundles tab counts such
   bundles on its tab instead (3.4).
@@ -687,7 +690,11 @@ checks current, under rules the coordinator set:
   what is left. No Verify follows: a check at a base that no longer
   exists finds every path unresolved, since absence needs a listing
   (1.17), and every later one would too; one at an emptied directory
-  finds them missing, which is damaged. The coordinator's rule named the
+  finds them missing, which is damaged. A base checked after the bundle
+  left but before any listing showed its files gone still has them as
+  current occurrences; that check could not open the base, so no Verify
+  follows either (above), and once an Inventory lists the directory
+  above, the files that ended are newer evidence for one Check. The coordinator's rule named the
   declared base, and a check that found every path missing; a removed
   base gives unresolved instead, and a base where the bundle was checked
   and which it then left is the same case, so the rule covers every base

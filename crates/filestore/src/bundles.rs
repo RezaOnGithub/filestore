@@ -264,6 +264,19 @@ pub(crate) fn occurs_at(conn: &Connection, statement: i64, base: &[u8], epoch: i
         .query_row(params![statement, base, epoch], |r| r.get(0))?)
 }
 
+/// Whether the scan of a check opened its base directory: one of its
+/// listing attempts there has a freshly opened observation of it. A base
+/// that could not be opened (gone, not a directory, inaccessible) leaves
+/// every path unresolved, which no Verify of it changes.
+pub(crate) fn opened_base(conn: &Connection, scan_id: i64, base: &[u8]) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM enumerations e JOIN locations l ON l.id = e.location_id
+                            WHERE e.scan_id = ?1 AND l.path = ?2 AND e.dir_obs_id IS NOT NULL)",
+        )?
+        .query_row(params![scan_id, base], |r| r.get(0))?)
+}
+
 /// The paths a stored check left unresolved, relative to its base, with
 /// the reason for each, by path.
 pub(crate) fn unresolved_paths(conn: &Connection, scan_id: i64) -> Result<Vec<(String, Option<String>)>> {

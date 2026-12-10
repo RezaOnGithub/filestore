@@ -513,3 +513,40 @@ fn each_kind_of_change_is_newer_evidence() {
         e.assert_rebuild_matches();
     }
 }
+
+#[test]
+fn a_base_checked_after_the_bundle_left_but_before_an_inventory_gets_no_verify() {
+    let e = env();
+    crab(&e, "mirror/crab");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "mirror/crab");
+    fs::create_dir_all(e.root.join("archive")).unwrap();
+    fs::rename(e.root.join("mirror/crab"), e.root.join("archive/crab")).unwrap();
+    // Checked where it was declared, before any Inventory noticed the move:
+    // the base cannot be opened, and the files there are still current.
+    assert_eq!(check(&e, Operation::Check, &stmt, "mirror/crab"), "unresolved");
+    assert!(e.state("mirror/crab/crab.mp4").is_some(), "no listing has shown it gone");
+    assert!(proposed(&e).is_empty(), "no Verify of a base that cannot be opened: {:?}", proposed(&e));
+    let all = advise::suggestions(&e.cat).unwrap();
+    assert!(all.iter().any(|s| s.advisor == "listing-gaps"), "the listing that failed is proposed: {all:?}");
+    // An Inventory settles it: the files ended, checked once, then nothing.
+    e.scan(Operation::Inventory, vec![dir("", None)]);
+    assert!(settle(&e) <= 1);
+    assert!(proposed(&e).is_empty());
+}
+
+#[test]
+fn an_unresolved_check_of_a_base_that_was_opened_still_proposes_a_verify() {
+    // The base itself was listed; a directory below it could not be.
+    let e = env();
+    e.write("c/a.txt", b"alpha");
+    e.write("c/sub/b.txt", b"bravo");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare_paths(&e, "c", &["a.txt", "sub/b.txt"]);
+    let sub = e.root.join("c/sub");
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+    let state = check(&e, Operation::Check, &stmt, "c");
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(state, "unresolved");
+    assert_eq!(proposed(&e), vec![(Operation::Verify, "c".into(), stmt)]);
+}

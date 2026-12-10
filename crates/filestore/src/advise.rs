@@ -884,6 +884,13 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
             if !bundles::occurs_at(conn, row, &base, epoch)? {
                 continue;
             }
+            // The check could not open the base itself: a Verify of it would
+            // not either. Its listing failed, which the `listing-gaps`
+            // advisor proposes to settle; once a listing above shows what is
+            // there, the files that ended are newer evidence (above).
+            if !bundles::opened_base(conn, c.scan, &base)? {
+                continue;
+            }
             let evidence = bundles::unresolved_paths(conn, c.scan)?
                 .into_iter()
                 .map(|(rel, reason)| Evidence {
