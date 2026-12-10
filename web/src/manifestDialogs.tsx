@@ -625,12 +625,17 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
               ? "Declare the bundle without them"
               : "Link and declare the bundle"
             : byRecord
-              ? `Link ${plural(match.resolving.length, "file")}`
+              ? linkLabel(match.resolving.length, new Set(match.resolving.map((r) => r.path)).size)
               : `Link ${plural(whole.resolving.length, "file")} to the manifest as a whole`}
         </button>
       </div>
     </Modal>
   );
+}
+
+/** What Link does, counted: records, and the files they name when fewer. */
+function linkLabel(records: number, files: number): string {
+  return records === files ? `Link ${plural(files, "file")}` : `Link ${plural(records, "record")} to ${plural(files, "file")}`;
 }
 
 /**
