@@ -279,8 +279,10 @@ async fn dir(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiRe
     ok(h.call(move |w| query::dir_view(&w.cat, &q.path, q.history)).await?)
 }
 
-async fn location(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
-    ok(h.call(move |w| query::location_detail(&w.cat, &q.path)).await?)
+/// Answered as serialized, not through `ok`, like the other views whose
+/// links carry the JSON value they name: it reaches the client as stored.
+async fn location(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> Result<Json<query::LocationDetail>, ApiError> {
+    Ok(Json(h.call(move |w| query::location_detail(&w.cat, &q.path)).await?))
 }
 
 #[derive(Deserialize)]
@@ -316,8 +318,8 @@ async fn blobs(State(h): State<Handle>, ApiQuery(q): ApiQuery<BlobsQuery>) -> Ap
     ok(h.call(move |w| query::blobs(&w.cat, &q.filter, q.q.as_deref(), 2000)).await?)
 }
 
-async fn blob(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
-    ok(h.call(move |w| query::blob_detail(&w.cat, &id)).await?)
+async fn blob(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> Result<Json<query::BlobDetail>, ApiError> {
+    Ok(Json(h.call(move |w| query::blob_detail(&w.cat, &id)).await?))
 }
 
 /// An artifact's bytes, read from the catalog directory once the worker has
@@ -658,8 +660,8 @@ async fn statements(State(h): State<Handle>, ApiQuery(q): ApiQuery<HistoryQuery>
     ok(h.call(move |w| links::list(&w.cat.conn, q.history)).await?)
 }
 
-async fn statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
-    ok(h.call(move |w| links::detail(&w.cat.conn, &id)).await?)
+async fn statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> Result<Json<links::StatementDetail>, ApiError> {
+    Ok(Json(h.call(move |w| links::detail(&w.cat.conn, &id)).await?))
 }
 
 #[derive(Deserialize)]

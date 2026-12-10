@@ -105,7 +105,12 @@ fn a_manifest_is_made_and_read_through_the_api() {
     let r = srv.authed("POST", "/api/link-statements").header("content-type", "application/jsonl").body(&bad).send();
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(r.json()["failures"][0]["reason"], "entry_unresolved", "{}", r.body);
-    let good = format!("{header}\n{}\n{}\n", json!({"path": "a.txt", "record": 0, "entry": "$.name"}), json!({"path": "b.txt", "record": 1}));
+    let good = format!(
+        "{header}\n{}\n{}\n{}\n",
+        json!({"path": "a.txt", "record": 0, "entry": "$.name"}),
+        json!({"path": "b.txt", "record": 1}),
+        json!({"path": "b.txt", "record": 0, "entry": "$.big"})
+    );
     let r = srv.authed("POST", "/api/link-statements").header("content-type", "application/jsonl").body(&good).send();
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let stmt = r.json()["id"].as_str().unwrap().to_owned();
@@ -113,6 +118,13 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert_eq!(lines[0]["value"], "a.txt");
     assert_eq!(lines[1]["value"], json!({"name": "b.txt", "size": 6}));
     assert_eq!(lines[1]["value_omitted"], false);
+    // The views give a value as stored, digits and all.
+    let detail = srv.authed("GET", &format!("/api/link-statements/{stmt}")).send();
+    assert!(detail.body.contains("\"value\":123456789012345678901234567890"), "{}", detail.body);
+    let b = srv.authed("GET", &format!("/api/location?path={}", q("docs/b.txt"))).send();
+    assert!(b.body.contains("\"value\":123456789012345678901234567890"), "{}", b.body);
+    let blob = b.json()["current"]["blob"].as_str().unwrap().to_owned();
+    assert!(srv.authed("GET", &format!("/api/blobs/{blob}")).send().body.contains("\"value\":123456789012345678901234567890"));
     let a = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")));
     assert_eq!((&a["links"][0]["manifest"], &a["links"][0]["entry"], &a["links"][0]["value"]), (&json!(mid), &json!("$.name"), &json!("a.txt")));
 }

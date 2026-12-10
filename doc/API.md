@@ -495,7 +495,7 @@ A current link of a Blob, in [Blob detail](#get-apiblobsid) and the
 | `path` | string \| null | In a bundle, the file's path in the bundle; null otherwise. |
 | `role` | string \| null | The line's `role`, stored and shown, never interpreted. |
 | `record`, `entry` | integer \| null, string \| null | The line's `record` and `entry` in the statement's manifest, as given: `entry` without `record` is in the manifest's only record. Both null for a link to the manifest as a whole, and in a statement without a manifest. |
-| `value` | any \| null | The JSON value the link names in its manifest, so that a view can show it without asking for the record: what `entry` names, a JSON `null` included, or without `entry` the whole record. Null when the link names neither, and when the value's JSON text is longer than 4 KiB (`value_omitted`). |
+| `value` | any \| null | The JSON value the link names in its manifest, as stored (numbers and key order included), so that a view can show it without asking for the record: what `entry` names, a JSON `null` included, or without `entry` the whole record. Null when the link names neither, and when the value's JSON text is longer than 4 KiB (`value_omitted`). |
 | `value_omitted` | boolean | `value` is left out because it is larger than that. |
 
 ### Bundle check
