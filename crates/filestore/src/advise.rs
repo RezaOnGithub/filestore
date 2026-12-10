@@ -21,6 +21,45 @@ use crate::scan::{self, Operation, ScanRef, ScanRequest, Target, TargetKind};
 use crate::{Catalog, Error, Result, bundles, pathenc, thumbnail};
 
 pub const ADVISOR_VERSION: u32 = 1;
+
+/// Each advisor's priority: lower comes first. Files whose content is in
+/// doubt come first, then the bundle advisor, the semantic proposals, and
+/// last the thumbnail backfill.
+pub mod priority {
+    pub const FIRST_SCAN: u32 = 0;
+    pub const CHANGED_CONTENT: u32 = 1;
+    /// Files whose size changed.
+    pub const MODIFIED_SIZE: u32 = 1;
+    /// Files whose timestamps changed.
+    pub const MODIFIED_TIMES: u32 = 2;
+    pub const LISTING_GAPS: u32 = 1;
+    /// Directories that may have been renamed.
+    pub const MOVED_DIRS: u32 = 1;
+    /// Files that may have moved.
+    pub const MOVED_FILES: u32 = 2;
+    pub const READ_FAILURES: u32 = 3;
+    pub const UNIDENTIFIED_FILES: u32 = 3;
+    pub const PLAUSIBLE_ONLY: u32 = 4;
+    pub const OVERDUE: u32 = 4;
+    pub const BUNDLE_CHECKS: u32 = 5;
+    pub const LINEAGE_SUCCESSOR: u32 = 5;
+    pub const NAME_SEQUENCE: u32 = 6;
+    pub const THUMBNAIL_BACKFILL: u32 = 7;
+
+    /// The advisors about files whose content is in doubt: changed,
+    /// modified, possibly moved, unreadable, unidentified, known only by
+    /// sample, or verified too long ago.
+    pub const CONTENT_IN_DOUBT: [u32; 8] = [
+        CHANGED_CONTENT,
+        MODIFIED_SIZE,
+        MODIFIED_TIMES,
+        MOVED_FILES,
+        READ_FAILURES,
+        UNIDENTIFIED_FILES,
+        PLAUSIBLE_ONLY,
+        OVERDUE,
+    ];
+}
 const EVIDENCE_LIMIT: usize = 200;
 const DAY_MS: i64 = 86_400_000;
 const MAX_SEQUENCE: usize = 20;
@@ -171,7 +210,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
     let Some(epoch) = active_epoch(conn)? else {
         return Ok(vec![make(
             "first-scan",
-            0,
+            priority::FIRST_SCAN,
             "Inventory the whole root".into(),
             "Nothing has been scanned yet.",
             "Inventory reads names and metadata only; no content is identified.",
@@ -409,7 +448,7 @@ fn read_failures(ctx: &Ctx) -> Option<Suggestion> {
     };
     Some(make(
         "read-failures",
-        3,
+        priority::READ_FAILURES,
         format!("Retry {}{causes}", plural(ids.len(), "file whose last read failed", "files whose last read failed")),
         "The most recent read of these files was unreadable, unstable, or could not confirm the file's location.",
         "Earlier evidence is still shown as last-known; an access failure says nothing about the content. Fix permissions first if the cause is EACCES.",
@@ -428,7 +467,7 @@ fn changed_content(ctx: &Ctx) -> Option<Suggestion> {
     let evidence = ctx.evidence(&ids, |c| format!("ruled out {}", ctx.blob(c.blob)));
     Some(make(
         "changed-content",
-        1,
+        priority::CHANGED_CONTENT,
         format!("Verify {}", plural(ids.len(), "file whose content changed", "files whose content changed")),
         "A stable, location-confirmed size or sample comparison ruled out the previously recorded content at these locations.",
         "Their current content is unidentified. The earlier Blobs keep their tags and revisions.",
@@ -446,7 +485,7 @@ fn modified_files(ctx: &Ctx) -> Vec<Suggestion> {
         let evidence = ctx.evidence(&sized, |c| format!("size differs from when {} was established", ctx.blob(c.blob)));
         out.push(make(
             "modified-files",
-            1,
+            priority::MODIFIED_SIZE,
             format!("Verify {}", plural(sized.len(), "file whose size changed", "files whose size changed")),
             "Inventory saw a different size than the read that established their content.",
             "The size came from a directory listing, not a stable handle, so it is a strong hint rather than proof.",
@@ -461,7 +500,7 @@ fn modified_files(ctx: &Ctx) -> Vec<Suggestion> {
         let evidence = ctx.evidence(&touched, |c| format!("timestamps differ since {} was established", ctx.blob(c.blob)));
         out.push(make(
             "modified-files",
-            2,
+            priority::MODIFIED_TIMES,
             format!("Check {}", plural(touched.len(), "file modified since its content was established", "files modified since their content was established")),
             "Their modification or change time differs from the read that established their content. Metadata alone does not prove a content change.",
             "A sample match will only make the expected content plausible; changes outside the sampled blocks can be missed.",
@@ -509,14 +548,14 @@ fn listing_gaps(ctx: &Ctx, epoch: i64, exclude: &HashSet<i64>) -> Result<Vec<Sug
             None,
             "whose entries are unknown",
             "These directories were seen but never listed (or were replaced), so their contents are unknown, not empty.",
-            1,
+            priority::LISTING_GAPS,
         ),
         (
             &mut stale,
             Some(0),
             "whose listings are stale or failed",
             "These directories changed since their last complete listing, or the last attempt failed; their current names are not established.",
-            1,
+            priority::LISTING_GAPS,
         ),
     ] {
         if list.is_empty() {
@@ -567,7 +606,7 @@ fn unidentified(ctx: &Ctx, exclude: &HashSet<i64>) -> Option<Suggestion> {
     });
     Some(make(
         "unidentified-files",
-        3,
+        priority::UNIDENTIFIED_FILES,
         format!("Verify {}", plural(ids.len(), "unidentified file", "unidentified files")),
         "These files were inventoried but have never been fully read at their current location, so their content is unknown.",
         "Until verified they cannot be tagged or used as revisions. Large files take time to hash.",
@@ -589,7 +628,7 @@ fn plausible_only(ctx: &Ctx) -> Option<Suggestion> {
     });
     Some(make(
         "plausible-only",
-        4,
+        priority::PLAUSIBLE_ONLY,
         format!("Verify {} known only by sample match", plural(ids.len(), "file", "files")),
         "Their content matched the sampled blocks of previously verified content, for example after a restore, a replacement, or a metadata change, but has not been fully read since.",
         "Plausible is not verified: changes outside the sampled blocks would be missed. This is optional when that risk is acceptable.",
@@ -611,7 +650,7 @@ fn overdue(ctx: &Ctx) -> Option<Suggestion> {
     let evidence = ctx.evidence(&ids, |c| format!("last verified as {}", ctx.blob(c.blob)));
     Some(make(
         "overdue",
-        4,
+        priority::OVERDUE,
         format!(
             "Re-verify {} last verified more than {} days ago",
             plural(ids.len(), "file", "files"),
@@ -727,7 +766,7 @@ fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
     let default: Value = serde_json::from_str(&config)?;
     Ok(Some(make(
         "thumbnail-backfill",
-        7,
+        priority::THUMBNAIL_BACKFILL,
         format!("Verify {} whose content lacks a thumbnail", plural(ids.len(), "file", "files")),
         "Thumbnails are in use in this catalog, and these verified files hold an image, a PDF, or audio or video whose content has none, for example because it was verified without asking for thumbnails.",
         &format!(
@@ -821,7 +860,7 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
                 };
                 out.push(make(
                     "bundle-checks",
-                    5,
+                    priority::BUNDLE_CHECKS,
                     format!("Check the bundle {short} at {at}: newer evidence since its {}", if check.is_some() { "latest check" } else { "declaration" }),
                     &reason,
                     "Newer evidence says only that a later scan saw the bundle's files there, not that anything changed: an Inventory that found everything as before counts too. A Check samples files over 1 MiB, which then match only plausibly.",
@@ -853,7 +892,7 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
                 .collect();
             out.push(make(
                 "bundle-checks",
-                5,
+                priority::BUNDLE_CHECKS,
                 format!("Verify the bundle {short} at {at}: its latest check is unresolved"),
                 &format!(
                     "The latest check of this bundle at {at} (scan #{}) could not decide every path: a read failed or was unstable, a location could not be confirmed, or a directory was not listed usably. Nothing was found changed or missing. Bundle by {submitter}.",
@@ -947,7 +986,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
         let ids: Vec<i64> = files.iter().map(|f| f.0).collect();
         out.push(make(
             "possible-moves",
-            2,
+            priority::MOVED_FILES,
             format!("Verify {} that may have moved", plural(files.len(), "file", "files")),
             "A file disappeared from a complete listing while an object with the same native identity appeared elsewhere.",
             "A matching inode suggests a move but establishes neither content nor continuity; nothing is transferred until the new location is verified.",
@@ -970,7 +1009,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
     if !dirs.is_empty() {
         out.push(make(
             "possible-moves",
-            1,
+            priority::MOVED_DIRS,
             format!("Inventory {} that may have been renamed", plural(dirs.len(), "directory", "directories")),
             "A directory disappeared from a complete listing while a directory with the same native identity appeared elsewhere.",
             "The old listing and descendants are not transplanted to the new path; it needs fresh enumeration.",
@@ -1139,7 +1178,7 @@ fn lineage_successors(ctx: &Ctx) -> Result<Vec<Suggestion>> {
         };
         out.push(make(
             "lineage-successor",
-            5,
+            priority::LINEAGE_SUCCESSOR,
             format!("Review recording the new content of {name} as a later revision"),
             "This location was verified with one content and later with different content.",
             &uncertainty,
@@ -1293,7 +1332,7 @@ fn name_sequences(ctx: &Ctx) -> Result<Vec<Suggestion>> {
             .collect();
         out.push(make(
             "name-sequence",
-            6,
+            priority::NAME_SEQUENCE,
             format!("Review a possible revision sequence: {title} ({} files)", members.len()),
             &format!(
                 "These verified files in {} have names that differ only in numbers or bracketed parts, which often marks versions of one document.",

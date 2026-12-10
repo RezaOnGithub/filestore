@@ -268,6 +268,14 @@ fn only_current_bundles_are_proposed() {
 
 #[test]
 fn bundle_proposals_rank_below_content_in_doubt_and_above_thumbnails() {
+    use advise::priority;
+    // Against every advisor's declared priority, not only those that fire.
+    let (bundle, backfill) = (priority::BUNDLE_CHECKS, priority::THUMBNAIL_BACKFILL);
+    for p in priority::CONTENT_IN_DOUBT {
+        assert!(p < bundle, "an advisor about content in doubt has priority {p}");
+    }
+    assert!(bundle < backfill);
+    // And a bundle proposal carries it.
     let e = env();
     crab(&e, "c");
     e.scan(Operation::Verify, vec![dir("", None)]);
@@ -277,11 +285,7 @@ fn bundle_proposals_rank_below_content_in_doubt_and_above_thumbnails() {
     let all = advise::suggestions(&e.cat).unwrap();
     let rank = |advisor: &str| all.iter().position(|s| s.advisor == advisor).unwrap_or_else(|| panic!("{advisor}: {all:?}"));
     assert!(rank("modified-files") < rank("bundle-checks"));
-    let bundle = &all[rank("bundle-checks")];
-    for doubt in ["changed-content", "modified-files", "read-failures", "unidentified-files", "plausible-only", "possible-moves"] {
-        assert!(all.iter().filter(|s| s.advisor == doubt).all(|s| s.priority < bundle.priority), "{doubt}");
-    }
-    assert!(bundle.priority < 7, "the thumbnail backfill's is 7");
+    assert_eq!(all[rank("bundle-checks")].priority, priority::BUNDLE_CHECKS);
 }
 
 #[test]
