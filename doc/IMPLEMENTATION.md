@@ -788,7 +788,10 @@ under rules the coordinator set:
   stale suggestion (409) with each statement's reasons.
 * **Convergence.** Accepted, each pair is linked by a current statement
   naming its manifest, so it is not proposed again; withdrawing the
-  statement makes the pair eligible again, with the same suggestion ID.
+  statement makes the pair eligible again. The suggestion that proposes
+  it again has the ID it had before only if its directory's set of pairs
+  is otherwise the same: the ID is a hash of the action, which lists
+  every pair of the directory.
 * Priority 6, that of the name sequences: after everything about
   evidence and bundle checks, before the thumbnail backfill. It reads the
   catalog only and runs nothing.
