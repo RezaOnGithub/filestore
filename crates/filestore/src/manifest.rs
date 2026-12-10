@@ -694,6 +694,19 @@ pub struct RecordQuery {
     pub equals: Option<String>,
     /// Text the record's minified JSON must contain, case and all.
     pub contains: Option<String>,
+    /// A SQLite JSON path: give, instead of each record, the element at
+    /// it (`RecordsPage::values`).
+    pub select: Option<String>,
+}
+
+/// The element at a `select` path of one record.
+#[derive(Serialize, Debug)]
+pub struct SelectedView {
+    pub ordinal: i64,
+    /// The path names an element of the record, a JSON `null` included.
+    pub found: bool,
+    /// Its JSON as stored; null when not found.
+    pub value: Option<Box<RawValue>>,
 }
 
 /// One record, its JSON as stored, numbers and key order included, with
@@ -717,14 +730,19 @@ pub struct RecordsPage {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+    /// Without `select`; empty with it.
     pub records: Vec<RecordView>,
+    /// With `select`, the element at that path of each record of the page;
+    /// empty without it.
+    pub values: Vec<SelectedView>,
     /// The first current links to the manifest as a whole, naming no
     /// record, and how many there are: the same on every page.
     pub links_to_manifest: Vec<crate::links::RecordLink>,
     pub links_to_manifest_total: usize,
 }
 
-/// The records of manifest `id` that match `q`, a page of them.
+/// The records of manifest `id` that match `q`, a page of them, or with
+/// `select` the element at that path of each.
 pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPage> {
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(RECORDS_DEFAULT);
@@ -734,7 +752,7 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
     if !(1..=RECORDS_LIMIT).contains(&limit) {
         return Err(Error::Invalid(format!("`limit` must be from 1 to {RECORDS_LIMIT}")));
     }
-    if let Some(p) = &q.path {
+    for p in [&q.path, &q.select].into_iter().flatten() {
         check_path(p).map_err(Error::Invalid)?;
     }
     if let Some(v) = &q.equals {
@@ -755,6 +773,31 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
         AND (?4 IS NULL OR instr(json(data), ?4) > 0)";
     let filter = params![row, q.path, q.equals, contains];
     let total: i64 = conn.query_row(&format!("SELECT count(*) FROM manifest_records WHERE {cond}"), filter, |r| r.get(0))?;
+    let (links_to_manifest, links_to_manifest_total) = crate::links::whole_links(conn, row)?;
+    let mut page = RecordsPage {
+        manifest: id.to_string(),
+        total,
+        offset,
+        limit,
+        records: Vec::new(),
+        values: Vec::new(),
+        links_to_manifest,
+        links_to_manifest_total,
+    };
+    if let Some(select) = &q.select {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT ordinal, json_type(data, ?7) IS NOT NULL, data -> ?7 FROM manifest_records WHERE {cond}
+             ORDER BY ordinal LIMIT ?5 OFFSET ?6"
+        ))?;
+        let rows: Vec<(i64, bool, Option<String>)> = stmt
+            .query_map(params![row, q.path, q.equals, contains, limit, offset, select], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        page.values = rows
+            .into_iter()
+            .map(|(ordinal, found, text)| Ok(SelectedView { ordinal, found, value: text.map(RawValue::from_string).transpose()? }))
+            .collect::<Result<_>>()?;
+        return Ok(page);
+    }
     let mut stmt = conn.prepare(&format!(
         "SELECT ordinal, json(data) FROM manifest_records WHERE {cond} ORDER BY ordinal LIMIT ?5 OFFSET ?6"
     ))?;
@@ -763,23 +806,14 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
         .collect::<rusqlite::Result<_>>()?;
     let ordinals: Vec<i64> = rows.iter().map(|r| r.0).collect();
     let mut linked = crate::links::record_links(conn, row, &ordinals)?;
-    let records = rows
+    page.records = rows
         .into_iter()
         .map(|(ordinal, text)| {
             let (links, links_total) = linked.remove(&ordinal).unwrap_or_default();
             Ok(RecordView { ordinal, data: RawValue::from_string(text)?, links, links_total })
         })
         .collect::<Result<_>>()?;
-    let (links_to_manifest, links_to_manifest_total) = crate::links::whole_links(conn, row)?;
-    Ok(RecordsPage {
-        manifest: id.to_string(),
-        total,
-        offset,
-        limit,
-        records,
-        links_to_manifest,
-        links_to_manifest_total,
-    })
+    Ok(page)
 }
 
 // ----- what links name ---------------------------------------------------------

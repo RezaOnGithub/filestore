@@ -432,6 +432,40 @@ fn records_come_in_pages_and_can_be_filtered() {
     assert!(matches!(manifest::records(&e.cat.conn, "manifest_unknown", &RecordQuery::default()), Err(Error::NotFound(_))));
 }
 
+/// `(ordinal, found, value)` of each element a selecting query gives.
+fn selected(e: &Env, id: &str, q: RecordQuery) -> Vec<(i64, bool, Option<String>)> {
+    let page = manifest::records(&e.cat.conn, id, &q).unwrap();
+    assert!(page.records.is_empty(), "no whole records");
+    page.values.iter().map(|v| (v.ordinal, v.found, v.value.as_ref().map(|v| v.get().to_string()))).collect()
+}
+
+#[test]
+fn a_query_can_select_one_element_of_each_record() {
+    let e = env();
+    e.write("files.jsonl", LIST);
+    e.verify(vec![file_as("files.jsonl", vec![builtin("jsonl")])]);
+    let id = manifest::list(&e.cat.conn, None, None).unwrap()[0].id.clone();
+    let select = |path: &str| RecordQuery { select: Some(path.into()), ..Default::default() };
+    let some = |t: &str| Some(t.to_string());
+    // The element as stored, a JSON null found, and nothing where the
+    // path names nothing.
+    assert_eq!(
+        selected(&e, &id, select("$.md5")),
+        [(0, true, some("\"9e10\"")), (1, false, None), (2, true, some("null")), (3, false, None)]
+    );
+    assert_eq!(selected(&e, &id, select("$.size"))[2], (2, true, some("1.0")));
+    assert_eq!(selected(&e, &id, select("$.tags"))[2], (2, true, some("[\"a\",\"b\"]")));
+    // With filters and paging, of the records that match.
+    let q = RecordQuery { offset: Some(1), limit: Some(1), path: Some("$.md5".into()), ..select("$.name") };
+    let page = manifest::records(&e.cat.conn, &id, &q).unwrap();
+    assert_eq!(page.total, 2);
+    assert_eq!(selected(&e, &id, q), [(2, true, some("\"notes\""))]);
+    // Without `select`, no values.
+    assert!(manifest::records(&e.cat.conn, &id, &RecordQuery::default()).unwrap().values.is_empty());
+    let err = manifest::records(&e.cat.conn, &id, &select("$.files[")).unwrap_err();
+    assert!(matches!(&err, Error::Invalid(m) if m.contains("not a JSON path")), "{err}");
+}
+
 #[test]
 fn nothing_is_added_to_the_manifests_of_a_closed_scan() {
     let e = env();

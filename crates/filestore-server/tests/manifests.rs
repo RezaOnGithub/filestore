@@ -78,10 +78,16 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert_eq!(ordinals(&format!("path={}&equals={}", q("$.name"), q("\"b.txt\""))), json!({"total": 1, "ordinals": [1]}));
     assert_eq!(ordinals(&format!("path={}&equals=6", q("$.size"))), json!({"total": 2, "ordinals": [0, 1]}));
     assert_eq!(ordinals(&format!("contains={}", q("\"x\""))), json!({"total": 1, "ordinals": [2]}));
+    // One element of each record, instead of the records.
+    let names = srv.get_json(&format!("/api/manifests/{mid}/records?select={}&limit=2&offset=1", q("$.size")));
+    assert_eq!((&names["records"], &names["total"]), (&json!([]), &json!(3)));
+    assert_eq!(names["values"], json!([{"ordinal": 1, "found": true, "value": 6}, {"ordinal": 2, "found": false, "value": null}]));
+    assert_eq!(srv.get_json(&format!("/api/manifests/{mid}/records"))["values"], json!([]));
     // A bad path, a value that is not JSON, and a bad page are 400s in the
     // error shape; an unknown manifest is 404.
     for (query, says) in [
         (format!("path={}", q("$.tags[")), "not a JSON path"),
+        (format!("select={}", q("name")), "not a JSON path"),
         (format!("path={}&equals=b.txt", q("$.name")), "not a JSON value"),
         ("equals=1".to_string(), "give `path` too"),
         ("limit=0".to_string(), "`limit`"),

@@ -794,7 +794,7 @@ of:
 | [`GET /api/converters/{name}/{version}`](#get-apiconvertersnameversion) | One converter with its script |
 | [`GET /api/manifests`](#get-apimanifests) | Manifests: all, of a Blob, or of the file at a path |
 | [`GET /api/manifests/{id}`](#get-apimanifestsid) | One manifest |
-| [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) | A manifest's records, a page at a time, filtered |
+| [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) | A manifest's records, a page at a time, filtered, with their links; or one element of each |
 | [`GET /api/files`](#get-apifiles) | The files below a directory, and whether each would resolve |
 | [`POST /api/link-statements`](#post-apilink-statements) | Submit a link statement |
 | [`GET /api/link-statements`](#get-apilink-statements) | Link statements, or those that name a manifest |
@@ -1353,12 +1353,18 @@ Query, all optional: `offset` (records to skip, default 0), `limit`
 * `contains`: text that the record's minified JSON must contain, case
   and all.
 
+And `select` (optional): a JSON path, as for `path`. The page then gives,
+instead of each record, the element at that path, in `values`: what a
+tool needs of every record, such as the file name each one gives, without
+the records themselves.
+
 | Field | Type | |
 | --- | --- | --- |
 | `manifest` | string | `manifest_…` |
 | `total` | integer | Records that pass the filters. |
 | `offset`, `limit` | integer | As used. |
-| `records` | object[] | By ordinal: `{ordinal, data, links, links_total}`, `data` the record's JSON as stored, its numbers and key order included; `links` the first 100 current links that name the record, by statement and line, as [record links](#record-links), and `links_total` all of them. A link names a record when its line gives that `record`, or, in a manifest of one record, gives `entry` alone. |
+| `records` | object[] | Without `select` (`[]` with it), by ordinal: `{ordinal, data, links, links_total}`, `data` the record's JSON as stored, its numbers and key order included; `links` the first 100 current links that name the record, by statement and line, as [record links](#record-links), and `links_total` all of them. A link names a record when its line gives that `record`, or, in a manifest of one record, gives `entry` alone. |
+| `values` | object[] | With `select` (`[]` without it), by ordinal: `{ordinal, found, value}`, `found` whether the path names an element of the record, a JSON `null` included, and `value` that element's JSON as stored, null when not found. |
 | `links_to_manifest` | object[] | The first 100 current links to the manifest as a whole (lines with neither `record` nor `entry`), by statement and line, as [record links](#record-links); the same on every page. |
 | `links_to_manifest_total` | integer | All of them. |
 
@@ -1377,8 +1383,8 @@ as a manifest's view shows them.
 | `entry`, `role` | string \| null | The line's `entry` and `role`. |
 | `paths` | string[] | Current paths where the Blob is verified or plausible, sorted. |
 
-400 for a `path` that is not a JSON path (checked as SQLite reads one,
-also beyond a step that finds nothing), an `equals` that is not JSON or
+400 for a `path` or `select` that is not a JSON path (checked as SQLite
+reads one, also beyond a step that finds nothing), an `equals` that is not JSON or
 comes without `path`, an `offset` below 0, or a `limit` out of range; 404
 for an unknown manifest.
 
