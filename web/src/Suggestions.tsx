@@ -2,9 +2,9 @@ import { useState } from "react";
 import { ApiError, api } from "./api";
 import { ReviewDialog } from "./dialogs";
 import { useApi, useApp } from "./state";
-import type { Action, Suggestion, Target } from "./types";
+import type { Action, ProposedStatement, Suggestion, Target } from "./types";
 import { displayPath, plural } from "./util";
-import { ErrorBox, Loading, PathLink, StatementLink } from "./widgets";
+import { BlobLink, ErrorBox, Loading, ManifestLink, PathLink, StatementLink } from "./widgets";
 
 const DISMISSED = "filestore.dismissed";
 
@@ -78,7 +78,12 @@ export function Suggestions() {
         <Card key={s.id} s={s} onDismiss={() => dismiss(s.id)} onReview={() => setReview(s)} reload={sugg.reload} dismissed={dismissed.has(s.id)} />
       ))}
       <h2>Semantic proposals {semantic.length > 0 && <span className="count">{semantic.length}</span>}</h2>
-      {semantic.length === 0 && <p className="muted">No proposals. Lineage suggestions appear when verified content changes at a path, or for files whose names look like versions.</p>}
+      {semantic.length === 0 && (
+        <p className="muted">
+          No proposals. Lineage suggestions appear when verified content changes at a path, or for files whose names look like versions; link suggestions for a sidecar manifest beside the file it
+          describes.
+        </p>
+      )}
       {semantic.map((s) => (
         <Card key={s.id} s={s} onDismiss={() => dismiss(s.id)} onReview={() => setReview(s)} reload={sugg.reload} dismissed={dismissed.has(s.id)} />
       ))}
@@ -139,7 +144,8 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
           )}
         </p>
       )}
-      {s.evidence.length > 0 && (
+      {s.action.type === "link_statements" && <ProposedStatements statements={s.action.statements} />}
+      {s.evidence.length > 0 && s.action.type !== "link_statements" && (
         <ul className="evidence">
           {shown.map((e, i) => (
             <li key={i}>
@@ -166,6 +172,15 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
           <button className="primary" disabled={pending} onClick={accept} title={busy ? "Will be recorded when the running scan finishes" : undefined}>
             Accept: {operationText(s.action)}
           </button>
+        ) : s.action.type === "link_statements" ? (
+          <button
+            className="primary"
+            disabled={pending}
+            onClick={accept}
+            title="Submit one link statement per pair, with this advisor as its submitter; each can be withdrawn later"
+          >
+            Accept: link {plural(s.action.statements.length, "file")}
+          </button>
         ) : (
           <button className="primary" onClick={onReview}>
             Review…
@@ -173,6 +188,49 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
         )}
         {!dismissed && <button onClick={onDismiss}>Dismiss</button>}
       </div>
+    </div>
+  );
+}
+
+/** The pairs a link suggestion would link: each sidecar, the file it describes, and that file's Blob. */
+function ProposedStatements({ statements }: { statements: ProposedStatement[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? statements : statements.slice(0, 10);
+  const at = (base: string, name: string) => (base ? `${base}/${name}` : name);
+  return (
+    <div className="small">
+      <b>Action:</b> submit {plural(statements.length, "link statement")}, each linking a file to its sidecar's manifest as a whole:
+      <table className="mini wide">
+        <thead>
+          <tr>
+            <th>Sidecar (manifest)</th>
+            <th />
+            <th>Describes</th>
+            <th>Content</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((p) => (
+            <tr key={`${p.manifest}:${p.base}/${p.path}`}>
+              <td>
+                <PathLink path={at(p.base, p.sidecar)} /> <ManifestLink id={p.manifest} />
+              </td>
+              <td className="muted">→</td>
+              <td>
+                <PathLink path={at(p.base, p.path)} />
+              </td>
+              <td>
+                <BlobLink id={p.blob} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {statements.length > shown.length && (
+        <button className="link" onClick={() => setAll(true)}>
+          show all {statements.length}
+        </button>
+      )}
     </div>
   );
 }
