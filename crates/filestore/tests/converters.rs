@@ -684,3 +684,50 @@ fn a_converter_runs_only_in_the_environment_uv_prepared_for_it() {
     }
 }
 
+
+#[test]
+fn one_deadline_covers_preparing_and_running_a_converter() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    e.cat.extraction.converter_deadline = std::time::Duration::from_secs(2);
+    e.cat.extraction.grace = std::time::Duration::from_millis(100);
+    // Preparing takes most of the deadline; the converter would run on.
+    std::fs::write(uv.join("sync.sleep"), "1.5").unwrap();
+    add(&e, "slow", "sleep 30\n");
+    e.write("list.txt", b"crab");
+    let started = std::time::Instant::now();
+    let out = convert(&e, "list.txt", "slow", json!({}));
+    let took = started.elapsed();
+    assert!(
+        took >= std::time::Duration::from_millis(1900) && took < std::time::Duration::from_millis(3000),
+        "stopped after {took:?}: the deadline covers `uv sync` too"
+    );
+    let message = diagnostic(&e, out.scan_id, "extractor_timeout");
+    assert!(message.starts_with("converter slow 1: no manifest: the converter was still running at the deadline, 2s"), "{message}");
+}
+
+#[test]
+fn the_interpreter_runs_in_the_scripts_environment() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    add(&e, "echo", ECHO);
+    e.write("list.txt", b"crab");
+    convert(&e, "list.txt", "echo", json!({"k": 1}));
+    let script = e.cat.dir().join("converters/echo/1/echo.py");
+    let env_dir = uv.join("env-echo.py");
+    let args: Vec<String> = std::fs::read_to_string(uv.join("python.args")).unwrap().lines().map(String::from).collect();
+    assert_eq!(args, [script.display().to_string(), "{\"k\":1}".to_string()]);
+    let vars: std::collections::HashMap<String, String> = std::fs::read_to_string(uv.join("python.env"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect();
+    assert_eq!(vars["VIRTUAL_ENV"], env_dir.display().to_string());
+    assert_eq!(vars["PATH0"], env_dir.join("bin").display().to_string());
+    assert_eq!((vars["PYTHONHASHSEED"].as_str(), vars["PYTHONUTF8"].as_str(), vars["PYTHONSAFEPATH"].as_str()), ("0", "1", "1"));
+    // A scratch directory of its own under the catalog's `tmp`, removed
+    // afterwards.
+    let cwd = std::path::PathBuf::from(&vars["PWD"]);
+    assert_eq!(cwd.parent().unwrap(), e.cat.dir().join("tmp").canonicalize().unwrap());
+    assert!(!cwd.exists());
+}
