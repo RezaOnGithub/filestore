@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { RegisterConverterDialog } from "./manifestDialogs";
+import { LinkFilesDialog, LinkRecordDialog, RegisterConverterDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
 import type { Manifest, RecordLink, RecordQuery, Statement } from "./types";
 import { baseName, byNameNewestFirst, displayPath, fmtBytes, plural, shortId } from "./util";
@@ -135,6 +135,7 @@ const NO_FILTER: Filter = { path: "", equals: "", contains: "" };
 function ManifestPanel({ id }: { id: string }) {
   const { nav } = useApp();
   const m = useApi(() => api.manifest(id), [id]);
+  const [dialog, setDialog] = useState<null | "link" | { record: number }>(null);
   if (!m.data) return m.error ? <ErrorBox error={m.error} /> : <Loading what="manifest" />;
   const d = m.data;
   return (
@@ -189,8 +190,15 @@ function ManifestPanel({ id }: { id: string }) {
           </tr>
         </tbody>
       </table>
+      <div className="toolbar">
+        <button onClick={() => setDialog("link")} title="Link the files that the records name, by a path in each record, to those records">
+          Link files…
+        </button>
+      </div>
       <Statements manifest={d} focus={nav.statement} />
-      <Records m={d} focus={nav.record} />
+      <Records m={d} focus={nav.record} onLink={(record) => setDialog({ record })} />
+      {dialog === "link" && <LinkFilesDialog m={d} onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === "object" && <LinkRecordDialog m={d} record={dialog.record} onClose={() => setDialog(null)} />}
     </div>
   );
 }
@@ -353,11 +361,11 @@ function Linked({ links, total, manifest }: { links: RecordLink[]; total: number
 
 /**
  * A manifest's records, a page at a time, each on one line with a click to
- * show it pretty-printed, and the files linked to it.
+ * show it pretty-printed, the files linked to it, and *Link a file…*.
  * Filters are the API's: a JSON path that must exist, optionally equal to
  * a value, and a substring.
  */
-function Records({ m, focus }: { m: Manifest; focus: number | null }) {
+function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLink(record: number): void }) {
   const [draft, setDraft] = useState<Filter>(NO_FILTER);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [offset, setOffset] = useState(focus != null ? Math.floor(focus / PAGE) * PAGE : 0);
@@ -477,6 +485,9 @@ function Records({ m, focus }: { m: Manifest; focus: number | null }) {
                     </button>
                     <span className="ordinal">{r.ordinal}</span>
                     {open.has(r.ordinal) ? <span className="muted small">record {r.ordinal}</span> : <JsonValue value={r.data} limit={LINE} />}
+                    <button className="link small record-action" onClick={() => onLink(r.ordinal)} title="Link one file to this record, by hand">
+                      link a file…
+                    </button>
                   </div>
                   {open.has(r.ordinal) && <PrettyJson value={r.data} />}
                   <Linked links={r.links} total={r.links_total} manifest={m.id} />
