@@ -48,7 +48,9 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
   // A Verify lists a directory that was never listed or changed since; not
   // one whose listing failed, until what made it fail is fixed.
   const listable = unlisted.filter((x) => !x.issue);
-  const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0;
+  // Until the list of statements is in, whether a bundle is declared here
+  // already is unknown: declaring waits for it.
+  const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0 || !statements.data;
   const mustVerify = !!d && (d.unresolved > 0 || !!rejected);
   const offerVerify = mustVerify || listable.length > 0;
 
@@ -94,6 +96,7 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
         when a file changes or goes missing. Declaring records a link statement in the catalog and changes no file; it can be withdrawn, and stays in history.
       </p>
       <ErrorBox error={error ?? files.error} />
+      <ErrorBox error={statements.error && `Cannot tell whether a bundle is declared here already: ${statements.error}`} />
       {!d ? (
         <Loading what="the files below" />
       ) : d.total === 0 ? (
@@ -167,6 +170,7 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
               {boundaries.map((x) => x.path).join(", ")}.
             </p>
           )}
+          {!statements.data && !statements.error && <p className="muted small">Looking up the bundles declared here…</p>}
           {here.length === 1 && (
             <div className="note">
               <p>
