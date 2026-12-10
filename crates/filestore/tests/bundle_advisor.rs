@@ -332,3 +332,21 @@ fn a_bundle_that_names_its_blobs_counts_from_the_publication_before_it() {
     e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
     assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), stmt)]);
 }
+
+#[test]
+fn a_superseded_bundle_is_not_proposed() {
+    let e = env();
+    crab(&e, "c");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let old = declare(&e, "c");
+    let text = format!(
+        "{{\"filestore_links\": 1, \"submitter\": {{\"name\": \"test\", \"version\": \"1\", \"configuration\": \"c\"}}, \"base\": \"c\", \"bundle\": true, \"replaces\": \"{old}\"}}\n{{\"path\": \"crab_meta.xml\"}}"
+    );
+    let new = match links::submit(&e.cat.conn, &text).unwrap() {
+        Submission::Accepted(a) => a.id,
+        Submission::Rejected(r) => panic!("{}", r.message()),
+    };
+    touch_later(&e, "c/crab_meta.xml");
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert_eq!(proposed(&e), vec![(Operation::Check, "c".into(), new)], "only the bundle that replaced it");
+}
