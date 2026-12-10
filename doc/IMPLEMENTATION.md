@@ -1253,8 +1253,7 @@ field was added.
   them through a button that says so. When current bundles are declared
   at the directory, it names them; with exactly one, it offers to
   replace it (checked by default), which sends `replaces`, and otherwise
-  says that it declares alongside. Otherwise it submits a statement
-  with
+  says that it declares alongside. It submits a statement with
   `bundle: true`, the directory as `base`, and one `path` line per file,
   as a `Blob` built from one part per line. The UI names itself as the
   submitter: `filestore-web`, the version of `web/package.json`, and the
