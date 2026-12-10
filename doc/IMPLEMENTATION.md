@@ -1293,9 +1293,10 @@ field was added.
   state, or "not checked" where it applies on the declaration alone; dimmed,
   like tags, unless the file is verified. Browse's *Last check* column
   shows a comparison with another Blob than the file's own (a bundle's or
-  a request's) muted, as "other Blob: …", with which one in its tooltip:
-  a size mismatch with another Blob says nothing against a verified file. The Blob panel lists the Blob's
-  current links by statement. Scans show the bundle a scan names and the
+  a request's) muted, as "other Blob", with which one and the result in
+  its tooltip: a size mismatch with another Blob says nothing against a
+  verified file. The Blob panel lists the Blob's current links by
+  statement. Scans show the bundle a scan names and the
   state it found. History renders the summaries of link statement
   operations from their recorded change (the bundle, its files and base,
   and the submitter), and shortens statement and Blob IDs in every
@@ -1359,8 +1360,12 @@ field was added.
   at…* the new base, an edit found by a plain Check (newer evidence, the
   advisor's proposal, accepted: damaged, counted on the tab), an added
   file in the report, withdrawal and the history toggle, a stale list
-  rejected by the server, and declaring the large directory. Those
-  scripts are scratch and not part of the repository.
+  rejected by the server, and declaring the large directory; after the
+  review, a check at the wrong directory dismissed and shown with the
+  history toggle, a directory below that cannot be listed (a warning,
+  declared without it), and declaring again where a bundle is
+  (replacing it). Those scripts are scratch and not part of the
+  repository.
 
 ---
 

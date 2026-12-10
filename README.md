@@ -152,7 +152,9 @@ instead of the embedded copy.
    *unresolved*) and the report of every path. Move the directory and use
    **Check at…** to check it at its new place. After an edit, a
    suggestion proposes checking the bundle again; a damaged bundle is
-   counted on the tab. **Withdraw…** ends a bundle; it stays in history.
+   counted on the tab. A check made at the wrong directory can be
+   dismissed there (**Dismiss…**), and undone. **Withdraw…** ends a
+   bundle; it stays in history.
 9. **Restore.** Replace the root directory with a copy (for example
    `mv root root.old && cp -a root.old root`). The next scan fails with
    *root replaced* rather than reporting everything deleted. **Review

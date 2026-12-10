@@ -435,7 +435,7 @@ function LastCheck({ e }: { e: Entry }) {
         className="check muted"
         title={`The latest check compared this file with another Blob, ${c.blob}, which a request or a bundle named, not with ${e.blob}: ${result}. It does not change this file's evidence.`}
       >
-        other Blob: {result}
+        other Blob
       </span>
     );
   return <span className={`check ck-${c.result}`}>{result}</span>;
