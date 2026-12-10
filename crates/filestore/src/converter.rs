@@ -208,16 +208,57 @@ fn stderr_tail(stderr: &str) -> String {
     format!("…{}", &text[cut..])
 }
 
+/// What a step of a converter's run wrote to standard output, or why it
+/// failed, naming the step.
+fn step(r: std::result::Result<tool::Finished, ToolError>, what: &str) -> std::result::Result<Vec<u8>, SeekError> {
+    match r {
+        Ok(f) if f.status.success() => Ok(f.stdout),
+        Ok(f) => {
+            let how = match f.status.code() {
+                Some(c) => format!("exit status {c}"),
+                None => f.failure(),
+            };
+            let tail = stderr_tail(&f.stderr);
+            Err(SeekError::Failed(if tail.is_empty() {
+                format!("{what}: {how}")
+            } else {
+                format!("{what}: {how}; standard error: {tail}")
+            }))
+        }
+        Err(ToolError::Missing) if what.starts_with("uv") => Err(SeekError::Missing("uv".into())),
+        Err(ToolError::Missing) => Err(SeekError::Failed(format!("{what} does not exist"))),
+        Err(ToolError::Timeout) => Err(SeekError::Timeout(what.into())),
+        Err(ToolError::Failed(m)) => Err(SeekError::Failed(format!("{what}: {m}"))),
+    }
+}
+
+/// The virtual environment that holds interpreter `python`, if it is in
+/// one: `<env>/bin/python`, beside `<env>/pyvenv.cfg`.
+fn environment_of(python: &Path) -> Option<&Path> {
+    let env = python.parent()?.parent()?;
+    env.join("pyvenv.cfg").is_file().then_some(env)
+}
+
 /// Run converter `name` `version`, whose stored text is `text`, on the open
 /// file with its canonical configuration `config`, and render what it
-/// prints as JSON Lines. It runs as `uv run --script`, from a file the text
-/// is written to in the catalog, through `tool::run`: the file is its
-/// descriptor 3 and never a path, `config` its only argument, and its
-/// deadline (`Settings::converter_deadline`) covers `uv` installing the
-/// script's dependencies. `--no-config` and `--no-project` keep `uv` from
-/// reading `pyproject.toml`, `uv.toml`, or `.python-version` files around
-/// the catalog; the scratch directory `tool::run` gives it is in the
-/// catalog, never in the managed tree.
+/// prints as JSON Lines. The text is written to a file in the catalog
+/// (`script_file`), and three programs run through `tool::run`, under one
+/// deadline (`Settings::converter_deadline`) that covers them all:
+///
+/// 1. `uv sync --no-config --quiet --script <file>` makes or updates the
+///    script's environment from its inline metadata, installing its
+///    dependencies on first use;
+/// 2. `uv python find --no-config --script <file>` names the
+///    environment's interpreter;
+/// 3. that interpreter runs the file, with `config` as its only argument
+///    and the managed file as its descriptor 3, never a path.
+///
+/// The converter is thus a direct child, not a grandchild under `uv run`:
+/// the death signal, the deadline, and the process-group kill reach
+/// Python itself. `--no-config` keeps `uv` from reading `pyproject.toml`,
+/// `uv.toml`, or `.python-version` files, the user's included; the
+/// working directory is the scratch directory `tool::run` gives each
+/// program, under the catalog, never in the managed tree.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     conn: &Connection,
@@ -231,9 +272,22 @@ pub fn run(
 ) -> std::result::Result<Rendered, SeekError> {
     let path = script_file(catalog, name, version, text)
         .map_err(|e| SeekError::Failed(format!("cannot write its script into {}: {e}", catalog.join(SCRIPT_DIR).display())))?;
-    let mut cmd = Command::new(&settings.uv);
-    cmd.args(["run", "--no-config", "--no-project", "--quiet", "--script"])
-        .arg(&path)
+    let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit);
+    let mut sync = Command::new(&settings.uv);
+    sync.args(["sync", "--no-config", "--quiet", "--script"]).arg(&path);
+    step(tool::run(sync, None, &limits), "uv sync")?;
+    let mut find = Command::new(&settings.uv);
+    find.args(["python", "find", "--no-config", "--script"]).arg(&path);
+    let found = step(tool::run(find, None, &limits), "uv python find")?;
+    let python = PathBuf::from(String::from_utf8_lossy(&found).trim());
+    if !python.is_absolute() {
+        return Err(SeekError::Failed(format!(
+            "uv python find named no interpreter: {:?}",
+            String::from_utf8_lossy(&found).trim()
+        )));
+    }
+    let mut cmd = Command::new(&python);
+    cmd.arg(&path)
         .arg(config)
         // A fixed hash seed and UTF-8 for its output, whatever the locale,
         // so that the output depends on the bytes only (DESIGN.md §4.2); no
@@ -241,21 +295,17 @@ pub fn run(
         .env("PYTHONHASHSEED", "0")
         .env("PYTHONUTF8", "1")
         .env("PYTHONSAFEPATH", "1");
-    let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit);
-    match tool::run(cmd, Some(file), &limits) {
-        Ok(f) if f.status.success() => manifest::render_jsonl(conn, &f.stdout).map_err(|m| SeekError::Failed(format!("its output: {m}"))),
-        Ok(f) => {
-            let how = match f.status.code() {
-                Some(c) => format!("exit status {c}"),
-                None => f.failure(),
-            };
-            let tail = stderr_tail(&f.stderr);
-            Err(SeekError::Failed(if tail.is_empty() { how } else { format!("{how}; standard error: {tail}") }))
+    // What `uv run` would set: the environment, and its programs first.
+    if let Some(env) = environment_of(&python) {
+        let mut paths = vec![env.join("bin")];
+        paths.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+        cmd.env("VIRTUAL_ENV", env);
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
         }
-        Err(ToolError::Missing) => Err(SeekError::Missing("uv".into())),
-        Err(ToolError::Timeout) => Err(SeekError::Timeout("uv".into())),
-        Err(ToolError::Failed(m)) => Err(SeekError::Failed(format!("uv: {m}"))),
     }
+    let out = step(tool::run(cmd, Some(file), &limits), "the converter")?;
+    manifest::render_jsonl(conn, &out).map_err(|m| SeekError::Failed(format!("its output: {m}")))
 }
 
 #[cfg(test)]

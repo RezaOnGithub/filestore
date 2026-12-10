@@ -145,15 +145,16 @@ fn a_converter_reads_the_file_as_descriptor_3_and_gets_its_configuration() {
     // One argument, the canonical configuration; the content came from
     // descriptor 3.
     assert_eq!(e.records_at("item/list.txt", "converter", "echo"), ["{\"args\":1,\"text\":\"crab\"}", "{\"config\":{\"a\":[1],\"b\":2}}"]);
-    // `uv` ran the stored text from the catalog, never the scanned file.
-    let args: Vec<String> = std::fs::read_to_string(uv.join("uv.args")).unwrap().lines().map(String::from).collect();
+    // `uv` prepared the stored text, from the catalog, and named the
+    // interpreter, which ran it: never the scanned file.
     let script = e.cat.dir().join("converters/echo-1.py");
-    assert_eq!(
-        args,
-        ["run", "--no-config", "--no-project", "--quiet", "--script", script.to_str().unwrap(), "{\"a\":[1],\"b\":2}"]
-    );
+    let shown = script.display();
+    let calls: Vec<String> = std::fs::read_to_string(uv.join("uv.log")).unwrap().lines().map(String::from).collect();
+    assert_eq!(calls, [format!("sync --no-config --quiet --script {shown}"), format!("python find --no-config --script {shown}")]);
+    let args: Vec<String> = std::fs::read_to_string(uv.join("python.args")).unwrap().lines().map(String::from).collect();
+    assert_eq!(args, [script.to_str().unwrap(), "{\"a\":[1],\"b\":2}"]);
     assert_eq!(std::fs::read_to_string(&script).unwrap(), ECHO);
-    assert!(!args.iter().any(|a| a.contains("list.txt")), "no path of the file: {args:?}");
+    assert!(!calls.iter().chain(&args).any(|a| a.contains("list.txt")), "no path of the file: {calls:?} {args:?}");
     // The manifest leads to the converter's row, and so to its script.
     let row: i64 = e.cat.conn.query_row("SELECT converter_id FROM manifests", [], |r| r.get(0)).unwrap();
     assert_eq!(converter::detail(&e.cat.conn, "echo", "1").unwrap().converter.manifests, 1);
@@ -188,7 +189,7 @@ fn a_converter_that_fails_gives_no_manifest() {
     add(&e, "blank", "echo '{\"a\": 1}'\necho\necho '{\"a\": 2}'\n");
     e.write("list.txt", b"crab");
     for (name, says) in [
-        ("fails", "converter fails 1: no manifest: exit status 3; standard error: first\nbad input"),
+        ("fails", "converter fails 1: no manifest: the converter: exit status 3; standard error: first\nbad input"),
         ("nonjson", "converter nonjson 1: no manifest: its output: line 2 is not one JSON value"),
         ("blank", "converter blank 1: no manifest: its output: line 2 is blank"),
     ] {
@@ -237,7 +238,10 @@ fn a_converter_is_stopped_at_its_deadline() {
     let out = convert(&e, "list.txt", "slow", json!({}));
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
     let message = diagnostic(&e, out.scan_id, "extractor_timeout");
-    assert_eq!(message, "converter slow 1: no manifest: uv did not finish within 300ms and was killed");
+    assert_eq!(
+        message,
+        "converter slow 1: no manifest: the converter was still running at the deadline, 300ms for the whole run, and was killed"
+    );
     assert!(e.manifests_at("list.txt").is_empty());
     assert_eq!(e.count("SELECT count(*) FROM extractor_failures WHERE code = 'extractor_timeout'"), 1);
 }
@@ -451,4 +455,120 @@ fn the_example_converter_renders_an_archive_org_file_list() {
     let other = e.verify(vec![file_as("other.xml", vec![common::converter("ia-files", "1", json!({}))])]);
     assert!(diagnostic(&e, other.scan_id, "extractor_failed").contains("not an Archive.org file list"));
     e.assert_rebuild_matches();
+}
+
+// ----- a converter dies with the scanner and at its deadline (real `uv`) ----
+
+/// A process ID written to `file`, waiting up to a minute: preparing a
+/// script's environment can take a while the first time.
+fn pid_in(file: &std::path::Path) -> Vec<u32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            let pids: Vec<u32> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if !pids.is_empty() {
+                return pids;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "no process ID in {}", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Whether process `pid` has ended: gone, or a zombie waiting to be
+/// reaped by whoever adopted it. Waits up to five seconds for it.
+fn ends(pid: u32) -> bool {
+    let dead = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        Ok(stat) => stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z')),
+    };
+    (0..500).any(|_| {
+        dead() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }
+    })
+}
+
+/// The parent of process `pid`, from `/proc`.
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// A converter that writes `<pids>` (its own process ID, and with `child`
+/// that of a `sleep` it starts, ignoring SIGTERM) and then sleeps.
+fn sleeper(pids: &std::path::Path, child: bool) -> String {
+    let tmp = pids.with_extension("tmp");
+    let start = if child {
+        "import signal, subprocess\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nkid = subprocess.Popen([\"sleep\", \"600\"]).pid\n"
+    } else {
+        "kid = ''\n"
+    };
+    format!(
+        "# /// script\n# dependencies = []\n# ///\nimport os, time\n{start}\
+         with open({tmp:?}, 'w') as f:\n    f.write(f'{{os.getpid()}} {{kid}}')\nos.replace({tmp:?}, {pids:?})\ntime.sleep(600)\n",
+        tmp = tmp.display().to_string(),
+        pids = pids.display().to_string(),
+    )
+}
+
+/// Not a test of its own: `a_converter_dies_with_the_scanner` runs it in a
+/// separate process, which it then kills.
+#[test]
+#[ignore = "a helper process for a_converter_dies_with_the_scanner"]
+fn helper_scans_with_a_sleeping_converter() {
+    let Some(dir) = std::env::var_os("FILESTORE_CONVERTER_HELPER_DIR") else {
+        return;
+    };
+    let e = env_named("uv-death");
+    converter::register(&e.cat.conn, "sleeper", "1", &sleeper(&std::path::Path::new(&dir).join("pids"), false)).unwrap();
+    e.write("f.txt", b"bytes");
+    e.verify(vec![file_as("f.txt", vec![common::converter("sleeper", "1", json!({}))])]);
+}
+
+#[test]
+fn a_converter_dies_with_the_scanner() {
+    if !uv_present() {
+        return;
+    }
+    let tmp = tempfile::Builder::new().prefix("death").tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.local/test-tmp")).unwrap();
+    let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["helper_scans_with_a_sleeping_converter", "--exact", "--ignored"])
+        .env("FILESTORE_CONVERTER_HELPER_DIR", tmp.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = pid_in(&tmp.path().join("pids"))[0];
+    // The interpreter is the scanner's own child, not uv's.
+    assert_eq!(parent_of(pid), Some(helper.id()), "the converter's parent");
+    helper.kill().unwrap();
+    helper.wait().unwrap();
+    assert!(ends(pid), "the converter {pid} outlived the scanner");
+}
+
+#[test]
+fn the_deadline_stops_a_converter_and_what_it_started() {
+    if !uv_present() {
+        return;
+    }
+    let mut e = env_named("uv-deadline");
+    e.cat.extraction.converter_deadline = std::time::Duration::from_secs(5);
+    e.cat.extraction.grace = std::time::Duration::from_millis(300);
+    let pids = e._tmp.path().join("pids");
+    converter::register(&e.cat.conn, "stubborn", "1", &sleeper(&pids, true)).unwrap();
+    e.write("f.txt", b"bytes");
+    let started = std::time::Instant::now();
+    let out = convert(&e, "f.txt", "stubborn", json!({}));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    let message = diagnostic(&e, out.scan_id, "extractor_timeout");
+    assert!(message.starts_with("converter stubborn 1: no manifest: the converter was still running at the deadline"), "{message}");
+    let found = pid_in(&pids);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for pid in found {
+        assert!(ends(pid), "{pid} survived the deadline");
+    }
+    assert!(e.manifests_at("f.txt").is_empty());
+    assert_eq!(e.state("f.txt").unwrap().content, "verified", "the content result stands");
 }

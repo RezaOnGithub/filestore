@@ -305,20 +305,33 @@ pub fn fake_tools_in(e: &mut Env, name: &str, version: &str, bodies: &[(&str, &s
 
 // ----- converters, with a script standing in for `uv` -----------------------
 
-/// Install a shell script as `uv`. It writes its arguments, one per line,
-/// to `uv.args` in its directory, and runs the converter's script (the
-/// argument after `--script`) with `sh`, passing it the arguments after
-/// that: converters registered in these tests are shell scripts. Returns
-/// the directory that holds it.
+/// Install shell scripts as `uv` and as the interpreter it names. `uv`
+/// appends each command line it gets to `uv.log` in its directory; `uv
+/// sync` succeeds, and `uv python find` names the stand-in interpreter,
+/// which writes its arguments, one per line, to `python.args` and runs the
+/// converter's script (its first argument) with `sh`, passing it the rest:
+/// converters registered in these tests are shell scripts. Returns the
+/// directory that holds them.
 pub fn fake_uv(e: &mut Env) -> PathBuf {
     let dir = e._tmp.path().join("uv");
     fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("uv");
-    let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/uv.args\"\n\
-                  while [ $# -gt 0 ] && [ \"$1\" != --script ]; do shift; done\nshift\nscript=$1\nshift\n\
-                  exec sh \"$script\" \"$@\"\n";
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    e.cat.extraction.uv = path;
+    let python = dir.join("python");
+    let uv = dir.join("uv");
+    let scripts = [
+        (&python, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/python.args\"\nexec sh \"$@\"\n".to_string()),
+        (
+            &uv,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/uv.log\"\n\
+                 case \"$1\" in sync) exit 0;; python) echo '{}'; exit 0;; esac\nexit 2\n",
+                python.display()
+            ),
+        ),
+    ];
+    for (path, script) in scripts {
+        fs::write(path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    e.cat.extraction.uv = uv;
     dir
 }

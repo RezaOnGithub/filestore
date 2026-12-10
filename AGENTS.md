@@ -151,7 +151,9 @@ scenarios.
   Verify's file target asks for it (`Target::manifests`). The built-in
   `json` and `jsonl` render from the bytes the read loop keeps;
   converters are registered scripts in a namespace of their own, run as
-  seeking extractors with `uv run --script` through `tool::run`, never
+  seeking extractors through `tool::run`: `uv` prepares the script's
+  environment, and its interpreter runs the script as the scanner's own
+  child, never
   given a path. Admission is all or nothing, in the read's savepoint, one
   manifest per Blob and identity, compared by a hash of the records that
   never leaves the catalog. Tests substitute a script for `uv`

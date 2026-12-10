@@ -8,10 +8,12 @@ A Filestore converter (DESIGN.md §12.1). Register it with
 
     filestore converter add --catalog CAT --name ia-files --version 1 < ia_files.py
 
-and ask a Verify to render a file list with it. Filestore runs the stored
-text with `uv run --script`: the file is open on descriptor 3, which this
-reads as `/dev/fd/3`, and the only argument is the converter's
-configuration as JSON text. It takes no settings, so that is `{}`.
+and ask a Verify to render a file list with it. Filestore has `uv`
+prepare the script's environment from the metadata above and runs the
+stored text with the environment's interpreter: the file is open on
+descriptor 3, which this reads as `/dev/fd/3`, and the only argument is
+the converter's configuration as JSON text. It takes no settings, so
+that is `{}`.
 
 It prints one JSON record per `<file>` element, in document order, after
 validating every one against the `File` model; any error exits with a

@@ -1234,12 +1234,15 @@ whole file. An empty file is a JSON Lines manifest without records, and
 not a JSON document. A file over 64 MiB is not rendered.
 
 A file in any other format is rendered by a **converter**: a Python script
-with PEP 723 inline metadata, registered under a name and version, which
-Filestore runs with `uv run --script`. It receives the file open on
-descriptor 3 (`/dev/fd/3`), never its path, and its configuration, the
-canonical JSON text of the request's `config`, as its only argument; it
-prints JSON Lines, which the rules above judge, and exits with status 0. A
-converter's run has 120 s, `uv` installing the script's dependencies
+with PEP 723 inline metadata, registered under a name and version.
+Filestore has `uv` prepare the script's environment (`uv sync --script`,
+then `uv python find --script`) and runs the environment's interpreter on
+the script itself, so that the converter is the scanner's own child and
+stops with it. It receives the file open on descriptor 3 (`/dev/fd/3`),
+never its path, and its configuration, the canonical JSON text of the
+request's `config`, as its only argument; it prints JSON Lines, which the
+rules above judge, and exits with status 0. A converter's run has 120 s,
+`uv` preparing the environment and installing the script's dependencies
 included; the first run of a script needs network access for that, and
 later runs find its environment cached. A missing `uv`, a run past the
 deadline, an exit status other than 0, more than 64 MiB of output, or

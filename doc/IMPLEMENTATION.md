@@ -1130,9 +1130,24 @@ below are where they left room.
   extractor, run after the registry's on the same handle, and skipped for
   content that has its manifest. The stored text is written to
   `<catalog>/converters/<name>-<version>.py` (again whenever the file
-  differs) and run through `tool::run` as `uv run --no-config --no-project
-  --quiet --script <that file> <config>`, with `PYTHONHASHSEED=0`,
-  `PYTHONUTF8=1`, and `PYTHONSAFEPATH=1`. Why so, with uv 0.13.10:
+  differs), and three programs run through `tool::run`:
+  1. `uv sync --no-config --quiet --script <that file>` makes or updates
+     the script's environment from its inline metadata, installing its
+     dependencies on first use;
+  2. `uv python find --no-config --script <that file>` names the
+     environment's interpreter;
+  3. that interpreter runs the file, with the configuration as its only
+     argument, the managed file as descriptor 3, `PYTHONHASHSEED=0`,
+     `PYTHONUTF8=1`, `PYTHONSAFEPATH=1`, and, as `uv run` would set them,
+     `VIRTUAL_ENV` and the environment's `bin` first on `PATH`.
+
+  **Not `uv run`** (a departure from DESIGN.md §12.1's wording): `uv run`
+  starts Python as its own child, so the death signal of `tool::run`
+  reached uv but not the converter, which a killed scanner left running
+  without a deadline. The interpreter is now the scanner's own child, and
+  the death signal, the deadline, and the process-group kill reach it. A
+  script without a PEP 723 block fails at `uv sync` (§12.1 requires one).
+  Why the rest is so, with uv 0.13.10:
   * uv keeps a script's environment under `~/.cache/uv/environments-v2/`
     by the script's path. Writing the text into each run's scratch
     directory, as the thumbnail tools' files are, made a new environment
@@ -1140,26 +1155,27 @@ below are where they left room.
   * Without `--no-config`, uv honours a `.python-version` (and `uv.toml`,
     `pyproject.toml`) in the directories above the scratch directory,
     that is, above the catalog: a script asking for Python ≥ 3.12 ran on
-    3.10 that way. `--no-project` keeps a surrounding project out, which
-    a script with inline metadata ignores anyway. The managed tree is
-    never consulted: the working directory is the scratch directory under
-    `<catalog>/tmp/`, and the file is descriptor 3.
+    3.10 that way, under `uv sync` as under `uv run`. The managed tree is
+    never consulted: each program's working directory is a scratch
+    directory under `<catalog>/tmp/`, and only the interpreter gets the
+    file, as descriptor 3.
   * The configuration's canonical text is the only argument; a fixed hash
     seed and UTF-8 output make the output depend on the bytes alone where
     Python would otherwise vary it; no script directory on `sys.path`.
 
-  One deadline, `Settings::converter_deadline` (120 s), covers the whole
-  run, uv resolving and installing dependencies included; the first run
-  of a script needs network access, later ones find the environment in
-  uv's cache. uv's own environment variables (`UV_CACHE_DIR`, …) apply.
-  Standard output is capped at the manifest limit and judged by the
-  `jsonl` rules. A missing uv (`extractor_tool_missing`), a timeout
-  (`extractor_timeout`), an exit status other than 0 (`extractor_failed`,
-  quoting the last 1,000 bytes of standard error), or output that breaks
-  the rules gives a diagnostic and an `extractor_failures` row naming the
-  converter, and the content result stands. `PR_SET_PDEATHSIG` reaches uv
-  but not the Python process uv starts, as with a shell script's children
-  (1.10). `examples/converters/ia_files.py` is the documented example: an
+  One deadline, `Settings::converter_deadline` (120 s), covers the three,
+  uv resolving and installing dependencies included; the first run of a
+  script needs network access, later ones find the environment in uv's
+  cache (preparing it again then takes about 30 ms). uv's own environment
+  variables (`UV_CACHE_DIR`, …) apply. Standard output is capped at the
+  manifest limit and judged by the `jsonl` rules. A missing uv
+  (`extractor_tool_missing`), a timeout (`extractor_timeout`, naming the
+  step that was running), an exit status other than 0 of any step
+  (`extractor_failed`, naming the step and quoting the last 1,000 bytes
+  of its standard error, as for an unsatisfiable dependency or no
+  network), or output that breaks the rules gives a diagnostic and an
+  `extractor_failures` row naming the converter, and the content result
+  stands. `examples/converters/ia_files.py` is the documented example: an
   Archive.org `_files.xml` as one record per `<file>`, validated by
   pydantic models, with pinned dependencies; DESIGN.md §12.4 shows it.
 * **Admission** (§9.3, §12.1). In the read's savepoint, with the content

@@ -2043,7 +2043,10 @@ impl Run<'_> {
                 SeekError::Missing(tool) => ("extractor_tool_missing", format!("{tool} is not installed")),
                 SeekError::Timeout(tool) => (
                     "extractor_timeout",
-                    format!("{tool} did not finish within {:?} and was killed", self.settings.converter_deadline),
+                    format!(
+                        "{tool} was still running at the deadline, {:?} for the whole run, and was killed",
+                        self.settings.converter_deadline
+                    ),
                 ),
                 SeekError::Failed(m) => ("extractor_failed", m.clone()),
             };
