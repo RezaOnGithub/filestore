@@ -1875,8 +1875,17 @@ field was added.
   in the file pane, the Blob panel, and the Bundles tab, a link to its
   record, a file linked by hand (an entry that names nothing rejected),
   the sidecar suggestion accepted and not offered again, and a
-  withdrawal that makes it eligible again. Those scripts are scratch and
-  not part of the repository.
+  withdrawal that makes it eligible again; after the review, the same
+  run against a release build, and: records whose members JavaScript
+  would reorder or merge, shown as stored; §12.4's item metadata
+  rendered by a converter and linked to the item's files as a whole; a
+  list of 2,108 manifests, paged and filtered on the server; a base
+  changed in *Link files…* while a scan held the catalog (the dialog
+  waits, Link disabled, nothing recorded); and a registration refused
+  while the server stopped (no hint of a conflict). The reviewer's
+  measurements of a 29 MB record were run again: no long tasks while
+  idle, a click answered in 0.1 s. Those scripts are scratch and not
+  part of the repository.
 
 ---
 
