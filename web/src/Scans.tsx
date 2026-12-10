@@ -31,7 +31,7 @@ function duration(s: ScanView): string {
 }
 
 export function Scans() {
-  const { nav, go, status } = useApp();
+  const { nav, go, busyScan } = useApp();
   const scans = useApi(() => api.scans(), []);
   if (!scans.data) return scans.error ? <ErrorBox error={scans.error} /> : <Loading what="scans" />;
   return (
@@ -53,7 +53,7 @@ export function Scans() {
           </thead>
           <tbody>
             {scans.data.map((s) => {
-              const running = status?.busy?.scan_id === s.id;
+              const running = busyScan === s.id;
               return (
                 <tr key={s.id} className={nav.scan === s.id ? "sel" : ""} onClick={() => go({ scan: s.id })}>
                   <td>{s.id}</td>
@@ -200,11 +200,11 @@ function ScanManifests({ d }: { d: ScanDetail }) {
 }
 
 function ScanPanel({ id }: { id: number }) {
-  const { status, toast, pollNow } = useApp();
+  const { busyScan, toast, pollNow } = useApp();
   const d = useApi(() => api.scan(id), [id]);
   if (!d.data) return d.error ? <ErrorBox error={d.error} /> : <Loading what={`scan #${id}`} />;
   const s = d.data.scan;
-  const running = status?.busy?.scan_id === s.id;
+  const running = busyScan === s.id;
   const counts = s.summary?.counts ?? {};
   const cancel = async () => {
     const r = await api.cancelScan(s.id);

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useApp } from "./state";
 import type { Assignment, BundleCheck, Link, Manifest, Status } from "./types";
-import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtBytes, fmtTime, jsonText, parentPath, shortId } from "./util";
+import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtBytes, fmtTime, jsonTextUpTo, parentPath, shortId } from "./util";
 
 export function Badge({ status, issue }: { status: Status; issue?: boolean }) {
   return (
@@ -103,11 +103,11 @@ export function ErrorBox({ error }: { error: string | null | undefined }) {
 }
 
 export function Loading({ what }: { what?: string }) {
-  const { busy, status } = useApp();
+  const { busyScan } = useApp();
   return (
     <div className="muted pad">
-      {busy
-        ? `Waiting for scan #${status?.busy?.scan_id} to release the catalog${what ? ` (${what})` : ""}…`
+      {busyScan != null
+        ? `Waiting for scan #${busyScan} to release the catalog${what ? ` (${what})` : ""}…`
         : `Loading${what ? ` ${what}` : ""}…`}
     </div>
   );
@@ -208,10 +208,14 @@ export function Rendering({ m }: { m: Manifest }) {
   );
 }
 
-/** A JSON value compactly on one line, cut at `limit` characters; a click shows it pretty-printed. */
-export function JsonValue({ value, limit = 160 }: { value: unknown; limit?: number }) {
+/**
+ * A JSON value compactly on one line, cut at `limit` characters; a click
+ * shows it pretty-printed. The text is written once per value, and only
+ * as far as it is shown.
+ */
+export const JsonValue = memo(function JsonValue({ value, limit = 160 }: { value: unknown; limit?: number }) {
   const [open, setOpen] = useState(false);
-  const text = jsonText(value);
+  const line = useMemo(() => jsonTextUpTo(value, 0, limit), [value, limit]);
   if (open)
     return (
       <span className="json-value open">
@@ -221,27 +225,26 @@ export function JsonValue({ value, limit = 160 }: { value: unknown; limit?: numb
         <PrettyJson value={value} />
       </span>
     );
-  const cut = text.length > limit;
   return (
-    <span className={cut || /[[{]/.test(text[0] ?? "") ? "json-value mono clickable" : "json-value mono"} onClick={() => setOpen(true)} title="Show it pretty-printed">
-      {cut ? `${text.slice(0, limit)}…` : text}
+    <span className={line.cut || /[[{]/.test(line.text[0] ?? "") ? "json-value mono clickable" : "json-value mono"} onClick={() => setOpen(true)} title="Show it pretty-printed">
+      {line.cut ? `${line.text}…` : line.text}
     </span>
   );
-}
+});
 
 /** Pretty-printed JSON text shown at most. */
 const PRETTY_LIMIT = 256 * 1024;
 
-/** A JSON value pretty-printed, in monospace; cut beyond `PRETTY_LIMIT` characters. */
-export function PrettyJson({ value }: { value: unknown }) {
-  const text = jsonText(value, 2);
+/** A JSON value pretty-printed, in monospace; written once per value, and cut beyond `PRETTY_LIMIT` characters. */
+export const PrettyJson = memo(function PrettyJson({ value }: { value: unknown }) {
+  const pretty = useMemo(() => jsonTextUpTo(value, 2, PRETTY_LIMIT), [value]);
   return (
     <>
-      <pre className="json">{text.length > PRETTY_LIMIT ? `${text.slice(0, PRETTY_LIMIT)}\n…` : text}</pre>
-      {text.length > PRETTY_LIMIT && <div className="muted small">Only the first {fmtBytes(PRETTY_LIMIT)} of its {fmtBytes(text.length)} of text are shown.</div>}
+      <pre className="json">{pretty.cut ? `${pretty.text}\n…` : pretty.text}</pre>
+      {pretty.cut && <div className="muted small">Only the first {fmtBytes(PRETTY_LIMIT)} of its text are shown.</div>}
     </>
   );
-}
+});
 
 /**
  * What a link names in its manifest: the manifest, record, and entry, and

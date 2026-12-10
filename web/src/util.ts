@@ -389,19 +389,55 @@ export function parseExact(text: string): unknown {
 }
 
 /** JSON text of a value from `parseExact`, as stored: minified, or indented by `indent` spaces. */
-export function jsonText(value: unknown, indent = 0, depth = 0): string {
-  if (value instanceof RawNumber) return value.text;
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  const pad = indent ? `\n${" ".repeat(indent * (depth + 1))}` : "";
-  const end = indent ? `\n${" ".repeat(indent * depth)}` : "";
-  const sep = indent ? ": " : ":";
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    return `[${value.map((v) => pad + jsonText(v, indent, depth + 1)).join(",")}${end}]`;
-  }
-  const entries = entriesOf(value);
-  if (entries.length === 0) return "{}";
-  return `{${entries.map(([k, v]) => pad + JSON.stringify(k) + sep + jsonText(v, indent, depth + 1)).join(",")}${end}}`;
+export function jsonText(value: unknown, indent = 0): string {
+  return jsonTextUpTo(value, indent, Infinity).text;
+}
+
+/**
+ * The first `limit` characters of `jsonText(value, indent)`, and whether
+ * there are more: what a view shows of a value, written only that far,
+ * so that a record of many megabytes costs what its first line does.
+ */
+export function jsonTextUpTo(value: unknown, indent: number, limit: number): { text: string; cut: boolean } {
+  const parts: string[] = [];
+  let length = 0;
+  const put = (t: string) => {
+    parts.push(t);
+    length += t.length;
+  };
+  const write = (v: unknown, depth: number) => {
+    if (length > limit) return;
+    if (v instanceof RawNumber) return put(v.text);
+    if (typeof v === "string") return put(JSON.stringify(v.length > limit ? v.slice(0, limit) : v));
+    if (v === null || typeof v !== "object") return put(JSON.stringify(v) ?? "null");
+    const pad = indent ? `\n${" ".repeat(indent * (depth + 1))}` : "";
+    const end = indent ? `\n${" ".repeat(indent * depth)}` : "";
+    const sep = indent ? ": " : ":";
+    let n = 0;
+    // Each member, until the limit: an array of a million elements costs
+    // what its first few do.
+    const member = (k: string | null, x: unknown) => {
+      put((n++ ? "," : "") + pad + (k === null ? "" : JSON.stringify(k) + sep));
+      write(x, depth + 1);
+      return length <= limit;
+    };
+    if (Array.isArray(v)) {
+      put("[");
+      for (const x of v) if (!member(null, x)) return;
+      return put(n ? end + "]" : "]");
+    }
+    put("{");
+    const ordered = (v as Ordered)[ENTRIES];
+    if (ordered) {
+      for (const [k, x] of ordered) if (!member(k, x)) return;
+    } else {
+      for (const k in v) if (!member(k, (v as Record<string, unknown>)[k])) return;
+    }
+    put(n ? end + "}" : "}");
+  };
+  write(value, 0);
+  const text = parts.join("");
+  return text.length > limit ? { text: text.slice(0, limit), cut: true } : { text, cut: false };
 }
 
 /** Converters by name, and of one name the newest version first. */

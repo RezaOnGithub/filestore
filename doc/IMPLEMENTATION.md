@@ -1511,7 +1511,12 @@ field was added.
   it could otherwise frame the UI and lure clicks into it.
 * **Navigation state** lives in the URL hash, so reloads and back/forward
   work.
-* **Polling.** `useApi` refetches when its inputs change or when
+* **Polling.** The status, polled every 1.5 s (0.4 s during a scan), is
+  a context of its own (`useStatus`), read only by the header, the busy
+  bar, and the views that show it; what other views share (`useApp`)
+  changes only when the data version, the running scan, the latest
+  publication, or the navigation does, so a poll that changed nothing
+  does not render them again. `useApi` refetches when its inputs change or when
   `data_version` changes while no scan is running. It gives only data
   fetched for its current inputs: while the request for new inputs
   loads, a view shows that it is loading, not what it had for the
@@ -1662,7 +1667,11 @@ field was added.
   manifest as a whole, and its records: 100 to a page, each on one line
   cut at 240 characters, a click away from being pretty-printed (cut at
   256 KiB), with the files or Blobs linked to it beneath, all from one
-  request per page. The filters are the API's; a refused one shows the
+  request per page. Each value's text is written once, and only as far
+  as it is shown (`jsonTextUpTo`), and a record's row renders again only
+  when the record or its state changes: with a record of 29 MB on screen
+  the tab spends no time in long tasks while idle, where writing the
+  whole record on every status poll had kept it busy 10 s in 10. The filters are the API's; a refused one shows the
   server's message beside the fields and no stale page. The address can
   name a record (its page opens with it shown) and a statement. The
   Converters section lists converters and shows a script read-only, in
@@ -1673,8 +1682,8 @@ field was added.
   last step, in general. A base directory (by default that of the
   manifest's file; the *Check at…* picker changes it) and the JSON path
   at which each record names its file relative to the base (the
-  string-valued top-level keys of the first 20 records are offered,
-  `$.name` first; any path can be typed). The dialog reads the value at
+  string-valued top-level keys of the records the view shows, or else of
+  the first 20, are offered, `$.name` first; any path can be typed). The dialog reads the value at
   the path of every record (`select`, 1,000 a page) and `GET /api/files`
   for the base, and previews: records that name a file that resolves; a
   file that would not (with the reasons, and a Verify of the base offered

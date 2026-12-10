@@ -9,7 +9,7 @@ import { History, Settings } from "./Misc";
 import { Scans } from "./Scans";
 import { Suggestions } from "./Suggestions";
 import { Tags } from "./Tags";
-import { AppProvider, useApi, useApp } from "./state";
+import { AppProvider, useApi, useApp, useStatus } from "./state";
 import type { Tab } from "./state";
 import { fmtBytes } from "./util";
 import { Ago, Modal } from "./widgets";
@@ -36,7 +36,8 @@ const TABS: [Tab, string][] = [
 ];
 
 function Shell() {
-  const { nav, go, status, toasts, unauthorized } = useApp();
+  const { nav, go, unauthorized } = useApp();
+  const { status, toasts } = useStatus();
   const sugg = useApi(() => api.suggestions(), []);
   const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
   const semCount = (sugg.data?.length ?? 0) - scanCount;
@@ -119,7 +120,7 @@ function Unauthorized() {
 }
 
 function StatusArea() {
-  const { status } = useApp();
+  const { status } = useStatus();
   if (!status) return <span className="status-area" />;
   const last = status.last_scan;
   const queued = status.queued.length;
@@ -144,7 +145,8 @@ function StatusArea() {
 
 /** Progress of the running scan, which holds the catalog exclusively. */
 function BusyBar() {
-  const { status, go, toast, pollNow } = useApp();
+  const { go, toast, pollNow } = useApp();
+  const { status } = useStatus();
   const p = status?.busy;
   if (!p) return null;
   const cancel = async () => {
@@ -172,7 +174,8 @@ function BusyBar() {
 }
 
 function RootBanner() {
-  const { status, toast, pollNow } = useApp();
+  const { toast, pollNow } = useApp();
+  const { status } = useStatus();
   const [confirm, setConfirm] = useState(false);
   const pending = status?.info?.pending_root_change;
   if (!pending) return null;

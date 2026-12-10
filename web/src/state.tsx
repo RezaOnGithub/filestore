@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { adoptToken, api, onUnauthorized, takeTokenFromUrl } from "./api";
 import type { Operation, ServerStatus, Target } from "./types";
@@ -91,12 +91,22 @@ export interface Toast {
   kind: "info" | "error";
 }
 
+/**
+ * What views share, apart from the server's status: it changes only when
+ * one of these does, so that a view does not render again on a status
+ * poll that changed nothing it shows.
+ */
 interface AppCtx {
-  status: ServerStatus | null;
   /** The server refused a request: this browser lacks the access token. */
   unauthorized: boolean;
+  /** `data_version` of the latest status. */
   version: number;
+  /** A scan holds the catalog. */
   busy: boolean;
+  /** The scan that holds it, if any. */
+  busyScan: number | null;
+  /** The latest publication. */
+  publicationSeq: number;
   nav: Nav;
   go(n: Partial<Nav>): void;
   toast(text: string, kind?: "info" | "error"): void;
@@ -108,14 +118,27 @@ interface AppCtx {
   runScan(operation: Operation, targets: Target[], bundle?: string): Promise<number | null>;
   withThumbnails: boolean;
   setWithThumbnails(on: boolean): void;
+}
+
+/** The server's latest status, new on every poll, and the toasts. */
+interface StatusCtx {
+  status: ServerStatus | null;
   toasts: Toast[];
 }
 
 const Ctx = createContext<AppCtx | null>(null);
+const StatusContext = createContext<StatusCtx | null>(null);
 
 export function useApp(): AppCtx {
   const c = useContext(Ctx);
   if (!c) throw new Error("no app context");
+  return c;
+}
+
+/** The server's status: a view that uses it renders again on every poll. */
+export function useStatus(): StatusCtx {
+  const c = useContext(StatusContext);
+  if (!c) throw new Error("no status context");
   return c;
 }
 
@@ -179,12 +202,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const busyScan = status?.busy?.scan_id ?? null;
   const runScan = useCallback(
     async (operation: Operation, targets: Target[], bundle?: string) => {
       if (targets.length === 0) return null;
       const thumbs = operation === "verify" && withThumbnails && !bundle;
       const what = bundle ? `bundle ${operation}` : thumbs ? `${operation} with thumbnails` : operation;
-      const waiting = status?.busy ? ` (waits for scan #${status.busy.scan_id})` : "";
+      const waiting = busyScan != null ? ` (waits for scan #${busyScan})` : "";
       toast(`Requesting ${what} of ${plural(targets.length, "target")}${waiting}…`);
       let id: number | null = null;
       try {
@@ -197,24 +221,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       poll();
       return id;
     },
-    [status, toast, poll, withThumbnails],
+    [busyScan, toast, poll, withThumbnails],
   );
 
-  const value: AppCtx = {
-    status,
-    unauthorized,
-    version: status?.data_version ?? 0,
-    busy: !!status?.busy,
-    nav,
-    go,
-    toast,
-    pollNow: poll,
-    runScan,
-    withThumbnails,
-    setWithThumbnails,
-    toasts,
-  };
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  const version = status?.data_version ?? 0;
+  const publicationSeq = status?.info?.publication_seq ?? 0;
+  const value: AppCtx = useMemo(
+    () => ({
+      unauthorized,
+      version,
+      busy: busyScan != null,
+      busyScan,
+      publicationSeq,
+      nav,
+      go,
+      toast,
+      pollNow: poll,
+      runScan,
+      withThumbnails,
+      setWithThumbnails,
+    }),
+    [unauthorized, version, busyScan, publicationSeq, nav, go, toast, poll, runScan, withThumbnails, setWithThumbnails],
+  );
+  const statusValue = useMemo(() => ({ status, toasts }), [status, toasts]);
+  return (
+    <Ctx.Provider value={value}>
+      <StatusContext.Provider value={statusValue}>{children}</StatusContext.Provider>
+    </Ctx.Provider>
+  );
 }
 
 /**

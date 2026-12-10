@@ -7,7 +7,7 @@ import { ApiError, api } from "./api";
 import { BundlesHere, DirPicker, IncompleteDirs, RejectedLines, UnresolvedFiles, incompleteOf, submitter, useBundlesAt } from "./bundleDialogs";
 import { PathPicker } from "./dialogs";
 import { useApi, useApp } from "./state";
-import type { Entry, Manifest, ManifestRequest, RecordsPage, StatementFailure } from "./types";
+import type { Entry, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
 import { baseName, byNameNewestFirst, displayPath, jsonText, parentPath, plural, shortId } from "./util";
 import { ErrorBox, Loading, Modal, PathLink } from "./widgets";
 
@@ -32,7 +32,7 @@ function parseConfig(text: string): { config?: Record<string, unknown>; error?: 
  * rendering failed.
  */
 export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onClose(): void }) {
-  const { toast, go, pollNow, status } = useApp();
+  const { toast, go, pollNow, busyScan } = useApp();
   const converters = useApi(() => api.converters(), []);
   const [choice, setChoice] = useState("builtin:json");
   const [configText, setConfigText] = useState("{}");
@@ -53,7 +53,7 @@ export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onC
     setError(null);
     try {
       const r = await api.treatAsManifests(paths, req);
-      const waits = status?.busy ? ` (it waits for scan #${status.busy.scan_id})` : "";
+      const waits = busyScan != null ? ` (it waits for scan #${busyScan})` : "";
       toast(`Scan #${r.id} queued: a Verify of ${what} that renders ${paths.length === 1 ? "it" : "each"} as a manifest${waits}`);
       pollNow();
       onClose();
@@ -203,10 +203,10 @@ function keyPath(key: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? `$.${key}` : `$."${key}"`;
 }
 
-/** The keys whose values are strings in the first records, in order of first appearance. */
-function stringKeys(page: RecordsPage | undefined): string[] {
+/** The keys whose values are strings in these records, in order of first appearance. */
+function stringKeys(records: RecordView[]): string[] {
   const keys: string[] = [];
-  for (const r of page?.records ?? []) {
+  for (const r of records) {
     if (r.data === null || typeof r.data !== "object" || Array.isArray(r.data)) continue;
     for (const [k, v] of Object.entries(r.data as Record<string, unknown>)) if (typeof v === "string" && !k.includes('"') && !keys.includes(k)) keys.push(k);
   }
@@ -289,12 +289,14 @@ function Few<T>({ items, show }: { items: T[]; show(t: T): string }) {
  * with it, it is a bundle of every file below the base, which may replace
  * one bundle declared there without a manifest.
  */
-export function LinkFilesDialog({ m, onClose }: { m: Manifest; onClose(): void }) {
+export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: RecordView[]; onClose(): void }) {
   const { runScan, toast, pollNow, go } = useApp();
   const [base, setBase] = useState<string | null>(m.paths.length ? parentPath(m.paths[0]) : null);
   const [picking, setPicking] = useState(base == null);
-  const first = useApi(() => api.records(m.id, { limit: 20 }), [m.id], false);
-  const keys = stringKeys(first.data);
+  // The key choices come from the records the view shows, or else the
+  // first 20.
+  const first = useApi(() => (sample.length ? Promise.resolve(null) : api.records(m.id, { limit: 20 })), [m.id, sample.length > 0], false);
+  const keys = useMemo(() => stringKeys(sample.length ? sample : (first.data?.records ?? [])), [sample, first.data]);
   const [typed, setTyped] = useState("");
   const [path, setPath] = useState("");
   // The first records' string-valued keys are the choices; `name` first.

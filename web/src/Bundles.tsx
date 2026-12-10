@@ -71,7 +71,7 @@ function detailVersion(list: Statement[] | undefined, id: string, seq: number | 
 }
 
 export function Bundles() {
-  const { nav, go, status } = useApp();
+  const { nav, go, publicationSeq } = useApp();
   const [history, setHistory] = useState(false);
   const list = useApi(() => api.statements(history), [history]);
   const bundles = list.data?.filter((s) => s.bundle) ?? [];
@@ -142,7 +142,7 @@ export function Bundles() {
       </div>
       <aside className="split-side">
         {nav.bundle ? (
-          <BundlePanel id={nav.bundle} history={history} version={detailVersion(list.data, nav.bundle, status?.info?.publication_seq)} />
+          <BundlePanel id={nav.bundle} history={history} version={detailVersion(list.data, nav.bundle, publicationSeq)} />
         ) : (
           <div className="muted pad">Select a bundle.</div>
         )}

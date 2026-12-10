@@ -2,11 +2,11 @@
 // records with the files linked to them and the statements that name it,
 // and the registered converters with their scripts.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { LinkFilesDialog, LinkRecordDialog, RegisterConverterDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
-import type { Manifest, RecordLink, RecordQuery, Statement } from "./types";
+import type { Manifest, RecordLink, RecordQuery, RecordView, Statement } from "./types";
 import { baseName, byNameNewestFirst, displayPath, fmtBytes, plural, shortId } from "./util";
 import { Ago, BlobLink, ErrorBox, JsonValue, LinkTarget, Loading, Modal, PathLink, PrettyJson, Rendering, StatementLink } from "./widgets";
 
@@ -136,6 +136,10 @@ function ManifestPanel({ id }: { id: string }) {
   const { nav } = useApp();
   const m = useApi(() => api.manifest(id), [id]);
   const [dialog, setDialog] = useState<null | "link" | { record: number }>(null);
+  // The records on screen: *Link files…* offers their keys without
+  // fetching records again, which for a record of many megabytes costs.
+  const [sample, setSample] = useState<RecordView[]>([]);
+  const onLink = useCallback((record: number) => setDialog({ record }), []);
   if (!m.data) return m.error ? <ErrorBox error={m.error} /> : <Loading what="manifest" />;
   const d = m.data;
   return (
@@ -196,8 +200,8 @@ function ManifestPanel({ id }: { id: string }) {
         </button>
       </div>
       <Statements manifest={d} focus={nav.statement} />
-      <Records m={d} focus={nav.record} onLink={(record) => setDialog({ record })} />
-      {dialog === "link" && <LinkFilesDialog m={d} onClose={() => setDialog(null)} />}
+      <Records m={d} focus={nav.record} onLink={onLink} onPage={setSample} />
+      {dialog === "link" && <LinkFilesDialog m={d} sample={sample} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && <LinkRecordDialog m={d} record={dialog.record} onClose={() => setDialog(null)} />}
     </div>
   );
@@ -365,7 +369,7 @@ function Linked({ links, total, manifest }: { links: RecordLink[]; total: number
  * Filters are the API's: a JSON path that must exist, optionally equal to
  * a value, and a substring.
  */
-function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLink(record: number): void }) {
+function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | null; onLink(record: number): void; onPage(records: RecordView[]): void }) {
   const [draft, setDraft] = useState<Filter>(NO_FILTER);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [offset, setOffset] = useState(focus != null ? Math.floor(focus / PAGE) * PAGE : 0);
@@ -387,7 +391,16 @@ function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLi
   };
   // Records never change; their links do, with the catalog.
   const page = useApi(() => api.records(m.id, query), [m.id, offset, filter.path, filter.equals, filter.contains]);
-  const scrolled = useRef(false);
+  const onToggle = useCallback(
+    (ordinal: number) =>
+      setOpen((o) => {
+        const n = new Set(o);
+        if (n.has(ordinal)) n.delete(ordinal);
+        else n.add(ordinal);
+        return n;
+      }),
+    [],
+  );
   const apply = () => {
     setFilter({ ...draft, path: draft.path.trim() });
     setOffset(0);
@@ -395,6 +408,9 @@ function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLi
   // After a refused query, the page of the one before is not shown.
   const p = page.error ? undefined : page.data;
   const filtered = !!(filter.path || filter.contains);
+  useEffect(() => {
+    if (p) onPage(p.records);
+  }, [p, onPage]);
   return (
     <>
       {p && p.links_to_manifest_total > 0 && (
@@ -460,38 +476,7 @@ function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLi
             <Pager total={p.total} offset={offset} setOffset={setOffset} />
             <ol className="records">
               {p.records.map((r) => (
-                <li
-                  key={r.ordinal}
-                  className={focus === r.ordinal ? "focus" : ""}
-                  ref={(el) => {
-                    if (el && focus === r.ordinal && !scrolled.current) {
-                      scrolled.current = true;
-                      el.scrollIntoView({ block: "center" });
-                    }
-                  }}
-                >
-                  <div className="record-line">
-                    <button
-                      className="link"
-                      title={open.has(r.ordinal) ? "Show it on one line" : "Show it pretty-printed"}
-                      onClick={() => {
-                        const n = new Set(open);
-                        if (n.has(r.ordinal)) n.delete(r.ordinal);
-                        else n.add(r.ordinal);
-                        setOpen(n);
-                      }}
-                    >
-                      {open.has(r.ordinal) ? "▾" : "▸"}
-                    </button>
-                    <span className="ordinal">{r.ordinal}</span>
-                    {open.has(r.ordinal) ? <span className="muted small">record {r.ordinal}</span> : <JsonValue value={r.data} limit={LINE} />}
-                    <button className="link small record-action" onClick={() => onLink(r.ordinal)} title="Link one file to this record, by hand">
-                      link a file…
-                    </button>
-                  </div>
-                  {open.has(r.ordinal) && <PrettyJson value={r.data} />}
-                  <Linked links={r.links} total={r.links_total} manifest={m.id} />
-                </li>
+                <RecordRow key={r.ordinal} r={r} open={open.has(r.ordinal)} focus={focus === r.ordinal} manifest={m.id} onToggle={onToggle} onLink={onLink} />
               ))}
             </ol>
             {p.records.length === 0 && <p className="muted">{filtered ? "No record matches." : "This manifest has no records."}</p>}
@@ -502,6 +487,49 @@ function Records({ m, focus, onLink }: { m: Manifest; focus: number | null; onLi
     </>
   );
 }
+
+/**
+ * One record on its line, or pretty-printed, with the files linked to it.
+ * It renders again only when its record, its state, or its handlers
+ * change: not on a status poll, nor when another record opens.
+ */
+const RecordRow = memo(function RecordRow({
+  r,
+  open,
+  focus,
+  manifest,
+  onToggle,
+  onLink,
+}: {
+  r: RecordView;
+  open: boolean;
+  focus: boolean;
+  manifest: string;
+  onToggle(ordinal: number): void;
+  onLink(ordinal: number): void;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  // A record asked for in the address is scrolled to, once.
+  useEffect(() => {
+    if (focus) ref.current?.scrollIntoView({ block: "center" });
+  }, [focus]);
+  return (
+    <li className={focus ? "focus" : ""} ref={ref}>
+      <div className="record-line">
+        <button className="link" title={open ? "Show it on one line" : "Show it pretty-printed"} onClick={() => onToggle(r.ordinal)}>
+          {open ? "▾" : "▸"}
+        </button>
+        <span className="ordinal">{r.ordinal}</span>
+        {open ? <span className="muted small">record {r.ordinal}</span> : <JsonValue value={r.data} limit={LINE} />}
+        <button className="link small record-action" onClick={() => onLink(r.ordinal)} title="Link one file to this record, by hand">
+          link a file…
+        </button>
+      </div>
+      {open && <PrettyJson value={r.data} />}
+      <Linked links={r.links} total={r.links_total} manifest={manifest} />
+    </li>
+  );
+});
 
 function Pager({ total, offset, setOffset }: { total: number; offset: number; setOffset(o: number): void }) {
   if (total <= PAGE) return null;

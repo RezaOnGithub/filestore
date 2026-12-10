@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "./api";
-import { useApi, useApp } from "./state";
+import { useApi, useApp, useStatus } from "./state";
 import type { OpView, Submitter } from "./types";
 import { displayPath, fmtTime, plural } from "./util";
 import { Ago, BlobLink, ErrorBox, Loading, StatementLink } from "./widgets";
@@ -105,7 +105,8 @@ export function History() {
 }
 
 export function Settings() {
-  const { status, toast, pollNow } = useApp();
+  const { toast, pollNow } = useApp();
+  const { status } = useStatus();
   const info = status?.info;
   const [days, setDays] = useState<string>("");
   if (!info) return <Loading />;
