@@ -324,10 +324,14 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
   const bundles = useBundlesAt(base ?? "");
   const [bundle, setBundle] = useState(false);
   const [replace, setReplace] = useState(true);
-  const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
+  // A rejection holds while the preview is the one it was made from;
+  // once the file list is fetched again (after a scan), the preview says
+  // what is right, and Link is enabled again if all resolves.
+  const [rejection, setRejected] = useState<{ failures: StatementFailure[]; total: number; of: FilesBelow } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const d = files.data ?? undefined;
+  const rejected = rejection && rejection.of === d ? rejection : null;
 
   // Each record, matched to a file below the base by the value at `path`.
   const match = useMemo(() => {
@@ -416,7 +420,7 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
       else go({ tab: "manifests", manifest: m.id, statement: r.id, record: null, converter: null });
     } catch (e) {
       const f = e instanceof ApiError ? e.failures : null;
-      if (f) setRejected(f);
+      if (f) setRejected({ ...f, of: d });
       else setError((e as Error).message);
     } finally {
       setPending(false);

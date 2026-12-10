@@ -215,10 +215,13 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
   const here = bundles.here;
   const [replace, setReplace] = useState(true);
   const replaces = here.length === 1 && replace ? here[0].id : undefined;
-  const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
+  // A rejection holds while the list is the one it was made from; once
+  // the list is fetched again (after a scan), it says what is right.
+  const [rejection, setRejected] = useState<{ failures: StatementFailure[]; total: number; of: FilesBelow } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const d = files.data;
+  const rejected = rejection && rejection.of === d ? rejection : null;
   const { unlisted, listable } = incompleteOf(d);
   // Until the list of statements is in, whether a bundle is declared here
   // already is unknown: declaring waits for it.
@@ -250,7 +253,7 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
       go({ tab: "bundles", bundle: r.id });
     } catch (e) {
       const f = e instanceof ApiError ? e.failures : null;
-      if (f) setRejected(f);
+      if (f) setRejected({ ...f, of: d });
       else setError((e as Error).message);
     } finally {
       setPending(false);

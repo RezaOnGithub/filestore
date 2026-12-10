@@ -1735,7 +1735,10 @@ field was added.
   unlisted directories and for waiting for the bundles declared there
   apply, through the parts the two dialogs share (`bundleDialogs.tsx`).
   The UI is the submitter, its configuration naming the path and whether
-  it declared a bundle. The dialog's other choice, **the manifest as a
+  it declared a bundle. A rejection lists the failing lines and keeps Link
+  disabled while the preview is the one it was made from; once the file
+  list is fetched again, after a scan, the refreshed preview decides, as
+  in the Declare dialog. The dialog's other choice, **the manifest as a
   whole describes the files below the base**, is §12.4's statement about
   the item metadata (`crab_meta.xml`), whose lines name no record: every
   file below the base that resolves, on a line without `record`, with
