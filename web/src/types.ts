@@ -13,10 +13,21 @@ export interface ExtractorRequest {
   config?: Record<string, unknown>;
 }
 
+/**
+ * A rendering that makes a file target a manifest: a built-in extractor by
+ * name, or a registered converter by name and version, with its settings.
+ */
+export type ManifestRequest =
+  | { extractor: "json" | "jsonl"; config?: Record<string, never> }
+  | { converter: string; version: string; config?: Record<string, unknown> };
+
 export interface Target {
   path: string;
   kind: "dir" | "file";
   depth?: number | null;
+  compare_blob?: string | null;
+  /** File targets of a verify only; omitted in responses when empty. */
+  manifests?: ManifestRequest[];
 }
 
 export interface Progress {
@@ -209,6 +220,8 @@ export interface LocationDetail {
   revisions: RevisionRef[];
   /** Links of the current Blob; empty unless the file is verified, modified, or plausible. */
   links: LocatedLink[];
+  /** Manifests of the current Blob, under the same condition as `links`. */
+  manifests: Manifest[];
 }
 
 export interface BlobRow {
@@ -248,6 +261,8 @@ export interface BlobDetail {
   revisions: RevisionRef[];
   /** Every current link of the Blob, by statement and line. */
   links: Link[];
+  /** The Blob's manifests, oldest first. */
+  manifests: Manifest[];
 }
 
 /** A closed scan's summary; a fatal failure has only `fatal`. */
@@ -448,6 +463,9 @@ export interface StatementLine {
   role: string | null;
   record: number | null;
   entry: string | null;
+  /** The JSON value the line names: its entry, or its record; null when larger than 4 KiB (`value_omitted`). */
+  value: unknown;
+  value_omitted: boolean;
   verified_in_scan: number | null;
   observed_in_scan: number | null;
   /** Current files at this path under the bundle's bases that hold `blob`. */
@@ -485,6 +503,9 @@ export interface Link {
   role: string | null;
   record: number | null;
   entry: string | null;
+  /** The JSON value the link names: its entry, or its record; null when larger than 4 KiB (`value_omitted`). */
+  value: unknown;
+  value_omitted: boolean;
 }
 
 /** A link as a file's view shows it: whether its bundle occurs at the file's location. */
@@ -514,4 +535,48 @@ export interface FilesBelow {
   /** `issue`: why the directory's last listing attempt failed, if one did. */
   incomplete: { path: string; status: "unlisted" | "stale" | "boundary"; issue: string | null }[];
   incomplete_total: number;
+}
+
+/** A Blob rendered as JSON records (doc/API.md, "Manifests"). */
+export interface Manifest {
+  id: string;
+  blob: string;
+  /** Which namespace `name` is in: a built-in extractor or a converter. */
+  kind: "builtin" | "converter";
+  name: string;
+  version: string;
+  /** Canonical JSON text. */
+  config: string;
+  /** The converter that rendered it: /api/converters/{name}/{version} has its script. */
+  converter: { name: string; version: string } | null;
+  records: number;
+  scan: number;
+  created_at: number;
+  /** Current paths where its Blob is verified or plausible. */
+  paths: string[];
+}
+
+/** A page of a manifest's records (`GET /api/manifests/{id}/records`). */
+export interface RecordsPage {
+  manifest: string;
+  /** Records that pass the filters. */
+  total: number;
+  offset: number;
+  limit: number;
+  records: { ordinal: number; data: unknown }[];
+}
+
+/** A registered converter, as listed. */
+export interface Converter {
+  name: string;
+  version: string;
+  created_at: number;
+  op: string;
+  /** Size of its script. */
+  bytes: number;
+  manifests: number;
+}
+
+export interface ConverterDetail extends Converter {
+  script: string;
 }
