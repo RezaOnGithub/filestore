@@ -17,7 +17,8 @@ use clap::{Parser, Subcommand};
 use filestore::scan::{self, Hooks, Operation, Progress, ScanRequest, Target, TargetKind};
 use filestore::extract::ExtractorRequest;
 use filestore::links::{self, Submission};
-use filestore::{Catalog, advise, pathenc, project};
+use filestore::manifest::ManifestRequest;
+use filestore::{Catalog, advise, converter, pathenc, project, query};
 
 #[derive(Parser)]
 #[command(name = "filestore", version, about = "Filestore prototype: file evidence, presence checks, and Lineages")]
@@ -63,6 +64,17 @@ enum Cmd {
         /// a JSON object, e.g. `thumbnail` or `thumbnail={"size":128}`.
         #[arg(long = "extractor", value_name = "NAME[=SETTINGS]")]
         extractors: Vec<String>,
+        /// Render the files named as manifests (verify only): with the
+        /// built-in `json` or `jsonl`, or a registered converter, e.g.
+        /// `converter:ia-files@1` or `converter:ia-files@1={"k":"v"}`.
+        #[arg(long = "manifest", value_name = "json|jsonl|converter:NAME@VERSION[=CONFIG]")]
+        manifests: Vec<String>,
+    },
+    /// Register and list converters, the scripts that render files in
+    /// other formats as manifests (doc/API.md, "Manifests").
+    Converter {
+        #[command(subcommand)]
+        cmd: ConverterCmd,
     },
     /// Submit a link statement (JSON Lines) from standard input; it is
     /// accepted or rejected whole (doc/API.md, "Link statements").
@@ -77,6 +89,25 @@ enum Cmd {
     },
     /// Print the advisors' current suggestions.
     Suggest {
+        #[arg(long)]
+        catalog: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConverterCmd {
+    /// Register the script on standard input under a name and version.
+    /// This runs nothing.
+    Add {
+        #[arg(long)]
+        catalog: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        version: String,
+    },
+    /// List the registered converters.
+    List {
         #[arg(long)]
         catalog: PathBuf,
     },
@@ -102,7 +133,9 @@ fn main() -> Result<()> {
             paths,
             depth,
             extractors,
-        } => cli_scan(&catalog, &operation, &paths, depth, &extractors),
+            manifests,
+        } => cli_scan(&catalog, &operation, &paths, depth, &extractors, &manifests),
+        Cmd::Converter { cmd } => cli_converter(cmd),
         Cmd::Link { catalog } => cli_link(&catalog),
         Cmd::Rebuild { catalog } => {
             let cat = open_catalog(&catalog)?;
@@ -181,7 +214,28 @@ impl Hooks for CliHooks {
     }
 }
 
-fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u32>, extractors: &[String]) -> Result<()> {
+/// A `--manifest` argument as a request.
+fn manifest_request(arg: &str) -> Result<ManifestRequest> {
+    let Some(spec) = arg.strip_prefix("converter:") else {
+        return Ok(ManifestRequest { extractor: Some(arg.to_owned()), converter: None, version: None, config: serde_json::json!({}) });
+    };
+    let (named, settings) = spec.split_once('=').unwrap_or((spec, "{}"));
+    let Some((name, version)) = named.split_once('@') else {
+        bail!("--manifest {arg}: name a converter as converter:NAME@VERSION");
+    };
+    let config = serde_json::from_str(settings)
+        .with_context(|| format!("the configuration of --manifest {named} is not JSON: {settings}"))?;
+    Ok(ManifestRequest { extractor: None, converter: Some(name.to_owned()), version: Some(version.to_owned()), config })
+}
+
+fn cli_scan(
+    catalog: &Path,
+    operation: &str,
+    paths: &[PathBuf],
+    depth: Option<u32>,
+    extractors: &[String],
+    manifests: &[String],
+) -> Result<()> {
     let cat = open_catalog(catalog)?;
     let operation = Operation::parse(operation)?;
     let extractors = extractors
@@ -193,6 +247,10 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             Ok(ExtractorRequest { name: name.to_owned(), config })
         })
         .collect::<Result<Vec<_>>>()?;
+    let manifests = manifests.iter().map(|m| manifest_request(m)).collect::<Result<Vec<_>>>()?;
+    if !manifests.is_empty() && paths.is_empty() {
+        bail!("--manifest renders the files named: give their paths");
+    }
     let mut targets = Vec::new();
     for p in paths {
         let bytes = p.as_os_str().as_bytes();
@@ -204,7 +262,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             kind: if is_dir { TargetKind::Dir } else { TargetKind::File },
             depth: if is_dir { depth } else { None },
             compare_blob: None,
-            manifests: Vec::new(),
+            manifests: manifests.clone(),
         });
     }
     if targets.is_empty() {
@@ -231,7 +289,45 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
     if out.summary["gaps"].as_u64().unwrap_or(0) > 0 {
         println!("gaps: {}", out.summary["gaps_by_code"]);
     }
+    // An extractor that produced nothing is no gap; say why.
+    for d in query::scan_detail(&cat.conn, out.scan_id)?.diagnostics.iter().filter(|d| d.code.starts_with("extractor_")) {
+        println!("{}: {}: {}", d.code, d.path.as_deref().unwrap_or(""), d.message);
+    }
     Ok(())
+}
+
+fn cli_converter(cmd: ConverterCmd) -> Result<()> {
+    match cmd {
+        ConverterCmd::Add { catalog, name, version } => {
+            let cat = open_catalog(&catalog)?;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut bytes)
+                .context("reading the script from standard input")?;
+            let script = String::from_utf8(bytes).map_err(|e| anyhow::anyhow!("the script is not UTF-8: {e}"))?;
+            let r = converter::register(&cat.conn, &name, &version, &script)?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            if r.op.is_none() {
+                eprintln!("converter {name} version {version} was registered with this script already");
+            }
+            Ok(())
+        }
+        ConverterCmd::List { catalog } => {
+            let cat = open_catalog(&catalog)?;
+            for c in converter::list(&cat.conn)? {
+                println!(
+                    "{} {}  {} bytes, {} manifest(s), registered {} ({})",
+                    c.name,
+                    c.version,
+                    c.bytes,
+                    c.manifests,
+                    filestore::ids::fmt_time(c.created_at),
+                    c.op
+                );
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Submit the statement on standard input. Prints the accepted statement

@@ -203,3 +203,85 @@ fn the_example_converter_runs_through_the_api() {
     assert_eq!(records["records"][1]["data"], json!({"name": "b.txt", "source": "original", "format": "Text", "size": 6}));
     assert_eq!(srv.get_json("/api/converters/ia-files/1")["manifests"], 1);
 }
+
+/// Run `filestore` with `input` on standard input.
+fn cli_input(args: &[&str], input: &str) -> std::process::Output {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_filestore"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Run `filestore`; it must fail. Returns its standard error.
+fn refused(args: &[&str]) -> String {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_filestore")).args(args).output().unwrap();
+    assert!(!out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stdout));
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn the_cli_registers_and_lists_converters_and_renders_manifests() {
+    let s = scratch();
+    std::fs::write(s.root.join("docs/files.jsonl"), LIST).unwrap();
+    std::fs::write(s.root.join("docs/docs_files.xml"), FILES_XML).unwrap();
+    let catalog = s.catalog.to_str().unwrap();
+    common::cli(&["init", "--catalog", catalog, "--root", s.root.to_str().unwrap()]);
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/converters/ia_files.py")).unwrap();
+    let add = ["converter", "add", "--catalog", catalog, "--name", "ia-files", "--version", "1"];
+    let out = cli_input(&add, &script);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let registered: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(registered["op"].as_str().unwrap().starts_with("op_"), "{registered}");
+    // Again: nothing changes, and it says so.
+    let out = cli_input(&add, &script);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("registered with this script already"));
+    let out = cli_input(&add, "print(1)\n");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a changed script is a new version"));
+    let out = cli_input(&["converter", "add", "--catalog", catalog, "--name", "Bad Name", "--version", "1"], &script);
+    assert!(!out.status.success());
+    let listed = common::cli(&["converter", "list", "--catalog", catalog]);
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.starts_with(&format!("ia-files 1  {} bytes, 0 manifest(s), registered ", script.len())), "{listed}");
+
+    // A Verify that renders a file as a manifest, and one that fails, with
+    // the reason printed.
+    let out = common::cli(&["scan", "--catalog", catalog, "verify", "docs/files.jsonl", "--manifest", "jsonl"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"manifests\": 1"), "{stdout}");
+    let out = common::cli(&["scan", "--catalog", catalog, "verify", "docs/files.jsonl", "--manifest", "json"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("extractor_failed: docs/files.jsonl: json: no manifest: it is not one JSON value"), "{stdout}");
+    for (args, says) in [
+        (vec!["--manifest", "converter:ia-files"], "converter:NAME@VERSION"),
+        (vec!["--manifest", "converter:ia-files@1={x}"], "not JSON"),
+        (vec!["--manifest", "xml"], "json and jsonl"),
+        (vec!["--manifest", "converter:ia-files@2"], "converter ia-files version 2"),
+    ] {
+        let mut all = vec!["scan", "--catalog", catalog, "verify", "docs/docs_files.xml"];
+        all.extend(args);
+        let err = refused(&all);
+        assert!(err.contains(says), "{all:?}: {err}");
+    }
+    assert!(refused(&["scan", "--catalog", catalog, "verify", "--manifest", "jsonl"]).contains("give their paths"));
+    assert!(refused(&["scan", "--catalog", catalog, "verify", "docs", "--manifest", "jsonl"]).contains("only a file target"));
+    assert!(refused(&["scan", "--catalog", catalog, "check", "docs/files.jsonl", "--manifest", "jsonl"]).contains("only a verify request"));
+
+    if std::process::Command::new("uv").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        let out = common::cli(&["scan", "--catalog", catalog, "verify", "docs/docs_files.xml", "--manifest", "converter:ia-files@1"]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("\"manifests\": 1") && stdout.contains("\"extractor_runs\": 1"), "{stdout}");
+        let listed = common::cli(&["converter", "list", "--catalog", catalog]);
+        assert!(String::from_utf8_lossy(&listed.stdout).contains("1 manifest(s)"));
+    } else {
+        eprintln!("skipped the converter's run: `uv` is not installed");
+    }
+}
