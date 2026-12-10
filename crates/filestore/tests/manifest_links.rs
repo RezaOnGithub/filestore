@@ -308,3 +308,56 @@ fn unrelated_statements_about_one_blob_both_stay_current() {
         query::blob_detail(&e.cat, &blob).unwrap().links.into_iter().map(|l| (l.statement, l.manifest)).collect();
     assert_eq!(shown, [(one.id, Some(side)), (two.id, Some(list))]);
 }
+
+/// A manifest of `n` records, each `record(i)`, and a file whose Blob a
+/// statement links to every record of it, one line each. Returns the
+/// statement and the Blob.
+fn every_record_linked(e: &Env, n: usize, record: impl Fn(usize) -> Value) -> (String, String) {
+    let text: String = (0..n).map(|i| format!("{}\n", record(i))).collect();
+    e.write("list.jsonl", text.as_bytes());
+    e.write("f.bin", b"f");
+    e.verify(vec![file("f.bin"), file_as("list.jsonl", vec![builtin("jsonl")])]);
+    let m = manifest_of(e, "list.jsonl");
+    let blob = blob_of(e, "f.bin");
+    let mut lines = vec![header(&m, json!({}))];
+    lines.extend((0..n).map(|i| json!({"blob": blob, "record": i})));
+    (accept(e, &lines).id, blob)
+}
+
+/// `(inlined, omitted)`: how many of `values` a view gives, and how many it
+/// marks as left out; the inlined ones come first.
+fn inlined(values: &[(bool, bool)]) -> (usize, usize) {
+    let given = values.iter().take_while(|v| v.0).count();
+    assert!(values[given..].iter().all(|v| !v.0), "values given after one left out");
+    (given, values.iter().filter(|v| v.1).count())
+}
+
+#[test]
+fn a_response_inlines_the_values_of_its_first_thousand_links() {
+    let e = env();
+    let n = manifest::VALUES_PER_RESPONSE + 5;
+    let (stmt, blob) = every_record_linked(&e, n, |i| json!({"n": i}));
+    let d = links::detail(&e.cat.conn, &stmt).unwrap();
+    let shown: Vec<(bool, bool)> = d.lines.iter().map(|l| (l.value.is_some(), l.value_omitted)).collect();
+    assert_eq!(inlined(&shown), (manifest::VALUES_PER_RESPONSE, 5));
+    assert_eq!(d.lines[999].value.as_ref().unwrap().get(), "{\"n\":999}");
+    // Blob detail and the file view are capped the same way.
+    let b = query::blob_detail(&e.cat, &blob).unwrap();
+    let shown: Vec<(bool, bool)> = b.links.iter().map(|l| (l.value.is_some(), l.value_omitted)).collect();
+    assert_eq!(inlined(&shown), (manifest::VALUES_PER_RESPONSE, 5));
+    let v = query::location_detail(&e.cat, "f.bin").unwrap();
+    let shown: Vec<(bool, bool)> = v.links.iter().map(|l| (l.link.value.is_some(), l.link.value_omitted)).collect();
+    assert_eq!(inlined(&shown), (manifest::VALUES_PER_RESPONSE, 5));
+}
+
+#[test]
+fn a_response_inlines_values_up_to_its_byte_limit() {
+    let e = env();
+    // Records of 4,000 bytes of JSON text each.
+    let (stmt, _) = every_record_linked(&e, 100, |i| json!(format!("{i:03}{}", "x".repeat(3995))));
+    let d = links::detail(&e.cat.conn, &stmt).unwrap();
+    assert_eq!(d.lines[0].value.as_ref().unwrap().get().len(), 4000);
+    let shown: Vec<(bool, bool)> = d.lines.iter().map(|l| (l.value.is_some(), l.value_omitted)).collect();
+    let fit = manifest::VALUE_BYTES_PER_RESPONSE / 4000;
+    assert_eq!(inlined(&shown), (fit, 100 - fit));
+}

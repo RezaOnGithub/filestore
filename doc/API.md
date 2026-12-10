@@ -496,8 +496,8 @@ A current link of a Blob, in [Blob detail](#get-apiblobsid) and the
 | `path` | string \| null | In a bundle, the file's path in the bundle; null otherwise. |
 | `role` | string \| null | The line's `role`, stored and shown, never interpreted. |
 | `record`, `entry` | integer \| null, string \| null | The line's `record` and `entry` in the statement's manifest, as given: `entry` without `record` is in the manifest's only record. Both null for a link to the manifest as a whole, and in a statement without a manifest. |
-| `value` | any \| null | The JSON value the link names in its manifest, as stored (numbers and key order included), so that a view can show it without asking for the record: what `entry` names, a JSON `null` included, or without `entry` the whole record. Null when the link names neither, and when the value's JSON text is longer than 4 KiB (`value_omitted`). |
-| `value_omitted` | boolean | `value` is left out because it is larger than that. |
+| `value` | any \| null | The JSON value the link names in its manifest, as stored (numbers and key order included), so that a view can show it without asking for the record: what `entry` names, a JSON `null` included, or without `entry` the whole record. Null when the link names neither, when the value's JSON text is longer than 4 KiB, and beyond what one response inlines (both `value_omitted`): the values of the first 1,000 links that name a record or an entry, in the order of the response, until 256 KiB of value text; every later one is left out. [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) gives them. |
+| `value_omitted` | boolean | `value` is left out: too large, or beyond the response's limits. |
 
 ### Bundle check
 

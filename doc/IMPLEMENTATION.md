@@ -1068,7 +1068,14 @@ ID suffices.
   record-only link names its record), when its text is at most 4 KiB
   (`manifest::VALUE_LIMIT`), else `value_omitted`. A container whose
   stored form exceeds 8 KiB is not rendered to find out. A link to the
-  manifest as a whole carries none.
+  manifest as a whole carries none. One response inlines no more than
+  the values of its first 1,000 links that name a record or an entry
+  (`VALUES_PER_RESPONSE`), in order, until 256 KiB of value text
+  (`VALUE_BYTES_PER_RESPONSE`); every later value is `value_omitted`
+  too, and the links after the first 1,000 are not looked up at all, so
+  a statement of 20,000 lines into one large record costs 1,000 lookups.
+  Before this limit, statement detail, Blob detail, and the location view
+  of such a statement gave 12 to 14 MB.
 
 **Impact.** A user can freeze a verified directory as a bundle, check it
 wherever it is, and see a change, a deletion, or a file that cannot be
@@ -1629,7 +1636,7 @@ field was added.
 | Converter deadline | 120 s per run, `uv` installing dependencies included; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::CONVERTER_DEADLINE` |
 | Converter script | 1 MiB; names and versions 1 to 64 characters | `converter::MAX_SCRIPT` |
 | Records inserted per statement | 100 | `manifest.rs` |
-| A link's value in views | 4 KiB of JSON text; containers over 8 KiB stored are not rendered | `manifest::VALUE_LIMIT` |
+| A link's value in views | 4 KiB of JSON text; containers over 8 KiB stored are not rendered; per response the first 1,000 links that name a record or an entry, until 256 KiB | `manifest::VALUE_LIMIT`, `VALUES_PER_RESPONSE`, `VALUE_BYTES_PER_RESPONSE` |
 | Manifest records | pages of 100 by default, at most 1,000 | `manifest::RECORDS_DEFAULT`, `RECORDS_LIMIT` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
@@ -1686,13 +1693,15 @@ Through the API, a page of 100 records took 16 ms (25 ms at offset
 99,900), a filter on a path that must exist 47 ms, on a path equal to a
 value 0.16 s, and a substring 0.10 s, each over all 100,000 records. A
 statement of 50,000 lines, each naming one of those records and an entry
-in it, was accepted in 1.4 s, and its detail, with the value each line
-names, took 0.8 s. Entries of one large record cost more: SQLite finds
-an array's Nth element by walking the array, so a statement of 50,000
-lines naming `$.files[N].name` in a `json` document of 50,000 files
-(2 MB, one record) took 4.9 s to accept and its detail 8 s, growing with
-the square of the number. One record per file, as `jsonl` and the
-example converter make, avoids that. A converter's run costs about a
+in it, was accepted in 1.4 s, and its detail, 10 MB with the values of
+the first 1,000 lines (1.17), took 0.22 s (0.8 s with every line's
+value). Entries of one large record cost more: SQLite finds an array's
+Nth element by walking the array, so a statement of 50,000 lines naming
+`$.files[N].name` in a `json` document of 50,000 files (2 MB, one record)
+took 4.9 s to accept, growing with the square of the number; its detail
+takes 0.2 s, since views look up the first 1,000 values only (8 s when
+they looked up all). One record per file, as `jsonl` and the example
+converter make, avoids the cost of acceptance. A converter's run costs about a
 second (uv, Python, pydantic) once its environment is cached.
 
 A bundle of 30,000 files, the whole of a tree of 30,000 small files in

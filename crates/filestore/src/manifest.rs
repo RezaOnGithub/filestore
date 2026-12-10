@@ -821,19 +821,54 @@ pub fn lookup(conn: &Connection, manifest: i64, ordinal: i64, paths: &[&str], va
 /// What a link names: `(manifest row, record ordinal, entry)`.
 pub type Key<'a> = (i64, i64, Option<&'a str>);
 
-/// The value each link names: its entry, or without one its record; in
-/// the order given.
+/// One response inlines the values of at most this many links, the first
+/// that name a record or an entry; later ones are not even looked up.
+pub const VALUES_PER_RESPONSE: usize = 1000;
+/// And of those, values until this much JSON text.
+pub const VALUE_BYTES_PER_RESPONSE: usize = 256 << 10;
+
+/// The value each link names, in the order given: its entry, or without
+/// one its record, within the limits of one response. The first
+/// `VALUES_PER_RESPONSE` links are looked up, and their values inlined in
+/// order until `VALUE_BYTES_PER_RESPONSE` bytes of JSON text; every value
+/// after that, and every link after those, is `omitted`, as a value too
+/// large on its own is.
 pub fn values(conn: &Connection, links: &[Key]) -> Result<Vec<Named>> {
-    let mut out: Vec<Named> = links.iter().map(|_| Named { exists: false, value: None, omitted: false }).collect();
-    let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (i, (m, r, _)) in links.iter().enumerate() {
-        groups.entry((*m, *r)).or_default().push(i);
+    let mut out: Vec<Named> = links.iter().map(|_| Named { exists: false, value: None, omitted: true }).collect();
+    let looked = links.len().min(VALUES_PER_RESPONSE);
+    let mut groups: Vec<((i64, i64), Vec<usize>)> = Vec::new();
+    let mut at: HashMap<(i64, i64), usize> = HashMap::new();
+    for (i, (m, r, _)) in links[..looked].iter().enumerate() {
+        let g = *at.entry((*m, *r)).or_insert_with(|| {
+            groups.push(((*m, *r), Vec::new()));
+            groups.len() - 1
+        });
+        groups[g].1.push(i);
     }
     for ((m, r), idx) in groups {
         let paths: Vec<&str> = idx.iter().map(|&i| links[i].2.unwrap_or("$")).collect();
-        if let Some(found) = lookup(conn, m, r, &paths, true)? {
-            for (i, named) in idx.into_iter().zip(found) {
-                out[i] = named;
+        match lookup(conn, m, r, &paths, true)? {
+            Some(found) => {
+                for (i, named) in idx.into_iter().zip(found) {
+                    out[i] = named;
+                }
+            }
+            None => {
+                for i in idx {
+                    out[i].omitted = false;
+                }
+            }
+        }
+    }
+    let mut used = 0;
+    for named in out[..looked].iter_mut() {
+        if let Some(v) = &named.value {
+            if used + v.get().len() > VALUE_BYTES_PER_RESPONSE {
+                used = VALUE_BYTES_PER_RESPONSE + 1;
+                named.value = None;
+                named.omitted = true;
+            } else {
+                used += v.get().len();
             }
         }
     }
