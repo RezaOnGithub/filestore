@@ -1529,6 +1529,11 @@ field was added.
   admission whatever the location check finds) and the example converter
   through the real `uv`, skipped, saying so, without it; and
   `tests/manifest_links.rs` statements that name a manifest, rule by rule.
+  The tests that run the real `uv`, here and in the server's tests, keep
+  their catalogs at fixed paths under `.local/test-tmp/` (`env_named`,
+  `scratch_named`): uv keeps a script's environment by the script's path,
+  so a new catalog per run would leave a new environment in uv's cache
+  every time.
 * **Extractors.** `tests/extract.rs` covers extractor selection and the
   thumbnail extractor with shell scripts standing in for its tools (call
   site, stability, skipping, deadline, conflicts, a missing tool, failed

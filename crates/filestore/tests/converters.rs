@@ -422,7 +422,7 @@ fn the_example_converter_renders_an_archive_org_file_list() {
     if !uv_present() {
         return;
     }
-    let mut e = env();
+    let mut e = env_named("uv-converters");
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/converters/ia_files.py")).unwrap();
     converter::register(&e.cat.conn, "ia-files", "1", &script).unwrap();
     e.write("mirror/crab/crab_files.xml", FILES_XML.as_bytes());

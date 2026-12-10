@@ -21,12 +21,35 @@ pub struct Env {
 }
 
 pub fn env() -> Env {
+    env_in(None)
+}
+
+/// An `env` whose catalog is always at `.local/test-tmp/<name>/catalog`,
+/// made anew. `uv` keeps a converter's environment by the path of its
+/// script, which is in the catalog: a test that runs a converter through
+/// the real `uv` would otherwise leave a new environment in uv's cache on
+/// every run.
+pub fn env_named(name: &str) -> Env {
+    env_in(Some(name))
+}
+
+fn env_in(name: Option<&str>) -> Env {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/test-tmp");
     fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::Builder::new().prefix("it").tempdir_in(&base).unwrap();
     let root = tmp.path().join("files");
     fs::create_dir_all(&root).unwrap();
-    let catdir = tmp.path().join("catalog");
+    let catdir = match name {
+        None => tmp.path().join("catalog"),
+        Some(name) => {
+            let fixed = base.join(name);
+            if fixed.exists() {
+                fs::remove_dir_all(&fixed).unwrap();
+            }
+            fs::create_dir_all(&fixed).unwrap();
+            fixed.join("catalog")
+        }
+    };
     Catalog::init(&catdir, &root).unwrap();
     let cat = Catalog::open(&catdir).unwrap();
     Env { _tmp: tmp, root, cat }

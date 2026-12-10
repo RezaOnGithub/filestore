@@ -196,7 +196,7 @@ fn the_example_converter_runs_through_the_api() {
         eprintln!("skipped: `uv` is not installed");
         return;
     }
-    let s = scratch();
+    let s = common::scratch_named("uv-api");
     std::fs::write(s.root.join("docs/docs_files.xml"), FILES_XML).unwrap();
     let srv = Server::start(&s);
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/converters/ia_files.py")).unwrap();
@@ -240,7 +240,7 @@ fn refused(args: &[&str]) -> String {
 
 #[test]
 fn the_cli_registers_and_lists_converters_and_renders_manifests() {
-    let s = scratch();
+    let s = common::scratch_named("uv-cli");
     std::fs::write(s.root.join("docs/files.jsonl"), LIST).unwrap();
     std::fs::write(s.root.join("docs/docs_files.xml"), FILES_XML).unwrap();
     let catalog = s.catalog.to_str().unwrap();

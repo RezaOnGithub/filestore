@@ -21,6 +21,19 @@ pub struct Scratch {
 }
 
 pub fn scratch() -> Scratch {
+    scratch_in(None)
+}
+
+/// A `scratch` whose catalog is always at `.local/test-tmp/<name>/catalog`,
+/// made anew: `uv` keeps a converter's environment by the path of its
+/// script, which is in the catalog, so a test that runs a converter
+/// through the real `uv` would otherwise leave a new environment in uv's
+/// cache on every run.
+pub fn scratch_named(name: &str) -> Scratch {
+    scratch_in(Some(name))
+}
+
+fn scratch_in(name: Option<&str>) -> Scratch {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/test-tmp");
     fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::Builder::new().prefix("srv").tempdir_in(&base).unwrap();
@@ -29,7 +42,17 @@ pub fn scratch() -> Scratch {
     fs::write(root.join("docs/a.txt"), b"alpha\n").unwrap();
     fs::write(root.join("docs/b.txt"), b"bravo\n").unwrap();
     fs::write(root.join("c.txt"), b"charlie\n").unwrap();
-    let catalog = tmp.path().join("catalog");
+    let catalog = match name {
+        None => tmp.path().join("catalog"),
+        Some(name) => {
+            let fixed = base.join(name);
+            if fixed.exists() {
+                fs::remove_dir_all(&fixed).unwrap();
+            }
+            fs::create_dir_all(&fixed).unwrap();
+            fixed.join("catalog")
+        }
+    };
     Scratch { _tmp: tmp, root, catalog }
 }
 
