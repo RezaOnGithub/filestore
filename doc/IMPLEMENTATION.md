@@ -1706,12 +1706,16 @@ field was added.
   statement that is no bundle too (no bases, no checks), and a link to
   such a statement opens it with its manifest in the Manifests tab.
 * **JSON values as stored.** Views that carry records or the values
-  links name are parsed so that a number JavaScript would change (an
-  integer beyond 2^53, `1.50`) keeps its text, where the browser gives a
-  `JSON.parse` reviver the source text (Chromium, recent Firefox and
-  Safari); elsewhere numbers show as JavaScript reads them. Key order is
-  JavaScript's: an object's integer-like keys (`"10"`) come first, and of
-  duplicate keys the last is shown; the API keeps both as stored.
+  links name (`exactly` in `api.ts`) are parsed by the UI's own JSON
+  parser (`parseExact`): a number JavaScript would change (an integer
+  beyond 2^53, `1.50`, `-0`) keeps its text, and an object whose members
+  JavaScript would order or merge differently (an integer-like key such
+  as `"10"`, which a JavaScript object lists first; a duplicate key, of
+  which it keeps the last) keeps them in the order given, duplicates
+  included, beside the plain object that other code reads. `jsonText`
+  and `JsonValue` show them so: `{"b":1,"10":2,"a":3,"2":4}` and
+  `{"a":1,"a":2}` as stored. It is about twice as slow as `JSON.parse`
+  (0.9 s for a 28 MB record).
 * **Sidecar suggestions.** A `link_statements` suggestion is listed with
   the semantic proposals, with its pairs (sidecar and manifest, the file,
   its Blob) and *Accept: link N files*, which submits them.

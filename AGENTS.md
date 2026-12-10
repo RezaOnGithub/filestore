@@ -196,7 +196,8 @@ scenarios.
   `useApi` (it defers background refreshes while a scan holds the catalog).
   Views that carry JSON values as stored (records, the values links name)
   are fetched with `exactly` in `api.ts`, and shown with `jsonText` or
-  `JsonValue`, so that numbers keep their text.
+  `JsonValue`, so that numbers keep their text and objects their member
+  order and duplicate keys.
   Send a `request_id` with mutations that go through the ledger (`api.ts`
   does). Show artifacts with `thumbs.tsx`, which fetches them with the
   token: an `<img src="/api/…">` cannot authenticate.

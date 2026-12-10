@@ -265,19 +265,130 @@ export class RawNumber {
 }
 
 /**
- * Parse JSON, keeping each number whose text a JavaScript number would
- * change as a `RawNumber`, where the browser gives the reviver the source
- * text (JSON.parse source text access); elsewhere numbers are as
- * JavaScript reads them.
+ * The members of an object that `parseExact` made, in the order the text
+ * gives them, duplicate keys included: as stored. The object's own
+ * properties are JavaScript's view of it (integer-like keys first, the
+ * last of duplicate keys), for code that needs a plain object.
  */
-export function parseExact(text: string): unknown {
-  return JSON.parse(text, function (this: unknown, _key: string, value: unknown, context?: { source?: string }) {
-    if (typeof value === "number" && context?.source !== undefined && String(value) !== context.source) return new RawNumber(context.source);
-    return value;
-  } as (this: unknown, key: string, value: unknown) => unknown);
+export const ENTRIES: unique symbol = Symbol("entries");
+
+type Ordered = { [ENTRIES]?: [string, unknown][] };
+
+/** The members of an object in the order the server gave them, duplicates included. */
+export function entriesOf(value: object): [string, unknown][] {
+  return (value as Ordered)[ENTRIES] ?? Object.entries(value);
 }
 
-/** JSON text of a value from `parseExact`: minified, or indented by `indent` spaces. */
+const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+/** A key that JavaScript orders before the others: an array index. */
+const INDEX = /^(?:0|[1-9][0-9]{0,9})$/;
+
+/**
+ * Parse JSON as stored: each object also keeps its members in order, with
+ * duplicate keys (`ENTRIES`), and each number whose text a JavaScript
+ * number would change is a `RawNumber`. For views that show records or
+ * the values links name; anything else reads the objects as usual.
+ */
+export function parseExact(text: string): unknown {
+  let i = 0;
+  const fail = (): never => {
+    throw new SyntaxError(`not JSON at offset ${i}`);
+  };
+  const ws = () => {
+    for (;;) {
+      const c = text.charCodeAt(i);
+      if (c === 32 || c === 10 || c === 13 || c === 9) i++;
+      else return;
+    }
+  };
+  const str = (): string => {
+    if (text.charCodeAt(i) !== 34) fail();
+    const start = i;
+    let escaped = false;
+    for (i++; ; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 34) break;
+      if (c === 92) {
+        escaped = true;
+        i++;
+      } else if (Number.isNaN(c)) fail();
+    }
+    i++;
+    return escaped ? (JSON.parse(text.slice(start, i)) as string) : text.slice(start + 1, i - 1);
+  };
+  const word = (w: string, v: unknown) => {
+    if (!text.startsWith(w, i)) fail();
+    i += w.length;
+    return v;
+  };
+  const value = (): unknown => {
+    ws();
+    const c = text.charCodeAt(i);
+    if (c === 123) {
+      i++;
+      const obj: Record<string, unknown> = {};
+      // The members in order, kept only once JavaScript's view would
+      // differ: a key it puts first (integer-like) or a duplicate key.
+      let entries: [string, unknown][] | null = null;
+      ws();
+      if (text.charCodeAt(i) === 125) i++;
+      else
+        for (;;) {
+          ws();
+          const k = str();
+          ws();
+          if (text.charCodeAt(i++) !== 58) fail();
+          const v = value();
+          if (entries) entries.push([k, v]);
+          else if (INDEX.test(k) || Object.hasOwn(obj, k)) {
+            // So far the object's own order is the text's.
+            entries = Object.entries(obj);
+            entries.push([k, v]);
+          }
+          // A key `__proto__` is a member, as JSON.parse makes it.
+          if (k === "__proto__") Object.defineProperty(obj, k, { value: v, enumerable: true, writable: true, configurable: true });
+          else obj[k] = v;
+          ws();
+          const d = text.charCodeAt(i++);
+          if (d === 125) break;
+          if (d !== 44) fail();
+        }
+      if (entries) Object.defineProperty(obj, ENTRIES, { value: entries });
+      return obj;
+    }
+    if (c === 91) {
+      i++;
+      const arr: unknown[] = [];
+      ws();
+      if (text.charCodeAt(i) === 93) i++;
+      else
+        for (;;) {
+          arr.push(value());
+          ws();
+          const d = text.charCodeAt(i++);
+          if (d === 93) break;
+          if (d !== 44) fail();
+        }
+      return arr;
+    }
+    if (c === 34) return str();
+    if (c === 116) return word("true", true);
+    if (c === 102) return word("false", false);
+    if (c === 110) return word("null", null);
+    NUMBER.lastIndex = i;
+    const m = NUMBER.exec(text);
+    if (!m) return fail();
+    i += m[0].length;
+    const n = Number(m[0]);
+    return String(n) === m[0] ? n : new RawNumber(m[0]);
+  };
+  const v = value();
+  ws();
+  if (i !== text.length) fail();
+  return v;
+}
+
+/** JSON text of a value from `parseExact`, as stored: minified, or indented by `indent` spaces. */
 export function jsonText(value: unknown, indent = 0, depth = 0): string {
   if (value instanceof RawNumber) return value.text;
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
@@ -288,7 +399,7 @@ export function jsonText(value: unknown, indent = 0, depth = 0): string {
     if (value.length === 0) return "[]";
     return `[${value.map((v) => pad + jsonText(v, indent, depth + 1)).join(",")}${end}]`;
   }
-  const entries = Object.entries(value as Record<string, unknown>);
+  const entries = entriesOf(value);
   if (entries.length === 0) return "{}";
   return `{${entries.map(([k, v]) => pad + JSON.stringify(k) + sep + jsonText(v, indent, depth + 1)).join(",")}${end}}`;
 }
