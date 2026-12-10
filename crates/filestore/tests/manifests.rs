@@ -431,3 +431,42 @@ fn records_come_in_pages_and_can_be_filtered() {
     }
     assert!(matches!(manifest::records(&e.cat.conn, "manifest_unknown", &RecordQuery::default()), Err(Error::NotFound(_))));
 }
+
+#[test]
+fn nothing_is_added_to_the_manifests_of_a_closed_scan() {
+    let e = env();
+    e.write("files.jsonl", LINES);
+    let out = e.verify(vec![file_as("files.jsonl", vec![builtin("jsonl")])]);
+    let c = &e.cat.conn;
+    // A manifest of another identity, for a scan that is closed.
+    let err = c
+        .execute(
+            "INSERT INTO manifests (public_id, blob_id, kind, name, version, config, record_count, records_hash,
+                                    scan_id, read_id, created_at)
+             SELECT 'manifest_x', blob_id, kind, name, version, '{\"x\":1}', 0, records_hash, scan_id, read_id, 0
+             FROM manifests WHERE scan_id = ?1",
+            [out.scan_id],
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("scan is not running"), "{err}");
+    // A manifest with room for a second record, made under a running scan
+    // by hand; once the scan is closed, the record that would fit is
+    // refused.
+    c.execute("INSERT INTO scans (public_id, operation, targets, requested_at, state) VALUES ('scan_x', 'verify', '[]', 0, 'running')", [])
+        .unwrap();
+    let running = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO manifests (public_id, blob_id, kind, name, version, config, record_count, records_hash,
+                                scan_id, read_id, created_at)
+         SELECT 'manifest_y', blob_id, kind, name, version, '{\"y\":1}', 2, records_hash, ?1, read_id, 0
+         FROM manifests WHERE scan_id = ?2",
+        [running, out.scan_id],
+    )
+    .unwrap();
+    let manifest = c.last_insert_rowid();
+    c.execute("INSERT INTO manifest_records (manifest_id, ordinal, data) VALUES (?1, 0, jsonb('1'))", [manifest]).unwrap();
+    c.execute("UPDATE scans SET state = 'closed', outcome = 'failed', finished_at = 0 WHERE id = ?1", [running]).unwrap();
+    let err = c.execute("INSERT INTO manifest_records (manifest_id, ordinal, data) VALUES (?1, 1, jsonb('2'))", [manifest]).unwrap_err();
+    assert!(err.to_string().contains("scan is not running"), "{err}");
+    assert_eq!(e.count(&format!("SELECT count(*) FROM manifest_records WHERE manifest_id = {manifest}")), 1);
+}
