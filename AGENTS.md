@@ -145,7 +145,13 @@ scenarios.
   exit, and if the scanner dies; its version includes the versions the
   tools report. A run that fails records a diagnostic and an
   `extractor_failures` row (Blob and identity), which the backfill advisor
-  reads.
+  reads; a run stopped because the scan was cancelled records a
+  diagnostic only.
+  Large outputs are files under `<catalog>/artifacts/<blob id>/`
+  (`artifacts.rs`), written before the row that refers to them commits;
+  opening a catalog removes files no row refers to. Tests substitute
+  scripts for the tools through `Catalog::extraction`; tests that need the
+  real tools skip, saying so, when one is missing.
 * **Manifests and converters** (`manifest.rs`, `converter.rs`;
   IMPLEMENTATION.md 1.18). A file becomes a manifest only because a
   Verify's file target asks for it (`Target::manifests`). The built-in
@@ -153,16 +159,11 @@ scenarios.
   converters are registered scripts in a namespace of their own, run as
   seeking extractors through `tool::run`: `uv` prepares the script's
   environment, and its interpreter runs the script as the scanner's own
-  child, never
-  given a path. Admission is all or nothing, in the read's savepoint, one
-  manifest per Blob and identity, compared by a hash of the records that
-  never leaves the catalog. Tests substitute a script for `uv`
-  (`fake_uv`); the example converter runs with the real one.
-  Large outputs are files under `<catalog>/artifacts/<blob id>/`
-  (`artifacts.rs`), written before the row that refers to them commits;
-  opening a catalog removes files no row refers to. Tests substitute
-  scripts for the tools through `Catalog::extraction`; tests that need the
-  real tools skip, saying so, when one is missing.
+  child, never given a path. Admission is all or nothing, in the read's
+  savepoint, one manifest per Blob and identity, compared by a hash of
+  the records that never leaves the catalog. Tests substitute a script
+  for `uv` (`fake_uv`); those that run the real one keep their catalogs
+  at fixed paths (`env_named`), so that uv's cache does not grow.
 * **Link statements and bundles** (`links.rs`, `bundles.rs`,
   `report.rs`; IMPLEMENTATION.md 1.17). A statement is accepted or
   rejected whole and resolves paths from the projection only, never the
