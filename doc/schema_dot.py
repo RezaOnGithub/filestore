@@ -38,9 +38,11 @@ GROUPS = [
         ("sampling_policies", "versioned policy encoding · immutable"),
         ("baselines", "sample token per Blob and policy · private"),
     ]),
-    ("meta", "#B45309", "#FEF3C7", "derived metadata and command acceptance", [
+    ("meta", "#B45309", "#FEF3C7", "derived metadata, manifests, and command acceptance", [
         ("derived_metadata", "extractor output · UNIQUE(blob, extractor, version, config)"),
-        ("extractor_failures", "a seeking extractor's failed run · append-only while the scan runs"),
+        ("extractor_failures", "an extractor's failed run · append-only while the scan runs"),
+        ("manifests", "a Blob rendered as JSON records · UNIQUE(blob, kind, name, version, config)"),
+        ("manifest_records", "one JSON record each, as JSONB · all inserted with their manifest"),
         ("action_provenance", "reviewed advisor proposal behind an action"),
         ("command_ledger", "idempotent request IDs · result replayed on retry"),
     ]),
@@ -57,6 +59,7 @@ GROUPS = [
         ("revisions", "content identity immutable"),
         ("revision_parents", "DAG within one Lineage"),
         ("thumbnail_overrides", "one per Blob · whose thumbnail is shown instead"),
+        ("converters", "a registered script · UNIQUE(name, version) · immutable, never removed"),
         ("link_statements", "accepted statements · immutable but withdrawn_at · superseded at most once"),
         ("manifest_links", "one link per line · immutable · relative_path = a bundle's layout"),
         ("bundle_dismissals", "one per bundle and base · names the check not to show · undo deletes"),

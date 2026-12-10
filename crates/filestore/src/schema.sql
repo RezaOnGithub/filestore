@@ -2,10 +2,11 @@
 --
 -- Groups:
 --   plumbing   scans, observations, enumerations, reads, blobs, baselines
---   metadata   derived_metadata (extractor output), extractor_failures
+--   metadata   derived_metadata (extractor output), extractor_failures,
+--              manifests, manifest_records
 --   projection occurrences, bundle_checks (rebuildable from published plumbing)
 --   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops,
---              link_statements, manifest_links, bundle_dismissals
+--              converters, link_statements, manifest_links, bundle_dismissals
 --   app        action_provenance, command_ledger, meta
 --
 -- Evidence rows are immutable and can be added only while their scan is
@@ -225,22 +226,63 @@ CREATE TABLE derived_metadata (
     UNIQUE (blob_id, extractor, version, config)
 ) STRICT;
 
--- A seeking extractor's run that produced nothing (a missing tool, a
--- timeout, another failure): the Blob of the accepted read whose bytes it
--- ran on, and the identity that failed. Written with the read's result and
--- the diagnostic that says it in words.
+-- An extractor's run that produced nothing (a missing tool, a timeout,
+-- output that is not what it must be, another failure): the Blob of the
+-- accepted read whose bytes it ran on, and the identity that failed. A
+-- converter's failure names the converter (`extractor` and `version` are
+-- then its name and version, in the converters' own namespace); a built-in
+-- extractor's has none. Written with the read's result and the diagnostic
+-- that says it in words.
 CREATE TABLE extractor_failures (
-    id         INTEGER PRIMARY KEY,
-    blob_id    INTEGER NOT NULL REFERENCES blobs(id),
-    extractor  TEXT NOT NULL,
-    version    TEXT NOT NULL,
-    config     TEXT NOT NULL,
-    code       TEXT NOT NULL CHECK (code IN ('extractor_tool_missing', 'extractor_timeout', 'extractor_failed')),
-    scan_id    INTEGER NOT NULL REFERENCES scans(id),
-    read_id    INTEGER NOT NULL REFERENCES reads(id),
-    created_at INTEGER NOT NULL
+    id           INTEGER PRIMARY KEY,
+    blob_id      INTEGER NOT NULL REFERENCES blobs(id),
+    extractor    TEXT NOT NULL,
+    version      TEXT NOT NULL,
+    config       TEXT NOT NULL,
+    converter_id INTEGER REFERENCES converters(id),
+    code         TEXT NOT NULL CHECK (code IN ('extractor_tool_missing', 'extractor_timeout', 'extractor_failed')),
+    scan_id      INTEGER NOT NULL REFERENCES scans(id),
+    read_id      INTEGER NOT NULL REFERENCES reads(id),
+    created_at   INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX extractor_failures_blob ON extractor_failures(blob_id, extractor);
+
+-- A manifest (DESIGN.md §12.1): a Blob whose content an extractor rendered
+-- as JSON records, at most one per Blob and identity. `kind` says in which
+-- namespace `name` is: a built-in extractor (`json`, `jsonl`), or a
+-- registered converter, which `converter_id` names, so a converter called
+-- `json` is another identity than the built-in. Evidence owned by its scan,
+-- like derived_metadata: inserted with all of its records in the savepoint
+-- of the accepted full read whose bytes it renders, only while the scan
+-- runs. `records_hash` (BLAKE3 of the records, private) tells a re-run that
+-- renders the same records from one that renders others.
+CREATE TABLE manifests (
+    id           INTEGER PRIMARY KEY,
+    public_id    TEXT NOT NULL UNIQUE,
+    blob_id      INTEGER NOT NULL REFERENCES blobs(id),
+    kind         TEXT NOT NULL CHECK (kind IN ('builtin', 'converter')),
+    name         TEXT NOT NULL,
+    version      TEXT NOT NULL,
+    config       TEXT NOT NULL,
+    converter_id INTEGER REFERENCES converters(id),
+    record_count INTEGER NOT NULL CHECK (record_count >= 0),
+    records_hash BLOB NOT NULL CHECK (length(records_hash) = 32),
+    scan_id      INTEGER NOT NULL REFERENCES scans(id),
+    read_id      INTEGER NOT NULL REFERENCES reads(id),
+    created_at   INTEGER NOT NULL,
+    UNIQUE (blob_id, kind, name, version, config),
+    CHECK ((kind = 'converter') = (converter_id IS NOT NULL)),
+    CHECK (kind = 'converter' OR name IN ('json', 'jsonl'))
+) STRICT;
+
+-- One row per record, ordinals from 0, `data` one JSON value as SQLite
+-- JSONB. A manifest's records are inserted with it, all of them.
+CREATE TABLE manifest_records (
+    manifest_id INTEGER NOT NULL REFERENCES manifests(id),
+    ordinal     INTEGER NOT NULL CHECK (ordinal >= 0),
+    data        BLOB NOT NULL CHECK (json_valid(data, 8)),
+    PRIMARY KEY (manifest_id, ordinal)
+) STRICT;
 
 -- Evidence closure: rows owned by a scan may only be added while it runs.
 CREATE TRIGGER observations_open BEFORE INSERT ON observations
@@ -281,6 +323,27 @@ BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
 CREATE TRIGGER extractor_failures_open BEFORE INSERT ON extractor_failures
 WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
 BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
+
+CREATE TRIGGER manifests_open BEFORE INSERT ON manifests
+WHEN (SELECT state FROM scans WHERE id = NEW.scan_id) IS NOT 'running'
+BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
+
+-- A converter's manifest carries the converter's own name and version.
+CREATE TRIGGER manifests_converter BEFORE INSERT ON manifests
+WHEN NEW.converter_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM converters c WHERE c.id = NEW.converter_id AND c.name = NEW.name AND c.version = NEW.version)
+BEGIN SELECT RAISE(ABORT, 'a manifest names the converter that rendered it'); END;
+
+CREATE TRIGGER manifest_records_open BEFORE INSERT ON manifest_records
+WHEN (SELECT s.state FROM scans s JOIN manifests m ON m.scan_id = s.id
+      WHERE m.id = NEW.manifest_id) IS NOT 'running'
+BEGIN SELECT RAISE(ABORT, 'scan is not running'); END;
+
+-- A manifest has exactly `record_count` records: with unique ordinals
+-- below it, all inserted with the manifest.
+CREATE TRIGGER manifest_records_fit BEFORE INSERT ON manifest_records
+WHEN NEW.ordinal >= (SELECT record_count FROM manifests WHERE id = NEW.manifest_id)
+BEGIN SELECT RAISE(ABORT, 'a record beyond the manifest''s count'); END;
 
 -- Immutability of evidence.
 CREATE TRIGGER observations_immutable BEFORE UPDATE ON observations
@@ -323,6 +386,14 @@ CREATE TRIGGER extractor_failures_immutable BEFORE UPDATE ON extractor_failures
 BEGIN SELECT RAISE(ABORT, 'extractor failures are immutable'); END;
 CREATE TRIGGER extractor_failures_no_delete BEFORE DELETE ON extractor_failures
 BEGIN SELECT RAISE(ABORT, 'extractor failures are retained'); END;
+CREATE TRIGGER manifests_immutable BEFORE UPDATE ON manifests
+BEGIN SELECT RAISE(ABORT, 'manifests are immutable'); END;
+CREATE TRIGGER manifests_no_delete BEFORE DELETE ON manifests
+BEGIN SELECT RAISE(ABORT, 'manifests are retained'); END;
+CREATE TRIGGER manifest_records_immutable BEFORE UPDATE ON manifest_records
+BEGIN SELECT RAISE(ABORT, 'manifest records are immutable'); END;
+CREATE TRIGGER manifest_records_no_delete BEFORE DELETE ON manifest_records
+BEGIN SELECT RAISE(ABORT, 'manifest records are retained'); END;
 -- Locations, epochs, and policies are referenced by evidence: rewriting a
 -- location's path would re-attribute everything observed there.
 CREATE TRIGGER locations_immutable BEFORE UPDATE ON locations
@@ -506,6 +577,26 @@ CREATE TABLE thumbnail_overrides (
     CHECK (thumbnail_blob_id != blob_id)
 ) STRICT;
 
+-- Converters (DESIGN.md §12.1, OPEN_QUESTIONS.md Q17): Python scripts with
+-- PEP 723 inline metadata that render a file in another format as manifest
+-- records, run with `uv run`. Registered by a semantic operation under a
+-- name and version, unique as a pair, in a namespace of their own; the
+-- text is what runs. Immutable, and never removed.
+CREATE TABLE converters (
+    id             INTEGER PRIMARY KEY,
+    name           TEXT NOT NULL,
+    version        TEXT NOT NULL,
+    script         TEXT NOT NULL,
+    semantic_op_id INTEGER NOT NULL REFERENCES semantic_ops(id),
+    created_at     INTEGER NOT NULL,
+    UNIQUE (name, version)
+) STRICT;
+
+CREATE TRIGGER converters_immutable BEFORE UPDATE ON converters
+BEGIN SELECT RAISE(ABORT, 'converters are immutable'); END;
+CREATE TRIGGER converters_no_delete BEFORE DELETE ON converters
+BEGIN SELECT RAISE(ABORT, 'converters are retained'); END;
+
 -- Link statements (DESIGN.md §12.2, §13.6): accepted statements only, each
 -- inserted with its links and its semantic operation. Immutable, except
 -- that withdrawal sets withdrawn_at once. A replacement names the statement
@@ -514,7 +605,7 @@ CREATE TABLE thumbnail_overrides (
 CREATE TABLE link_statements (
     id                      INTEGER PRIMARY KEY,
     public_id               TEXT NOT NULL UNIQUE,
-    manifest_id             INTEGER,   -- manifests come with PLANS.md step 3
+    manifest_id             INTEGER REFERENCES manifests(id),
     semantic_op_id          INTEGER NOT NULL REFERENCES semantic_ops(id),
     submitter_name          TEXT NOT NULL,
     submitter_version       TEXT NOT NULL,
@@ -533,6 +624,8 @@ CREATE TABLE link_statements (
 -- line's path, unique within the statement; NULL outside a bundle. A line
 -- resolved from a path records the read that verified its Blob and the
 -- observation that showed the file unchanged; a line naming its Blob, none.
+-- record_ordinal and entry_path are the line's `record` and `entry`, as
+-- given, in the statement's manifest.
 CREATE TABLE manifest_links (
     statement_id        INTEGER NOT NULL REFERENCES link_statements(id),
     ordinal             INTEGER NOT NULL CHECK (ordinal >= 0),

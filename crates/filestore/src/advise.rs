@@ -727,7 +727,8 @@ fn thumbnail_backfill(ctx: &Ctx) -> Result<Option<Suggestion>> {
         )
         .optional()?;
     let mut stmt = conn.prepare(
-        "SELECT blob_id, version, code FROM extractor_failures WHERE extractor = ?1 AND config = ?2 ORDER BY id",
+        "SELECT blob_id, version, code FROM extractor_failures
+         WHERE extractor = ?1 AND converter_id IS NULL AND config = ?2 ORDER BY id",
     )?;
     let mut failed: HashMap<i64, (String, String)> = HashMap::new();
     for row in stmt.query_map(params![thumbnail::NAME, config], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
