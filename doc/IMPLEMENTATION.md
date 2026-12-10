@@ -1218,7 +1218,7 @@ below are where they left room.
      `PYTHONUTF8=1`, `PYTHONSAFEPATH=1`, and, as `uv run` would set them,
      `VIRTUAL_ENV` and the environment's `bin` first on `PATH`.
 
-  **Not `uv run`** (a departure from DESIGN.md §12.1's wording): `uv run`
+  **Not `uv run`**: `uv run`
   starts Python as a child of its own, and `PR_SET_PDEATHSIG` does not
   pass to it, so a killed scanner took uv with it and left the converter
   running under PID 1, with no deadline, holding the managed file; and

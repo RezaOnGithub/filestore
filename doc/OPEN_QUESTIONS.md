@@ -886,7 +886,11 @@ PLANS.md recommended sandboxing decoders with `bwrap`.
 **Decision:**
 
 - A manifest in a format other than JSON or JSON Lines is rendered by a
-  converter: a Python script with PEP 723 inline metadata, run with `uv run`.
+  converter: a Python script with PEP 723 inline metadata. `uv` prepares the
+  environment its metadata declares, and that environment's interpreter runs
+  the stored script as a child of the scanner. (The decision first said "run
+  with `uv run`", which starts Python as uv's own child, out of the scanner's
+  reach.)
 - Protocol. A converter is a seeking extractor: it runs after the hash, on the
   same handle, before the final handle comparison, with a deadline. The
   verified file is passed as an open, seekable descriptor (`/dev/fd/3`), never
@@ -949,8 +953,8 @@ agreement; the others are the coordinator's, for the prototype.
    default, whose canonical JSON text is part of its identity, as an
    extractor's is. The script receives that text as its only command-line
    argument.
-3. **Deadline.** One deadline covers the whole `uv run`, including `uv`
-   resolving and installing the script's dependencies on first use. Its
+3. **Deadline.** One deadline covers the whole run, including `uv` resolving
+   and installing the script's dependencies on first use. Its
    default is generous (120 s) and configurable like the thumbnail deadline. A
    run that times out while installing records a diagnostic and no manifest,
    like any timeout; the next Verify that names the converter finds the
@@ -976,9 +980,10 @@ agreement; the others are the coordinator's, for the prototype.
 IMPLEMENTATION.md 1.18 gives the limits the prototype chose and how it applies
 these rules.
 
-**Implementation consequence:** A converter runner duplicates the read handle
-onto descriptor 3, runs the stored script with `uv run` under a deadline, and
-reads JSON Lines from standard output. `uv` and the mainstream tools are
+**Implementation consequence:** A converter runner has `uv` prepare the
+script's environment, duplicates the read handle onto descriptor 3, runs the
+stored script with the environment's interpreter as a child of the scanner,
+under one deadline, and reads JSON Lines from standard output. `uv` and the mainstream tools are
 expected on the host. Registration needs a semantic operation and
 an API, and the readability requirement a frontend view of the source. The
 extractor recipe in PLANS.md no longer mentions sandboxing.

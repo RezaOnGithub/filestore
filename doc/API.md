@@ -1077,8 +1077,9 @@ as `finished_with_gaps`, sets `summary.cancelled`, and records a
 `cancelled` gap. A scan that reaches its end without passing such a
 point, for example when the request arrives while it reads its last
 file, finishes as if it had not been cancelled: possibly `succeeded`,
-with no `cancelled` gap; but one whose running program was stopped ends
-cancelled.
+with no `cancelled` gap; but while the file being read runs extractors
+or converters, a cancellation that arrives as they run, or as they
+finish, ends the scan cancelled too.
 
 ### Suggestions
 

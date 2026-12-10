@@ -1688,8 +1688,9 @@ extractor output, they carry the extractor's identity and run, and section 4.2's
 rules for reproduction, conflicts, and corrections apply to them. A re-run that
 renders different records is an `extractor_output_conflict`.
 
-A converter is a Python script with PEP 723 inline metadata, run with `uv run`.
-It is a seeking extractor under section 4.2: it runs after the hash, on the same
+A converter is a Python script with PEP 723 inline metadata. `uv` prepares the
+environment its metadata declares, and that environment's interpreter runs the
+stored script as a child of the scanner. It is a seeking extractor under section 4.2: it runs after the hash, on the same
 open handle, before the final handle comparison, with a deadline. It receives
 the verified file as an open, seekable descriptor, `/dev/fd/3`, and never as a
 path, so its output is a function of the bytes. Its configuration, a JSON
@@ -1959,8 +1960,9 @@ files are ordinary Blobs like the others. Nothing yet says that any of them
 describes anything.
 
 **Manifest.** The user marks `crab_files.xml` as a manifest. The file is not
-JSON, so it needs a converter. The user has registered this script as the
-converter `ia-files`, version `1`:
+JSON, so it needs a converter. The user has registered the repository's
+`examples/converters/ia_files.py` as the converter `ia-files`, version `2`. In
+short, it does this:
 
 ```python
 # /// script
@@ -1992,9 +1994,9 @@ for f in files:
     print(json.dumps(f.model_dump(exclude_none=True)))
 ```
 
-(The repository's `examples/converters/ia_files.py` is a fuller version: it
-keeps every element of a `<file>` and checks its configuration and the root
-element.) The Verify request names `ia-files` version `1`. The converter runs
+(The script itself also keeps every other element of a `<file>`, and checks
+its configuration and the root element.) The Verify request names `ia-files`
+version `2`. The converter runs
 on the verified bytes and prints one record per file, in the list's order,
 which its models have validated:
 
