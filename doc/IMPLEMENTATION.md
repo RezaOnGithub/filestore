@@ -1193,7 +1193,10 @@ below are where they left room.
   versions are 1 to 64 lowercase ASCII letters, digits, `.`, `_`, and
   `-`, starting with a letter or digit: they appear unchanged in routes,
   file names, and command lines. A script is refused when it is empty or
-  blank, or larger than 1 MiB (`converter::MAX_SCRIPT`); it is UTF-8 by
+  blank, larger than 1 MiB (`converter::MAX_SCRIPT`), or without exactly
+  one PEP 723 `# /// script` block (`converter::check_metadata`, a text
+  check by PEP 723's rule for finding blocks; uv would refuse it on every
+  run, and converters are not removed); it is UTF-8 by
   being a JSON string, and the CLI refuses other bytes. The same name,
   version, and text again changes nothing; other text is 409. Nothing is
   run.
@@ -1232,8 +1235,10 @@ below are where they left room.
     does not pass to them and nothing is left to kill the group (the same
     holds for the uv steps' own children).
 
-  A script without a PEP 723 block fails at `uv sync` (§12.1 requires
-  one). Why the rest is so, with uv 0.13.10:
+  A script registered without a PEP 723 block, before registration
+  refused one, fails before uv runs, with a diagnostic that says to
+  register a new version whose script has one. Why the rest is so, with
+  uv 0.13.10:
   * uv keeps a script's environment under `~/.cache/uv/environments-v2/`
     by the script's path. Writing the text into each run's scratch
     directory, as the thumbnail tools' files are, made a new environment

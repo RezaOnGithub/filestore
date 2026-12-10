@@ -1704,7 +1704,8 @@ metadata so that its output stays reproducible: neither is part of its
 identity. Neither is required.
 
 Registering a converter is a logged user operation that carries the script's
-text. It runs nothing. The catalog stores the text under a name and version,
+text. It runs nothing, but it refuses a script without a PEP 723 `# /// script`
+block, which a text check finds. The catalog stores the text under a name and version,
 which are unique as a pair, and never changes it; a changed script is a new
 version, the same text again changes nothing, and other text under a
 registered name and version is refused. Filestore runs its stored copy, so

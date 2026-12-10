@@ -194,13 +194,16 @@ fn converters_are_registered_and_read_through_the_api() {
     register(json!({"name": "ia-files", "version": "2", "script": SCRIPT, "request_id": "c-1"})).assert_error(StatusCode::CONFLICT);
     // The same text again changes nothing; other text is 409.
     assert_eq!(register(json!({"name": "ia-files", "version": "1", "script": SCRIPT})).json()["op"], Value::Null);
-    let msg = register(json!({"name": "ia-files", "version": "1", "script": "print(2)\n"})).assert_error(StatusCode::CONFLICT);
+    let msg = register(json!({"name": "ia-files", "version": "1", "script": format!("{SCRIPT}print(2)\n")})).assert_error(StatusCode::CONFLICT);
     assert!(msg.contains("a changed script is a new version"), "{msg}");
+    // A script without a PEP 723 `script` block is refused.
+    let msg = register(json!({"name": "ia-files", "version": "3", "script": "print(2)\n"})).assert_error(StatusCode::BAD_REQUEST);
+    assert!(msg.contains("needs a PEP 723 `# /// script` block"), "{msg}");
     register(json!({"name": "IA files", "version": "1", "script": SCRIPT})).assert_error(StatusCode::BAD_REQUEST);
     register(json!({"name": "ia-files", "version": "3", "script": ""})).assert_error(StatusCode::BAD_REQUEST);
     register(json!({"name": "ia-files", "version": "3"})).assert_error(StatusCode::BAD_REQUEST);
     // A script near the limit fits the body, escapes and all.
-    let large = "\"\\\n".repeat(converter_limit() / 3);
+    let large = format!("{SCRIPT}{}", "\"\\\n".repeat((converter_limit() - SCRIPT.len()) / 3));
     let r = register(json!({"name": "large", "version": "1", "script": large}));
     assert_eq!(r.status, StatusCode::OK, "{}", &r.body[..r.body.len().min(300)]);
 
@@ -302,7 +305,7 @@ fn the_cli_registers_and_lists_converters_and_renders_manifests() {
     let out = cli_input(&add, &script);
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("registered with this script already"));
-    let out = cli_input(&add, "print(1)\n");
+    let out = cli_input(&add, &format!("{script}print(1)\n"));
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("a changed script is a new version"));
     let out = cli_input(&["converter", "add", "--catalog", catalog, "--name", "Bad Name", "--version", "1"], &script);

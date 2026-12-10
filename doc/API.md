@@ -1339,7 +1339,10 @@ semantic operation, `register_converter`, with the change
 the text is in the converter, which `GET /api/converters/{name}/{version}`
 shows. 400 for a name or version that is not 1 to 64 lowercase ASCII
 letters, digits, `.`, `_`, and `-`, starting with a letter or digit, and
-for a script that is empty or blank or larger than 1 MiB (in UTF-8); 409
+for a script that is empty or blank or larger than 1 MiB (in UTF-8), or
+that has no PEP 723 `# /// script` block (none, only one of another type,
+one without its closing `# ///`, or two), as PEP 723's rule finds
+blocks; 409
 when `name` and `version` are registered with another script.
 
 #### `GET /api/converters/{name}/{version}`

@@ -969,7 +969,9 @@ agreement; the others are the coordinator's, for the prototype.
    exceeds a limit, and names and versions outside a conservative character
    set. The same name, version, and text again is an idempotent success; the
    same name and version with other text is a conflict. Converters are not
-   removed.
+   removed. Amended after review: it also rejects a script without a PEP 723
+   `# /// script` block, found by a text check by PEP 723's rule, since such a
+   script could never run and cannot be removed.
 
 IMPLEMENTATION.md 1.18 gives the limits the prototype chose and how it applies
 these rules.

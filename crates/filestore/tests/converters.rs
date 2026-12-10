@@ -10,6 +10,9 @@ use filestore::{Error, ledger, semantic};
 use serde_json::json;
 
 const SCRIPT: &str = "# /// script\n# dependencies = []\n# ///\nprint('{}')\n";
+/// The PEP 723 block that registration asks of a script; shell scripts
+/// standing in for converters take it as comments.
+const BLOCK: &str = "# /// script\n# dependencies = []\n# ///\n";
 
 #[test]
 fn registering_stores_the_text_and_logs_the_operation() {
@@ -38,10 +41,11 @@ fn the_same_text_again_changes_nothing_and_other_text_is_a_conflict() {
     let again = converter::register(&e.cat.conn, "ia-files", "1", SCRIPT).unwrap();
     assert_eq!(again, Registered { name: "ia-files".into(), version: "1".into(), op: None });
     assert_eq!(e.count("SELECT count(*) FROM semantic_ops"), 1, "nothing logged");
-    let err = converter::register(&e.cat.conn, "ia-files", "1", "print('other')\n").unwrap_err();
+    let other = format!("{BLOCK}print('other')\n");
+    let err = converter::register(&e.cat.conn, "ia-files", "1", &other).unwrap_err();
     assert!(matches!(&err, Error::Conflict(m) if m.contains("a changed script is a new version")), "{err}");
     // Q17: a changed script is a new version, and the earlier one stays.
-    converter::register(&e.cat.conn, "ia-files", "2", "print('other')\n").unwrap();
+    converter::register(&e.cat.conn, "ia-files", "2", &other).unwrap();
     assert_eq!(converter::detail(&e.cat.conn, "ia-files", "1").unwrap().script, SCRIPT);
     let listed: Vec<(String, String)> = converter::list(&e.cat.conn).unwrap().into_iter().map(|c| (c.name, c.version)).collect();
     assert_eq!(listed, [("ia-files".into(), "1".into()), ("ia-files".into(), "2".into())]);
@@ -61,7 +65,13 @@ fn registration_refuses_bad_names_and_scripts() {
     refused("ia-files", "1", "", "script is empty");
     refused("ia-files", "1", " \n\t\n", "script is empty");
     refused("ia-files", "1", &"#".repeat(converter::MAX_SCRIPT + 1), "at most 1048576");
-    converter::register(&e.cat.conn, "ia-files", "1", &"#".repeat(converter::MAX_SCRIPT)).unwrap();
+    // F4: a script without a PEP 723 `script` block, with a block of
+    // another type only, or with one that is not closed.
+    refused("ia-files", "1", "print(1)\n", "needs a PEP 723 `# /// script` block");
+    refused("ia-files", "1", "# /// pyproject\n# [tool]\n# ///\nprint(1)\n", "no `# /// script` one");
+    refused("ia-files", "1", "# /// script\n# dependencies = []\nprint(1)\n", "closing `# ///`");
+    let full = format!("{BLOCK}{}", "#".repeat(converter::MAX_SCRIPT - BLOCK.len()));
+    converter::register(&e.cat.conn, "ia-files", "1", &full).unwrap();
     assert_eq!(e.count("SELECT count(*) FROM converters"), 1);
     assert_eq!(e.count("SELECT count(*) FROM semantic_ops"), 1);
 }
@@ -109,8 +119,10 @@ fn registration_through_the_ledger() {
 // ----- running converters, with a script standing in for `uv` ---------------
 
 /// Register `script`, a shell script under the fake `uv`, as `name` 1.
+/// Register `script`, a shell script under the fake `uv`, as `name` 1,
+/// after the PEP 723 block registration asks for.
 fn add(e: &Env, name: &str, script: &str) {
-    converter::register(&e.cat.conn, name, "1", script).unwrap();
+    converter::register(&e.cat.conn, name, "1", &format!("{BLOCK}{script}")).unwrap();
 }
 
 /// A Verify of `path` rendered by converter `name` 1 with `config`.
@@ -153,7 +165,7 @@ fn a_converter_reads_the_file_as_descriptor_3_and_gets_its_configuration() {
     assert_eq!(calls, [format!("sync --no-config --quiet --script {shown}"), format!("python find --no-config --script {shown}")]);
     let args: Vec<String> = std::fs::read_to_string(uv.join("python.args")).unwrap().lines().map(String::from).collect();
     assert_eq!(args, [script.to_str().unwrap(), "{\"a\":[1],\"b\":2}"]);
-    assert_eq!(std::fs::read_to_string(&script).unwrap(), ECHO);
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), format!("{BLOCK}{ECHO}"));
     assert!(!calls.iter().chain(&args).any(|a| a.contains("list.txt")), "no path of the file: {calls:?} {args:?}");
     // The manifest leads to the converter's row, and so to its script.
     let row: i64 = e.cat.conn.query_row("SELECT converter_id FROM manifests", [], |r| r.get(0)).unwrap();
@@ -333,8 +345,8 @@ fn converters_whose_labels_run_together_keep_their_own_scripts() {
     let mut e = env();
     fake_uv(&mut e);
     // `a-b` version `1` and `a` version `b-1`.
-    converter::register(&e.cat.conn, "a-b", "1", "echo '\"a-b 1\"'\n").unwrap();
-    converter::register(&e.cat.conn, "a", "b-1", "echo '\"a b-1\"'\n").unwrap();
+    converter::register(&e.cat.conn, "a-b", "1", &format!("{BLOCK}echo '\"a-b 1\"'\n")).unwrap();
+    converter::register(&e.cat.conn, "a", "b-1", &format!("{BLOCK}echo '\"a b-1\"'\n")).unwrap();
     e.write("f.txt", b"bytes");
     let out = e.verify(vec![file_as(
         "f.txt",
@@ -344,8 +356,8 @@ fn converters_whose_labels_run_together_keep_their_own_scripts() {
     assert_eq!(e.records_at("f.txt", "converter", "a-b"), ["\"a-b 1\""]);
     assert_eq!(e.records_at("f.txt", "converter", "a"), ["\"a b-1\""]);
     let scripts = e.cat.dir().join("converters");
-    assert_eq!(std::fs::read_to_string(scripts.join("a-b/1/a-b.py")).unwrap(), "echo '\"a-b 1\"'\n");
-    assert_eq!(std::fs::read_to_string(scripts.join("a/b-1/a.py")).unwrap(), "echo '\"a b-1\"'\n");
+    assert_eq!(std::fs::read_to_string(scripts.join("a-b/1/a-b.py")).unwrap(), format!("{BLOCK}echo '\"a-b 1\"'\n"));
+    assert_eq!(std::fs::read_to_string(scripts.join("a/b-1/a.py")).unwrap(), format!("{BLOCK}echo '\"a b-1\"'\n"));
 }
 
 #[test]
@@ -353,7 +365,7 @@ fn a_request_names_a_registered_version() {
     let mut e = env();
     fake_uv(&mut e);
     add(&e, "ia-files", "echo '{\"v\": 1}'\n");
-    converter::register(&e.cat.conn, "ia-files", "2", "echo '{\"v\": 2}'\n").unwrap();
+    converter::register(&e.cat.conn, "ia-files", "2", &format!("{BLOCK}echo '{{\"v\": 2}}'\n")).unwrap();
     e.write("list.txt", b"crab");
     let err = filestore::scan::submit(
         &e.cat.conn,
@@ -730,4 +742,25 @@ fn the_interpreter_runs_in_the_scripts_environment() {
     let cwd = std::path::PathBuf::from(&vars["PWD"]);
     assert_eq!(cwd.parent().unwrap(), e.cat.dir().join("tmp").canonicalize().unwrap());
     assert!(!cwd.exists());
+}
+
+#[test]
+fn a_converter_registered_without_a_script_block_says_what_to_do() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    // Registered before registration asked for the block: put in by hand.
+    converter::register(&e.cat.conn, "new", "1", SCRIPT).unwrap();
+    e.cat
+        .conn
+        .execute(
+            "INSERT INTO converters (name, version, script, semantic_op_id, created_at)
+             SELECT 'old', '1', 'echo 1', semantic_op_id, 0 FROM converters WHERE name = 'new'",
+            [],
+        )
+        .unwrap();
+    e.write("list.txt", b"crab");
+    let out = convert(&e, "list.txt", "old", json!({}));
+    let message = diagnostic(&e, out.scan_id, "extractor_failed");
+    assert!(message.contains("no usable PEP 723 `# /// script` block") && message.contains("register a new version"), "{message}");
+    assert!(!uv.join("uv.log").exists(), "uv did not run");
 }

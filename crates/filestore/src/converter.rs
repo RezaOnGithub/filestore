@@ -48,6 +48,54 @@ pub fn check_label(s: &str, what: &str) -> Result<()> {
     }
 }
 
+/// Check that `text` has exactly one PEP 723 `script` block, found as
+/// PEP 723's reference regular expression finds blocks: a line
+/// `# /// <type>`, one or more comment lines (`#`, or `# ` and text), and
+/// a closing line `# ///`, the last one before the comment lines end.
+/// The error says what is wrong. This reads text only; nothing runs.
+pub fn check_metadata(text: &str) -> std::result::Result<(), String> {
+    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let comment = |l: &str| l == "#" || l.starts_with("# ");
+    let (mut scripts, mut others, mut unclosed) = (0, Vec::new(), false);
+    let mut i = 0;
+    while i < lines.len() {
+        let kind = lines[i]
+            .strip_prefix("# /// ")
+            .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        if let Some(kind) = kind {
+            let mut close = None;
+            let mut j = i + 1;
+            while j < lines.len() && comment(lines[j]) {
+                if lines[j] == "# ///" && j > i + 1 {
+                    close = Some(j);
+                }
+                j += 1;
+            }
+            match close {
+                Some(end) => {
+                    if kind == "script" {
+                        scripts += 1;
+                    } else {
+                        others.push(kind);
+                    }
+                    i = end + 1;
+                    continue;
+                }
+                None if kind == "script" => unclosed = true,
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    match scripts {
+        1 => Ok(()),
+        0 if unclosed => Err("its `# /// script` line is not followed by comment lines and a closing `# ///`".into()),
+        0 if !others.is_empty() => Err(format!("it has a `# /// {}` block, but no `# /// script` one", others[0])),
+        0 => Err("it has no `# /// script` block".into()),
+        n => Err(format!("it has {n} `# /// script` blocks; PEP 723 allows one")),
+    }
+}
+
 /// What registering did: the operation, or none when the converter was
 /// registered with this text already.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -72,6 +120,12 @@ pub fn register(conn: &Connection, name: &str, version: &str, script: &str) -> R
             script.len()
         )));
     }
+    check_metadata(script).map_err(|why| {
+        Error::Invalid(format!(
+            "the converter's script needs a PEP 723 `# /// script` block, which declares its Python version \
+             and dependencies for uv: {why}"
+        ))
+    })?;
     let tx = crate::catalog::atomic(conn)?;
     let existing: Option<String> = tx
         .query_row(
@@ -285,6 +339,15 @@ pub fn run(
     file: &File,
     cancelled: &dyn Fn() -> bool,
 ) -> std::result::Result<Rendered, SeekError> {
+    // A script registered before registration required the block: uv
+    // would refuse it on every run, advising to edit a copy that is
+    // rewritten before each run.
+    check_metadata(text).map_err(|why| {
+        SeekError::Failed(format!(
+            "its script has no usable PEP 723 `# /// script` block ({why}); \
+             register a new version of the converter whose script has one"
+        ))
+    })?;
     let path = script_file(catalog, name, version, text)
         .map_err(|e| SeekError::Failed(format!("cannot write its script into {}: {e}", catalog.join(SCRIPT_DIR).display())))?;
     let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit, cancelled);
@@ -340,6 +403,37 @@ mod tests {
         }
         for bad in ["", "IA", "-a", ".a", "_a", "a b", "a/b", "a@1", "a=b", "ä", "a\n", &"a".repeat(65)] {
             assert!(check_label(bad, "name").is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_needs_one_pep_723_script_block() {
+        let block = "# /// script\n# requires-python = \">=3.12\"\n# dependencies = []\n# ///\n";
+        for good in [
+            format!("{block}print(1)\n"),
+            format!("#!/usr/bin/env python3\n\"\"\"doc\"\"\"\n{block}"),
+            "# /// script\n#\n# ///".to_string(),
+            "# /// script\r\n# dependencies = []\r\n# ///\r\nprint(1)\r\n".to_string(),
+            // The closing line is the last one before the comments end.
+            "# /// script\n# dependencies = []\n# ///\n# a comment\n# ///\nprint(1)\n".to_string(),
+            format!("# /// pyproject\n# [tool]\n# ///\n\n{block}"),
+        ] {
+            assert_eq!(check_metadata(&good), Ok(()), "{good:?}");
+        }
+        for (bad, says) in [
+            ("print(1)\n".to_string(), "no `# /// script` block"),
+            ("# /// pyproject\n# [tool.x]\n# ///\nprint(1)\n".to_string(), "a `# /// pyproject` block, but no"),
+            ("# /// script\n# dependencies = []\nprint(1)\n".to_string(), "not followed by comment lines and a closing"),
+            ("# /// script\n# ///\n".to_string(), "not followed by"),
+            ("# /// script\n#dependencies = []\n# ///\n".to_string(), "not followed by"),
+            ("  # /// script\n# x\n# ///\n".to_string(), "no `# /// script` block"),
+            (format!("{block}\n{block}"), "2 `# /// script` blocks"),
+            // As PEP 723's expression reads it, a block runs to the last
+            // `# ///` of its comment lines, swallowing a block right after.
+            (format!("# /// pyproject\n# [tool]\n# ///\n{block}"), "a `# /// pyproject` block, but no"),
+        ] {
+            let e = check_metadata(&bad).unwrap_err();
+            assert!(e.contains(says), "{bad:?}: {e}");
         }
     }
 
