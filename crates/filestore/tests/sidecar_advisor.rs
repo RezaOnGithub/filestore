@@ -321,3 +321,85 @@ fn ambiguity_counts_every_current_file_whatever_its_evidence() {
     e.scan(Operation::Inventory, vec![dir("w", None)]);
     assert!(proposed(&e).iter().all(|p| p.0 != "w"), "w.info.json describes w.mp4 and w.json: {:?}", proposed(&e));
 }
+
+#[test]
+fn a_file_whose_metadata_could_not_be_read_since_is_not_proposed() {
+    let e = env();
+    verify_with_sidecars(&e, "v", &[("x.mp4", b"video"), ("x.json", RECORD)], &["x.json"]);
+    assert_eq!(proposed(&e).len(), 1);
+    // An incomplete listing of `v` names `x.mp4`, but its metadata cannot
+    // be read: a scan's evidence written and published by hand, as the
+    // scanner records an entry whose `statx` failed (a race, or a
+    // filesystem error). The file stays verified by status, with nothing
+    // failed in its reads, and a path line naming it no longer resolves
+    // (`evidence_unresolved`): the advisor's resolution check is what
+    // leaves it out.
+    let c = &e.cat.conn;
+    let (dir_loc, entry_loc, epoch, ino): (i64, i64, i64, i64) = c
+        .query_row(
+            "SELECT d.location_id, l.id, d.epoch_id, d.ino FROM occurrences d JOIN locations l ON l.parent_id = d.location_id
+             WHERE l.path = CAST('v/x.mp4' AS BLOB) AND d.ended_seq IS NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    c.execute(
+        "INSERT INTO scans (public_id, operation, targets, requested_at, state, epoch_id)
+         VALUES ('scan_by_hand', 'inventory', '[]', 0, 'running', ?1)",
+        [epoch],
+    )
+    .unwrap();
+    let scan = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, role, kind, ino, observed_at, event_order)
+         VALUES (?1, ?2, 'opened', 'dir', ?3, 0, 1)",
+        [scan, dir_loc, ino],
+    )
+    .unwrap();
+    let dir_obs = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO enumerations (scan_id, location_id, dir_obs_id, attempt, started_at, start_order)
+         VALUES (?1, ?2, ?3, 1, 0, 1)",
+        [scan, dir_loc, dir_obs],
+    )
+    .unwrap();
+    let enumeration = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO observations (scan_id, location_id, parent_obs_id, role, enumeration_id, error, observed_at, event_order)
+         VALUES (?1, ?2, ?3, 'entry', ?4, 'EIO', 0, 2)",
+        [scan, entry_loc, dir_obs, enumeration],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO enumeration_results (enumeration_id, listing, stability, entries, location_check, finished_at, end_order)
+         VALUES (?1, 'incomplete', 'stable', 1, 'confirmed', 0, 3)",
+        [enumeration],
+    )
+    .unwrap();
+    let seq = e.cat.publication_seq().unwrap() + 1;
+    c.execute(
+        "UPDATE scans SET state = 'closed', outcome = 'succeeded', finished_at = 0, publication_seq = ?2 WHERE id = ?1",
+        [scan, seq],
+    )
+    .unwrap();
+    filestore::project::apply_scan(c, scan, seq).unwrap();
+    let st = e.state("v/x.mp4").unwrap();
+    assert!(st.content == "verified" && !st.modified && st.issue.is_none(), "{st:?}");
+    assert!(proposed(&e).is_empty(), "a line naming x.mp4 would not resolve: {:?}", proposed(&e));
+}
+
+#[test]
+fn at_most_a_hundred_directories_are_proposed() {
+    let e = env();
+    let mut targets = vec![dir("", None)];
+    for i in 0..101 {
+        e.write(&format!("d{i:03}/v.mp4"), format!("video {i}").as_bytes());
+        e.write(&format!("d{i:03}/v.json"), format!("{{\"n\": {i}}}").as_bytes());
+        targets.push(file_as(&format!("d{i:03}/v.json"), vec![builtin("json")]));
+    }
+    e.verify(targets);
+    let s = proposals(&e);
+    assert_eq!(s.len(), 100, "one suggestion per directory, at most 100");
+    assert_eq!(statements(&s[0])[0].base, "d000");
+    assert_eq!(statements(&s[99])[0].base, "d099");
+}

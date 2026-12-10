@@ -1616,6 +1616,9 @@ fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
             }
             let fc = &ctx.current[&files[*f]];
             let f_blob = fc.blob.expect("a verified file has a Blob");
+            // Verified by status is not always what a statement accepts: a
+            // later listing that could not read the file's metadata leaves
+            // it verified, and a path line naming it unresolved.
             if !links::resolves(conn, epoch, &fc.path)? {
                 continue;
             }

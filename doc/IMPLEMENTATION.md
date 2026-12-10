@@ -760,7 +760,9 @@ under rules the coordinator set:
   link already accepted.
 * **Only where the answer is unambiguous and new.** Exactly one `f`
   qualifies for `m`, and it is verified; a `path` line naming `f` resolves now (the rules of
-  1.17, so that what is proposed is what a statement accepts); and no
+  1.17, so that what is proposed is what a statement accepts: a file
+  stays verified by status after a listing that could not read its
+  metadata, and a line naming it is then `evidence_unresolved`); and no
   current statement naming M links `f`'s Blob already, with any line
   (a record, an entry, or the manifest as a whole). Only a manifest of
   exactly one record is proposed: the link is to the manifest as a
