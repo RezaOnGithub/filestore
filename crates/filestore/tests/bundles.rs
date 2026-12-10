@@ -571,6 +571,9 @@ fn a_check_at_the_wrong_directory_can_be_dismissed() {
     // Only the latest check at a base, of a current bundle, is dismissed.
     let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", right.scan_id).unwrap_err();
     assert!(matches!(&err, Error::Conflict(m) if m.contains(&format!("is scan #{}", wrong.scan_id))), "{err}");
+    // Nor a healthy one: it would hide later damage there.
+    let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia/crab", right.scan_id).unwrap_err();
+    assert!(matches!(&err, Error::Conflict(m) if m.contains("is intact: only a damaged or unresolved check")), "{err}");
     let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive", wrong.scan_id).unwrap_err();
     assert!(matches!(err, Error::NotFound(_)), "{err}");
     let ops = e.count("SELECT count(*) FROM semantic_ops");

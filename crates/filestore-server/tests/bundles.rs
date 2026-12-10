@@ -447,9 +447,12 @@ fn a_check_is_dismissed_and_restored_through_the_api() {
         json!([{"entity": {"bundle": id, "base": ""}, "before": null, "after": {"scan": wrong}}])
     );
 
-    // Errors, in the error shape.
+    // Errors, in the error shape. An intact check is not dismissed.
+    let right = scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs", "kind": "dir"}], "bundle": id}));
+    let msg = post(&dismiss, json!({"base": "docs", "scan": right})).assert_error(StatusCode::CONFLICT);
+    assert!(msg.contains("is intact: only a damaged or unresolved check is dismissed"), "{msg}");
     post(&dismiss, json!({"base": "", "scan": wrong + 1})).assert_error(StatusCode::CONFLICT);
-    post(&dismiss, json!({"base": "docs", "scan": wrong})).assert_error(StatusCode::NOT_FOUND);
+    post(&dismiss, json!({"base": "nowhere", "scan": wrong})).assert_error(StatusCode::NOT_FOUND);
     post("/api/link-statements/stmt_nope/dismiss", json!({"base": "", "scan": wrong})).assert_error(StatusCode::NOT_FOUND);
     post(&dismiss, json!({"base": ""})).assert_error(StatusCode::BAD_REQUEST);
     post(&dismiss, json!({"base": "../x", "scan": wrong})).assert_error(StatusCode::BAD_REQUEST);

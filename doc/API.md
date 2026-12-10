@@ -1531,7 +1531,8 @@ replaced it).
 Body: `{"base": string, "scan": integer, "request_id": string}`, with
 `request_id` optional ([retries](#request-ids-and-retries)). Dismisses
 the bundle's check at `base` by scan `scan`, which must be its latest
-check there: say that the bundle is not to be shown at that base, for a
+check there and be `damaged` or `unresolved`: say that the bundle is not
+to be shown at that base, for a
 check made at the wrong directory, or at a directory the bundle left. In
 views only, while that check is the latest at `base`:
 
@@ -1555,8 +1556,10 @@ logs nothing. A semantic operation, `dismiss_bundle_check` in the
 `before` naming an earlier check that was dismissed at that base. 404 for
 an unknown statement or a base without a check of the bundle; 400 for a
 statement that is not a bundle or a `base` that is not a
-[path](#paths); 409 for a bundle that is not current, or when the latest
-check at `base` is another scan than `scan` (review it first).
+[path](#paths); 409 for a bundle that is not current, when the latest
+check at `base` is another scan than `scan` (review it first), or when it
+is `intact` or `plausibly_intact`: dismissing a healthy check would hide
+later damage there. A dismissal made earlier is unaffected.
 
 #### `POST /api/link-statements/{id}/undo-dismiss`
 

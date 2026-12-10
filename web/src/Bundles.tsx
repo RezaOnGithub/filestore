@@ -250,7 +250,7 @@ function BundlePanel({ id, history, version }: { id: string; history: boolean; v
                   <button onClick={() => runScan("verify", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Read every file of the bundle in full">
                     Verify
                   </button>
-                  {b.check && !b.check.dismissed && (
+                  {b.check && !b.check.dismissed && (b.check.state === "damaged" || b.check.state === "unresolved") && (
                     <button onClick={() => setDialog({ dismiss: b })} title="Stop showing the bundle here, for a check at the wrong directory or one the bundle left">
                       Dismiss…
                     </button>

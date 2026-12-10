@@ -314,9 +314,9 @@ fn shown(base: &[u8]) -> String {
 }
 
 /// Dismiss bundle `id`'s check at `base` (the text form), which must be
-/// its latest there and be scan `scan`'s: while it is the latest check
-/// there, views do not show the bundle at the base (it is not damaged
-/// there, nor marked, nor proposed). A semantic operation,
+/// its latest there, be scan `scan`'s, and be damaged or unresolved: while
+/// it is the latest check there, views do not show the bundle at the base
+/// (it is not damaged there, nor marked, nor proposed). A semantic operation,
 /// `dismiss_bundle_check`; the check itself is untouched, and a later check
 /// at the base is not covered. Returns the operation, or `None` when that
 /// check was dismissed already.
@@ -348,6 +348,14 @@ pub fn dismiss_check(conn: &Connection, id: &str, base: &str, scan: i64) -> Resu
         .optional()?;
     if before == Some(scan) {
         return Ok(None);
+    }
+    // Dismissing a healthy check would hide later damage at the base.
+    if !matches!(latest.state.as_str(), "damaged" | "unresolved") {
+        return Err(Error::Conflict(format!(
+            "the check of {id} at {} is {}: only a damaged or unresolved check is dismissed, for a check at the wrong directory or one the bundle left; dismissing this one would hide later damage there",
+            shown(&base),
+            latest.state.replace('_', " ")
+        )));
     }
     let (op_row, op) = crate::semantic::record_op_row(
         &tx,

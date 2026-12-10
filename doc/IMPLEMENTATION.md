@@ -1032,8 +1032,10 @@ ID suffices.
   parent of the real base, picked by mistake) is `damaged`, and so is
   one at a directory the bundle left and that was emptied; nothing in the
   evidence will change that, so the bundle would show as damaged for
-  ever. A user can dismiss the check at that base (1.13): while it is the
-  latest check there, the views do not show the bundle at the base. The
+  ever. A user can dismiss the check at that base (1.13), if it is
+  damaged or unresolved (dismissing a healthy one would hide later damage
+  there): while it is the latest check there, the views do not show the
+  bundle at the base. The
   check's `dismissed` is set, the location view does not mark the
   bundle's links as applying under that base, a line's `files` leave it
   out, the advisor proposes nothing there, and the UI hides the base
@@ -1462,9 +1464,9 @@ field was added.
   not matching first, the added files, structural differences, and the
   directories not listed. Actions: Check and Verify at each base,
   *Check at…* a directory picked from a tree (how a moved bundle is
-  checked), *Dismiss…* the check at a base (1.17), whose confirmation
-  says that the check stays in history and that checking there again
-  shows the base again, and Withdraw, whose confirmation says that the
+  checked), *Dismiss…* a damaged or unresolved check at a base (1.17),
+  whose confirmation says that the check stays in history and that
+  checking there again shows the base again, and Withdraw, whose confirmation says that the
   statement stays in history. A dismissed base is not counted as
   damaged, not marked in Browse, and not listed; the history toggle
   ("show history: withdrawn and superseded bundles, dismissed checks")
