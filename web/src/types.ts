@@ -305,6 +305,9 @@ export interface ScanDetail {
   proposal: Suggestion | null;
   /** For a published scan that named a bundle: its check, without the report. */
   bundle_check: BundleCheck | null;
+  /** The manifests its reads made, oldest first (at most 1,000). */
+  manifests: Manifest[];
+  manifests_total: number;
 }
 
 export interface ProposedRevision {
@@ -313,8 +316,18 @@ export interface ProposedRevision {
   path: string;
 }
 
+/** A link statement a suggestion proposes: manifest `manifest`, base `base`, one line `{path}`; `sidecar` holds the manifest. */
+export interface ProposedStatement {
+  manifest: string;
+  base: string;
+  sidecar: string;
+  path: string;
+  blob: string;
+}
+
 export type Action =
   | { type: "scan"; operation: Operation; targets: Target[]; extractors: ExtractorRequest[]; bundle: string | null }
+  | { type: "link_statements"; statements: ProposedStatement[] }
   | { type: "create_lineage"; title: string; revisions: ProposedRevision[] }
   | {
       type: "add_revision";
@@ -556,6 +569,29 @@ export interface Manifest {
   paths: string[];
 }
 
+/** A current link to a manifest's record, or to the manifest as a whole, with the files that hold its Blob. */
+export interface RecordLink {
+  statement: string;
+  bundle: boolean;
+  /** Its line among the statement's links, from 0. */
+  ordinal: number;
+  blob: string;
+  /** In a bundle, the file's path in the bundle. */
+  path: string | null;
+  entry: string | null;
+  role: string | null;
+  /** Current paths where the Blob is verified or plausible. */
+  paths: string[];
+}
+
+/** One record, as stored, with the first 100 current links that name it. */
+export interface RecordView {
+  ordinal: number;
+  data: unknown;
+  links: RecordLink[];
+  links_total: number;
+}
+
 /** A page of a manifest's records (`GET /api/manifests/{id}/records`). */
 export interface RecordsPage {
   manifest: string;
@@ -563,7 +599,23 @@ export interface RecordsPage {
   total: number;
   offset: number;
   limit: number;
-  records: { ordinal: number; data: unknown }[];
+  /** Without `select`. */
+  records: RecordView[];
+  /** With `select`: the element at that path of each record. */
+  values: { ordinal: number; found: boolean; value: unknown }[];
+  /** Links to the manifest as a whole, the same on every page. */
+  links_to_manifest: RecordLink[];
+  links_to_manifest_total: number;
+}
+
+/** A query for a page of records: filters, paging, and an optional `select`. */
+export interface RecordQuery {
+  offset?: number;
+  limit?: number;
+  path?: string;
+  equals?: string;
+  contains?: string;
+  select?: string;
 }
 
 /** A registered converter, as listed. */

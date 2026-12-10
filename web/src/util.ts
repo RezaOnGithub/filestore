@@ -255,3 +255,40 @@ export const FAILURE_REASON: Record<string, string> = {
   invalid: "not a valid line",
   unknown_blob: "names an unknown Blob",
 };
+
+/**
+ * A JSON number whose text JavaScript would change, such as an integer
+ * beyond 2^53 or `1.50`: kept as the server sent it, which is as stored.
+ */
+export class RawNumber {
+  constructor(readonly text: string) {}
+}
+
+/**
+ * Parse JSON, keeping each number whose text a JavaScript number would
+ * change as a `RawNumber`, where the browser gives the reviver the source
+ * text (JSON.parse source text access); elsewhere numbers are as
+ * JavaScript reads them.
+ */
+export function parseExact(text: string): unknown {
+  return JSON.parse(text, function (this: unknown, _key: string, value: unknown, context?: { source?: string }) {
+    if (typeof value === "number" && context?.source !== undefined && String(value) !== context.source) return new RawNumber(context.source);
+    return value;
+  } as (this: unknown, key: string, value: unknown) => unknown);
+}
+
+/** JSON text of a value from `parseExact`: minified, or indented by `indent` spaces. */
+export function jsonText(value: unknown, indent = 0, depth = 0): string {
+  if (value instanceof RawNumber) return value.text;
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  const pad = indent ? `\n${" ".repeat(indent * (depth + 1))}` : "";
+  const end = indent ? `\n${" ".repeat(indent * depth)}` : "";
+  const sep = indent ? ": " : ":";
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    return `[${value.map((v) => pad + jsonText(v, indent, depth + 1)).join(",")}${end}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return "{}";
+  return `{${entries.map(([k, v]) => pad + JSON.stringify(k) + sep + jsonText(v, indent, depth + 1)).join(",")}${end}}`;
+}

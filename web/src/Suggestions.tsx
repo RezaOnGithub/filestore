@@ -104,7 +104,7 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
     setPending(true);
     try {
       const r = await api.acceptSuggestion(s.id);
-      toast(`Accepted: scan #${r.id} queued`);
+      toast("statements" in r ? `Accepted: ${plural(r.statements.length, "link statement")} recorded` : `Accepted: scan #${r.id} queued`);
       pollNow();
       reload();
     } catch (e) {

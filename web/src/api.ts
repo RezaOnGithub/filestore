@@ -2,6 +2,8 @@ import type {
   BlobDetail,
   BlobRow,
   BundleCheckDetail,
+  Converter,
+  ConverterDetail,
   DirView,
   Entry,
   ExtractorRequest,
@@ -10,8 +12,12 @@ import type {
   LineageSummary,
   LineageView,
   LocationDetail,
+  Manifest,
+  ManifestRequest,
   OpView,
   Operation,
+  RecordQuery,
+  RecordsPage,
   ScanDetail,
   ScanView,
   ServerStatus,
@@ -23,6 +29,7 @@ import type {
   Target,
   TreeNode,
 } from "./types";
+import { parseExact } from "./util";
 
 export class ApiError extends Error {
   status: number;
@@ -145,12 +152,21 @@ async function send(method: string, url: string, body?: unknown, raw?: RawBody):
   return res;
 }
 
-async function request<T>(method: string, url: string, body?: unknown, raw?: RawBody): Promise<T> {
+async function request<T>(method: string, url: string, body?: unknown, raw?: RawBody, exact = false): Promise<T> {
   const res = await send(method, url, body, raw);
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  const data = text ? (exact && res.ok ? parseExact(text) : JSON.parse(text)) : null;
   if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data);
   return data as T;
+}
+
+/**
+ * GET a view that carries JSON values as stored, manifest records or the
+ * values links name: numbers that JavaScript would change are kept as
+ * `RawNumber`s (`parseExact`).
+ */
+function exactly<T>(url: string): Promise<T> {
+  return request<T>("GET", url, undefined, undefined, true);
 }
 
 /** A file that the API serves as itself, such as an artifact. */
@@ -163,7 +179,17 @@ async function file(url: string): Promise<Blob> {
   return res.blob();
 }
 
-const q = (params: Record<string, string | boolean | undefined>) =>
+/** A statement as the server accepted it. */
+export interface AcceptedStatement {
+  id: string;
+  op: string;
+  bundle: boolean;
+  links: number;
+  evaluated_seq: number | null;
+  replaces: string | null;
+}
+
+const q = (params: Record<string, string | number | boolean | undefined>) =>
   new URLSearchParams(
     Object.entries(params)
       .filter(([, v]) => v !== undefined && v !== false)
@@ -176,10 +202,10 @@ export const api = {
   status: () => request<ServerStatus>("GET", "/api/status"),
   tree: (path: string) => request<TreeNode[]>("GET", `/api/tree?${q({ path })}`),
   dir: (path: string, history: boolean) => request<DirView>("GET", `/api/dir?${q({ path, history })}`),
-  location: (path: string) => request<LocationDetail>("GET", `/api/location?${q({ path })}`),
+  location: (path: string) => exactly<LocationDetail>(`/api/location?${q({ path })}`),
   search: (text: string) => request<Entry[]>("GET", `/api/search?${q({ q: text })}`),
   blobs: (filter: string, text: string) => request<BlobRow[]>("GET", `/api/blobs?${q({ filter, q: text || undefined })}`),
-  blob: (id: string) => request<BlobDetail>("GET", `/api/blobs/${id}`),
+  blob: (id: string) => exactly<BlobDetail>(`/api/blobs/${id}`),
   /** An artifact of a Blob, such as its thumbnail, as named in a view. */
   artifact: (blob: string, name: string) => file(`/api/blobs/${encodeURIComponent(blob)}/artifacts/${encodeURIComponent(name)}`),
   /** Every file holding Blob `blob` shows the thumbnail of Blob `from`. */
@@ -199,8 +225,9 @@ export const api = {
     }),
   cancelScan: (id: number) => request<{ cancelled: string }>("POST", `/api/scans/${id}/cancel`),
   suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),
+  /** Accept a scan suggestion (the scan it queued) or a link suggestion (the statements it submitted). */
   acceptSuggestion: (id: string) =>
-    request<{ id: number; public_id: string }>("POST", `/api/suggestions/${id}/accept`, { request_id: rid() }),
+    request<{ id: number; public_id: string } | { statements: AcceptedStatement[] }>("POST", `/api/suggestions/${id}/accept`, { request_id: rid() }),
   tags: () => request<Hierarchy[]>("GET", "/api/tags"),
   tagTargets: (id: string) => request<TagTargets>("GET", `/api/tags/${id}`),
   createHierarchy: (name: string) => request<{ id: string }>("POST", "/api/tag-hierarchies", { name }),
@@ -234,8 +261,9 @@ export const api = {
   history: () => request<OpView[]>("GET", "/api/history"),
   /** Every current file below directory `path`, and whether a statement could name it by path. */
   files: (path: string) => request<FilesBelow>("GET", `/api/files?${q({ path })}`),
-  statements: (history: boolean) => request<Statement[]>("GET", `/api/link-statements?${q({ history })}`),
-  statement: (id: string) => request<StatementDetail>("GET", `/api/link-statements/${encodeURIComponent(id)}`),
+  /** Current statements, or all with `history`; with `manifest`, those that name it. */
+  statements: (history: boolean, manifest?: string) => request<Statement[]>("GET", `/api/link-statements?${q({ history, manifest })}`),
+  statement: (id: string) => exactly<StatementDetail>(`/api/link-statements/${encodeURIComponent(id)}`),
   /**
    * Submit a link statement: the header, then one line per link, as JSON
    * Lines. The body is built from one part per line, never one long string.
@@ -245,7 +273,7 @@ export const api = {
     const parts = [`${JSON.stringify(header)}\n`];
     for (const l of lines) parts.push(`${JSON.stringify(l)}\n`);
     const body = new Blob(parts, { type: "application/jsonl" });
-    return request<{ id: string; op: string; bundle: boolean; links: number; evaluated_seq: number | null; replaces: string | null }>(
+    return request<AcceptedStatement>(
       "POST",
       `/api/link-statements?${q({ request_id: rid() })}`,
       undefined,
@@ -259,6 +287,21 @@ export const api = {
   undoDismissal: (id: string, base: string) =>
     request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/undo-dismiss`, { base, request_id: rid() }),
   bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
+  /** Verify files, each rendered as a manifest the way `manifest` says. */
+  treatAsManifests: (paths: string[], manifest: ManifestRequest) =>
+    request<{ id: number; public_id: string }>("POST", "/api/scans", {
+      operation: "verify",
+      targets: paths.map((path) => ({ path, kind: "file", manifests: [manifest] })),
+      request_id: rid(),
+    }),
+  converters: () => request<Converter[]>("GET", "/api/converters"),
+  converter: (name: string, version: string) =>
+    request<ConverterDetail>("GET", `/api/converters/${encodeURIComponent(name)}/${encodeURIComponent(version)}`),
+  registerConverter: (name: string, version: string, script: string) =>
+    request<{ name: string; version: string; op: string | null }>("POST", "/api/converters", { name, version, script, request_id: rid() }),
+  manifests: () => request<Manifest[]>("GET", "/api/manifests"),
+  manifest: (id: string) => request<Manifest>("GET", `/api/manifests/${encodeURIComponent(id)}`),
+  records: (id: string, query: RecordQuery) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query })}`),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),
   setHorizon: (days: number) => request<object>("PUT", "/api/settings", { verify_horizon_days: days }),
 };
