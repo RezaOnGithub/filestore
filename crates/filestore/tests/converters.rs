@@ -105,3 +105,334 @@ fn registration_through_the_ledger() {
     assert!(matches!(register("r-1", "print(2)\n"), Err(Error::Conflict(_))));
     assert_eq!(e.count("SELECT count(*) FROM semantic_ops"), 1);
 }
+
+// ----- running converters, with a script standing in for `uv` ---------------
+
+/// Register `script`, a shell script under the fake `uv`, as `name` 1.
+fn add(e: &Env, name: &str, script: &str) {
+    converter::register(&e.cat.conn, name, "1", script).unwrap();
+}
+
+/// A Verify of `path` rendered by converter `name` 1 with `config`.
+fn convert(e: &Env, path: &str, name: &str, config: serde_json::Value) -> filestore::scan::RunOutcome {
+    e.verify(vec![file_as(path, vec![common::converter(name, "1", config)])])
+}
+
+/// The one diagnostic of `scan` with `code`.
+fn diagnostic(e: &Env, scan: i64, code: &str) -> String {
+    let found: Vec<String> = e.diagnostics(scan).into_iter().filter(|d| d.1 == code).map(|d| d.2).collect();
+    assert_eq!(found.len(), 1, "{:?}", e.diagnostics(scan));
+    found.into_iter().next().unwrap()
+}
+
+/// Prints its argument and the file as a record.
+const ECHO: &str = "printf '{\"args\": %s, \"text\": \"%s\"}\\n' \"$(printf '%s' \"$*\" | wc -w)\" \"$(cat /dev/fd/3)\"\nprintf '{\"config\": %s}\\n' \"$1\"\n";
+
+#[test]
+fn a_converter_reads_the_file_as_descriptor_3_and_gets_its_configuration() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    add(&e, "echo", ECHO);
+    e.write("item/list.txt", b"crab");
+    let out = convert(&e, "item/list.txt", "echo", json!({"b": 2, "a": [1]}));
+    assert_eq!(out.outcome, "succeeded");
+    assert_eq!(out.summary["counts"]["extractor_runs"], 1);
+    assert_eq!(out.summary["counts"]["manifests"], 1);
+    assert_eq!(
+        e.manifests_at("item/list.txt"),
+        [("converter".into(), "echo".into(), "1".into(), "{\"a\":[1],\"b\":2}".into(), 2)]
+    );
+    // One argument, the canonical configuration; the content came from
+    // descriptor 3.
+    assert_eq!(e.records_at("item/list.txt", "converter", "echo"), ["{\"args\":1,\"text\":\"crab\"}", "{\"config\":{\"a\":[1],\"b\":2}}"]);
+    // `uv` ran the stored text from the catalog, never the scanned file.
+    let args: Vec<String> = std::fs::read_to_string(uv.join("uv.args")).unwrap().lines().map(String::from).collect();
+    let script = e.cat.dir().join("converters/echo-1.py");
+    assert_eq!(
+        args,
+        ["run", "--no-config", "--no-project", "--quiet", "--script", script.to_str().unwrap(), "{\"a\":[1],\"b\":2}"]
+    );
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), ECHO);
+    assert!(!args.iter().any(|a| a.contains("list.txt")), "no path of the file: {args:?}");
+    // The manifest leads to the converter's row, and so to its script.
+    let row: i64 = e.cat.conn.query_row("SELECT converter_id FROM manifests", [], |r| r.get(0)).unwrap();
+    assert_eq!(converter::detail(&e.cat.conn, "echo", "1").unwrap().converter.manifests, 1);
+    assert_eq!(row, e.count("SELECT id FROM converters WHERE name = 'echo'"));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn the_output_depends_on_the_bytes_not_on_the_name_or_location() {
+    let mut e = env();
+    fake_uv(&mut e);
+    // Prints the file and where it runs: the location must not show.
+    add(&e, "where", "printf '{\"text\": \"%s\", \"dir\": \"%s\"}\\n' \"$(cat /dev/fd/3)\" \"$(basename \"$(dirname \"$PWD\")\")\"\n");
+    e.write("a/one.txt", b"same");
+    e.write("b/c/other.name", b"same");
+    e.cat.extraction.skip_existing = false;
+    let first = convert(&e, "a/one.txt", "where", json!({}));
+    let second = convert(&e, "b/c/other.name", "where", json!({}));
+    assert!(e.diagnostics(second.scan_id).is_empty(), "{:?}", e.diagnostics(second.scan_id));
+    assert_eq!(second.summary["counts"]["manifests"], 0, "the same records");
+    assert_eq!(first.summary["counts"]["manifests"], 1);
+    // It ran in a scratch directory under the catalog's `tmp`.
+    assert_eq!(e.records_at("a/one.txt", "converter", "where"), ["{\"text\":\"same\",\"dir\":\"tmp\"}"]);
+}
+
+#[test]
+fn a_converter_that_fails_gives_no_manifest() {
+    let mut e = env();
+    fake_uv(&mut e);
+    add(&e, "fails", "echo '{\"a\": 1}'\necho 'first' >&2\necho 'bad input' >&2\nexit 3\n");
+    add(&e, "nonjson", "echo '{\"a\": 1}'\necho 'name=crab'\n");
+    add(&e, "blank", "echo '{\"a\": 1}'\necho\necho '{\"a\": 2}'\n");
+    e.write("list.txt", b"crab");
+    for (name, says) in [
+        ("fails", "converter fails 1: no manifest: exit status 3; standard error: first\nbad input"),
+        ("nonjson", "converter nonjson 1: no manifest: its output: line 2 is not one JSON value"),
+        ("blank", "converter blank 1: no manifest: its output: line 2 is blank"),
+    ] {
+        let out = convert(&e, "list.txt", name, json!({}));
+        assert_eq!(out.outcome, "succeeded", "no gap");
+        let message = diagnostic(&e, out.scan_id, "extractor_failed");
+        assert!(message.starts_with(says), "{message}");
+        assert!(e.manifests_at("list.txt").is_empty());
+        let st = e.state("list.txt").unwrap();
+        assert_eq!((st.content.as_str(), st.verified), ("verified", true), "the content result stands");
+        // The failure is recorded under the converter.
+        let failed: (String, String, i64) = e
+            .cat
+            .conn
+            .query_row(
+                "SELECT f.extractor, f.code, f.converter_id FROM extractor_failures f WHERE f.scan_id = ?1",
+                [out.scan_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        let row: i64 = e.cat.conn.query_row("SELECT id FROM converters WHERE name = ?1", [name], |r| r.get(0)).unwrap();
+        assert_eq!(failed, (name.to_string(), "extractor_failed".to_string(), row));
+    }
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_converter_that_prints_nothing_makes_a_manifest_without_records() {
+    let mut e = env();
+    fake_uv(&mut e);
+    add(&e, "quiet", "exit 0\n");
+    e.write("list.txt", b"crab");
+    convert(&e, "list.txt", "quiet", json!({}));
+    assert_eq!(e.manifests_at("list.txt"), [("converter".into(), "quiet".into(), "1".into(), "{}".into(), 0)]);
+}
+
+#[test]
+fn a_converter_is_stopped_at_its_deadline() {
+    let mut e = env();
+    fake_uv(&mut e);
+    e.cat.extraction.converter_deadline = std::time::Duration::from_millis(300);
+    e.cat.extraction.grace = std::time::Duration::from_millis(100);
+    add(&e, "slow", "echo '{\"a\": 1}'\nsleep 30\n");
+    e.write("list.txt", b"crab");
+    let started = std::time::Instant::now();
+    let out = convert(&e, "list.txt", "slow", json!({}));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    let message = diagnostic(&e, out.scan_id, "extractor_timeout");
+    assert_eq!(message, "converter slow 1: no manifest: uv did not finish within 300ms and was killed");
+    assert!(e.manifests_at("list.txt").is_empty());
+    assert_eq!(e.count("SELECT count(*) FROM extractor_failures WHERE code = 'extractor_timeout'"), 1);
+}
+
+#[test]
+fn without_uv_there_is_no_manifest_and_the_content_result_stands() {
+    let mut e = env();
+    e.cat.extraction.uv = e._tmp.path().join("no-such-dir/uv");
+    add(&e, "ia-files", "echo '{}'\n");
+    e.write("list.txt", b"crab");
+    let out = convert(&e, "list.txt", "ia-files", json!({}));
+    assert_eq!(out.outcome, "succeeded");
+    assert_eq!(diagnostic(&e, out.scan_id, "extractor_tool_missing"), "converter ia-files 1: no manifest: uv is not installed");
+    assert!(e.manifests_at("list.txt").is_empty());
+    assert_eq!(e.state("list.txt").unwrap().content, "verified");
+}
+
+#[test]
+fn a_converter_runs_once_per_content_and_a_differing_rerun_is_a_conflict() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    // Counts its runs, and prints the count: another output every time.
+    let runs = uv.join("runs");
+    add(&e, "counter", &format!("echo run >> '{}'\nprintf '{{\"run\": %s}}\\n' \"$(wc -l < '{}')\"\n", runs.display(), runs.display()));
+    e.write("list.txt", b"crab");
+    convert(&e, "list.txt", "counter", json!({}));
+    // §4.2: skipped once the content has a manifest of this identity.
+    let again = convert(&e, "list.txt", "counter", json!({}));
+    assert_eq!(again.summary["counts"]["extractor_runs"], 0);
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    // Another configuration is another identity.
+    let other = convert(&e, "list.txt", "counter", json!({"x": 1}));
+    assert_eq!((other.summary["counts"]["extractor_runs"].as_i64(), other.summary["counts"]["manifests"].as_i64()), (Some(1), Some(1)));
+    // Run again regardless, it renders other records: a conflict that
+    // keeps the first manifest.
+    e.cat.extraction.skip_existing = false;
+    let rerun = convert(&e, "list.txt", "counter", json!({}));
+    assert_eq!(
+        diagnostic(&e, rerun.scan_id, "extractor_output_conflict"),
+        "converter counter 1 rendered other records than in scan #1; keeping the earlier manifest"
+    );
+    let kept: Vec<String> = e
+        .cat
+        .conn
+        .prepare("SELECT m.config, json(r.data) FROM manifests m JOIN manifest_records r ON r.manifest_id = m.id ORDER BY m.config")
+        .unwrap()
+        .query_map([], |r| Ok(format!("{} {}", r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(kept, ["{\"x\":1} {\"run\":2}", "{} {\"run\":1}"]);
+    assert_eq!(e.count("SELECT count(*) FROM manifests"), 2);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_converter_named_json_is_not_the_built_in() {
+    let mut e = env();
+    fake_uv(&mut e);
+    add(&e, "json", "echo '{\"by\": \"the converter\"}'\n");
+    e.write("doc.json", b"{\"by\": \"the file\"}");
+    let out = e.verify(vec![file_as("doc.json", vec![builtin("json"), common::converter("json", "1", json!({}))])]);
+    assert_eq!(out.summary["counts"]["manifests"], 2);
+    assert_eq!(e.records_at("doc.json", "builtin", "json"), ["{\"by\":\"the file\"}"]);
+    assert_eq!(e.records_at("doc.json", "converter", "json"), ["{\"by\":\"the converter\"}"]);
+    // Only the converter's manifest names it.
+    assert_eq!(e.count("SELECT count(*) FROM manifests WHERE converter_id IS NOT NULL AND name = 'json'"), 1);
+    assert_eq!(e.count("SELECT count(*) FROM manifests WHERE kind = 'builtin' AND converter_id IS NULL"), 1);
+}
+
+#[test]
+fn a_request_names_a_registered_version() {
+    let mut e = env();
+    fake_uv(&mut e);
+    add(&e, "ia-files", "echo '{\"v\": 1}'\n");
+    converter::register(&e.cat.conn, "ia-files", "2", "echo '{\"v\": 2}'\n").unwrap();
+    e.write("list.txt", b"crab");
+    let err = filestore::scan::submit(
+        &e.cat.conn,
+        &filestore::scan::ScanRequest {
+            operation: filestore::scan::Operation::Verify,
+            targets: vec![file_as("list.txt", vec![common::converter("ia-files", "3", json!({}))])],
+            extractors: Vec::new(),
+            bundle: None,
+        },
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(&err, Error::NotFound(m) if m.contains("converter ia-files version 3")), "{err}");
+    // The version that runs is the one named, not the latest.
+    e.verify(vec![file_as("list.txt", vec![common::converter("ia-files", "1", json!({}))])]);
+    assert_eq!(e.records_at("list.txt", "converter", "ia-files"), ["{\"v\":1}"]);
+}
+
+#[test]
+fn a_file_changed_while_the_converter_runs_is_unstable_and_keeps_no_manifest() {
+    let mut e = env();
+    fake_uv(&mut e);
+    e.write("list.txt", b"crab");
+    add(&e, "grows", &format!("printf x >> '{}'\necho '{{}}'\n", e.root.join("list.txt").display()));
+    let out = convert(&e, "list.txt", "grows", json!({}));
+    assert_eq!(out.summary["gaps_by_code"]["unstable"], 1, "{:#}", out.summary);
+    assert_eq!(out.summary["counts"]["extractor_runs"], 2, "the retry ran it again");
+    assert_eq!(e.count("SELECT count(*) FROM blobs"), 0);
+    assert_eq!(e.count("SELECT count(*) FROM manifests"), 0);
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_manifest_is_admitted_with_the_content_whatever_the_location_check_finds() {
+    let mut e = env();
+    fake_uv(&mut e);
+    e.write("d/list.txt", b"crab");
+    // The converter moves the directory away: the read recognizes the
+    // content, and the location check finds other bytes at the path (§9.3).
+    let d = e.root.join("d").display().to_string();
+    add(&e, "moves", &format!("mv '{d}' '{d}-moved'\nmkdir '{d}'\nprintf other > '{d}/list.txt'\nprintf '\"%s\"\\n' \"$(cat /dev/fd/3)\"\n"));
+    let out = e.scan(filestore::scan::Operation::Verify, vec![file_as("d/list.txt", vec![common::converter("moves", "1", json!({}))])]);
+    assert_eq!(out.summary["counts"]["manifests"], 1, "{:#}", out.summary);
+    let (location, records): (String, String) = e
+        .cat
+        .conn
+        .query_row(
+            "SELECT x.location_check, (SELECT group_concat(json(data)) FROM manifest_records) FROM manifests m
+             JOIN read_results x ON x.read_id = m.read_id AND x.recognized_blob_id = m.blob_id",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((location.as_str(), records.as_str()), ("contradicted", "\"crab\""));
+    e.assert_rebuild_matches();
+}
+
+// ----- the example converter, through the real `uv` -------------------------
+
+const FILES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<files>
+  <file name="crab.mp4" source="original">
+    <mtime>1701388800</mtime>
+    <size>5</size>
+    <md5>9e107d9d372bb6826bd81d3542a419d6</md5>
+    <format>MPEG4</format>
+  </file>
+  <file name="crab.ogv" source="derivative">
+    <format>Ogg Video</format>
+    <original>crab.mp4</original>
+    <size>3</size>
+  </file>
+  <file name="crab_files.xml" source="original">
+    <format>Metadata</format>
+  </file>
+</files>
+"#;
+
+/// Whether `uv` runs here; says so when it does not.
+fn uv_present() -> bool {
+    let ok = std::process::Command::new("uv").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !ok {
+        eprintln!("skipped: `uv` is not installed");
+    }
+    ok
+}
+
+#[test]
+fn the_example_converter_renders_an_archive_org_file_list() {
+    if !uv_present() {
+        return;
+    }
+    let mut e = env();
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/converters/ia_files.py")).unwrap();
+    converter::register(&e.cat.conn, "ia-files", "1", &script).unwrap();
+    e.write("mirror/crab/crab_files.xml", FILES_XML.as_bytes());
+    e.write("mirror/crab/crab.mp4", b"video");
+    let out = e.verify(vec![dir("mirror/crab", None), file_as("mirror/crab/crab_files.xml", vec![common::converter("ia-files", "1", json!({}))])]);
+    assert_eq!(out.outcome, "succeeded", "{:?}", e.diagnostics(out.scan_id));
+    assert_eq!(out.summary["counts"]["manifests"], 1, "{:?}", e.diagnostics(out.scan_id));
+    assert_eq!(
+        e.records_at("mirror/crab/crab_files.xml", "converter", "ia-files"),
+        [
+            r#"{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":5,"md5":"9e107d9d372bb6826bd81d3542a419d6"}"#,
+            r#"{"name":"crab.ogv","source":"derivative","format":"Ogg Video","original":"crab.mp4","size":3}"#,
+            r#"{"name":"crab_files.xml","source":"original","format":"Metadata"}"#,
+        ]
+    );
+    // The same bytes elsewhere, under another name, render the same records.
+    e.cat.extraction.skip_existing = false;
+    e.write("elsewhere/list.xml", FILES_XML.as_bytes());
+    let again = e.verify(vec![file_as("elsewhere/list.xml", vec![common::converter("ia-files", "1", json!({}))])]);
+    assert_eq!(again.summary["counts"]["extractor_runs"], 1);
+    assert!(e.diagnostics(again.scan_id).is_empty(), "{:?}", e.diagnostics(again.scan_id));
+    // It refuses settings it does not take, and a file that is no list.
+    let refused = e.verify(vec![file_as("elsewhere/list.xml", vec![common::converter("ia-files", "1", json!({"x": 1}))])]);
+    assert!(diagnostic(&e, refused.scan_id, "extractor_failed").contains("ia_files takes no settings"));
+    e.write("other.xml", b"<item><title>Crab</title></item>");
+    let other = e.verify(vec![file_as("other.xml", vec![common::converter("ia-files", "1", json!({}))])]);
+    assert!(diagnostic(&e, other.scan_id, "extractor_failed").contains("not an Archive.org file list"));
+    e.assert_rebuild_matches();
+}

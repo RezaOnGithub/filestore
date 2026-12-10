@@ -86,8 +86,14 @@ pub struct Settings {
     /// working and temporary directory (`tool.rs`).
     pub scratch: PathBuf,
     /// The most bytes a built-in manifest rendering (`json`, `jsonl`)
-    /// buffers; a larger file gives no manifest.
+    /// buffers, and a converter may print; more gives no manifest.
     pub manifest_limit: usize,
+    /// `uv`, which runs converters (`converter.rs`), looked up in `PATH`
+    /// unless given as a path.
+    pub uv: PathBuf,
+    /// A converter's run, `uv` installing its dependencies included, must
+    /// finish within this time; it is stopped at the deadline.
+    pub converter_deadline: Duration,
     /// Skip a seeking extractor whose result for the Blob and identity
     /// exists (§4.2). Only tests turn this off: conflict detection, which
     /// keeps the first result when a re-run differs, is otherwise never
@@ -97,6 +103,9 @@ pub struct Settings {
 
 /// The default deadline of a seeking extractor's run.
 pub const DEADLINE: Duration = Duration::from_secs(30);
+/// The default deadline of a converter's run, which covers `uv` installing
+/// the script's dependencies on first use.
+pub const CONVERTER_DEADLINE: Duration = Duration::from_secs(120);
 /// The default time between `SIGTERM` and `SIGKILL` at the deadline.
 pub const GRACE: Duration = Duration::from_secs(1);
 /// The directory under the catalog that holds the scratch directories of
@@ -115,6 +124,8 @@ impl Settings {
             grace: GRACE,
             scratch: catalog_dir.join(SCRATCH_DIR),
             manifest_limit: crate::manifest::DEFAULT_LIMIT,
+            uv: "uv".into(),
+            converter_deadline: CONVERTER_DEADLINE,
             skip_existing: true,
         }
     }

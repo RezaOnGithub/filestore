@@ -230,6 +230,17 @@ pub fn renderings(conn: &Connection, targets: &[Target]) -> Result<Renderings> {
 
 // ----- admission -------------------------------------------------------------
 
+/// Whether the content with this digest has a manifest of this identity.
+/// The digest stays in the catalog: it only selects the Blob.
+pub fn exists(conn: &Connection, digest: &[u8; 32], r: &Rendering) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM manifests m JOIN blobs b ON b.id = m.blob_id
+             WHERE b.digest = ?1 AND m.kind = ?2 AND m.name = ?3 AND m.version = ?4 AND m.config = ?5)",
+        )?
+        .query_row(params![digest.as_slice(), r.kind.as_str(), r.name, r.version, r.config], |row| row.get(0))?)
+}
+
 /// What admitting a rendering did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admitted {

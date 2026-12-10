@@ -9,11 +9,20 @@
 //! Converters have a namespace of their own: a converter called `json` is
 //! not the built-in extractor, and a request names a converter as one.
 
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
 
+use crate::extract::{SeekError, Settings};
 use crate::ids::now_ms;
+use crate::manifest::{self, Rendered};
+use crate::tool::{self, ToolError};
 use crate::{Error, Result, semantic};
 
 /// The largest script a converter may have.
@@ -159,6 +168,96 @@ pub fn detail(conn: &Connection, name: &str, version: &str) -> Result<ConverterD
     .ok_or_else(|| Error::NotFound(format!("converter {name} version {version}")))
 }
 
+// ----- running ---------------------------------------------------------------
+
+/// The directory under the catalog that holds the scripts `uv` runs.
+pub const SCRIPT_DIR: &str = "converters";
+/// How much of a failed run's standard error a diagnostic keeps.
+const STDERR_KEPT: usize = 1000;
+
+/// The script of converter row `id`.
+pub(crate) fn script(conn: &Connection, id: i64) -> Result<String> {
+    Ok(conn.query_row("SELECT script FROM converters WHERE id = ?1", [id], |r| r.get(0))?)
+}
+
+/// Write `text` to the converter's file in the catalog, unless it holds it
+/// already. The path stays the same for a name and version, because `uv`
+/// keeps a script's environment by its path: the next run finds it.
+fn script_file(catalog: &Path, name: &str, version: &str, text: &str) -> io::Result<PathBuf> {
+    let dir = catalog.join(SCRIPT_DIR);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{name}-{version}.py"));
+    if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+        let tmp = dir.join(format!(".{name}-{version}.py.tmp"));
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(path)
+}
+
+/// The end of what a program wrote to standard error, for a diagnostic.
+fn stderr_tail(stderr: &str) -> String {
+    let text = stderr.trim();
+    if text.len() <= STDERR_KEPT {
+        return text.to_string();
+    }
+    let mut cut = text.len() - STDERR_KEPT;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    format!("…{}", &text[cut..])
+}
+
+/// Run converter `name` `version`, whose stored text is `text`, on the open
+/// file with its canonical configuration `config`, and render what it
+/// prints as JSON Lines. It runs as `uv run --script`, from a file the text
+/// is written to in the catalog, through `tool::run`: the file is its
+/// descriptor 3 and never a path, `config` its only argument, and its
+/// deadline (`Settings::converter_deadline`) covers `uv` installing the
+/// script's dependencies. `--no-config` and `--no-project` keep `uv` from
+/// reading `pyproject.toml`, `uv.toml`, or `.python-version` files around
+/// the catalog; the scratch directory `tool::run` gives it is in the
+/// catalog, never in the managed tree.
+#[allow(clippy::too_many_arguments)]
+pub fn run(
+    conn: &Connection,
+    settings: &Settings,
+    catalog: &Path,
+    name: &str,
+    version: &str,
+    text: &str,
+    config: &str,
+    file: &File,
+) -> std::result::Result<Rendered, SeekError> {
+    let path = script_file(catalog, name, version, text)
+        .map_err(|e| SeekError::Failed(format!("cannot write its script into {}: {e}", catalog.join(SCRIPT_DIR).display())))?;
+    let mut cmd = Command::new(&settings.uv);
+    cmd.args(["run", "--no-config", "--no-project", "--quiet", "--script"])
+        .arg(&path)
+        .arg(config)
+        // A fixed hash seed and UTF-8 for its output, whatever the locale,
+        // so that the output depends on the bytes only (DESIGN.md §4.2); no
+        // script directory on `sys.path`.
+        .env("PYTHONHASHSEED", "0")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONSAFEPATH", "1");
+    let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit);
+    match tool::run(cmd, Some(file), &limits) {
+        Ok(f) if f.status.success() => manifest::render_jsonl(conn, &f.stdout).map_err(|m| SeekError::Failed(format!("its output: {m}"))),
+        Ok(f) => {
+            let how = match f.status.code() {
+                Some(c) => format!("exit status {c}"),
+                None => f.failure(),
+            };
+            let tail = stderr_tail(&f.stderr);
+            Err(SeekError::Failed(if tail.is_empty() { how } else { format!("{how}; standard error: {tail}") }))
+        }
+        Err(ToolError::Missing) => Err(SeekError::Missing("uv".into())),
+        Err(ToolError::Timeout) => Err(SeekError::Timeout("uv".into())),
+        Err(ToolError::Failed(m)) => Err(SeekError::Failed(format!("uv: {m}"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +270,14 @@ mod tests {
         for bad in ["", "IA", "-a", ".a", "_a", "a b", "a/b", "a@1", "a=b", "ä", "a\n", &"a".repeat(65)] {
             assert!(check_label(bad, "name").is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_diagnostic_keeps_the_end_of_standard_error() {
+        assert_eq!(stderr_tail("  oops\n"), "oops");
+        let long = format!("{}ä{}", "x".repeat(2000), "y".repeat(999));
+        let tail = stderr_tail(&long);
+        assert!(tail.starts_with('…') && tail.ends_with('y'), "{tail}");
+        assert!(tail.len() <= STDERR_KEPT + '…'.len_utf8(), "{}", tail.len());
     }
 }

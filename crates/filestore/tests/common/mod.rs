@@ -279,3 +279,23 @@ pub fn fake_tools_in(e: &mut Env, name: &str, version: &str, bodies: &[(&str, &s
         (tools.join("magick"), tools.join("pdftoppm"), tools.join("ffmpeg"), tools.join("ffprobe"));
     tools
 }
+
+// ----- converters, with a script standing in for `uv` -----------------------
+
+/// Install a shell script as `uv`. It writes its arguments, one per line,
+/// to `uv.args` in its directory, and runs the converter's script (the
+/// argument after `--script`) with `sh`, passing it the arguments after
+/// that: converters registered in these tests are shell scripts. Returns
+/// the directory that holds it.
+pub fn fake_uv(e: &mut Env) -> PathBuf {
+    let dir = e._tmp.path().join("uv");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("uv");
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/uv.args\"\n\
+                  while [ $# -gt 0 ] && [ \"$1\" != --script ]; do shift; done\nshift\nscript=$1\nshift\n\
+                  exec sh \"$script\" \"$@\"\n";
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    e.cat.extraction.uv = path;
+    dir
+}

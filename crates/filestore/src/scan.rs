@@ -28,7 +28,7 @@ use crate::ids::{new_public_id, now_ms};
 use crate::manifest::{self, ManifestRequest, Rendered};
 use crate::pathenc;
 use crate::sample::{self, Plan, SamplePolicy, TokenHasher};
-use crate::{Catalog, Error, Result, artifacts, catalog, project};
+use crate::{Catalog, Error, Result, artifacts, catalog, converter, project};
 
 pub const SCANNER_VERSION: &str = concat!("filestore-scanner/", env!("CARGO_PKG_VERSION"));
 /// One retry after an unstable attempt; permission failures are not retried.
@@ -498,6 +498,8 @@ struct Run<'a> {
     /// path the files they render (`Target::manifests`).
     renderings: Vec<manifest::Rendering>,
     rendered_at: HashMap<Vec<u8>, Vec<usize>>,
+    /// The stored text of each converter among them, by row.
+    scripts: HashMap<i64, String>,
 }
 
 /// The extractors that run on this scan's full reads: the default ones,
@@ -591,9 +593,16 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         Ok(r) => r,
         Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested comparisons: {e}")),
     };
-    let (renderings, rendered_at) = match renderings {
-        Ok(r) => r,
-        Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested manifests: {e}")),
+    let scripts = renderings.as_ref().map_err(|e| e.to_string()).and_then(|(all, _)| {
+        all.iter()
+            .filter_map(|r| r.converter)
+            .map(|id| Ok((id, converter::script(conn, id).map_err(|e| e.to_string())?)))
+            .collect::<std::result::Result<HashMap<i64, String>, String>>()
+    });
+    let ((renderings, rendered_at), scripts) = match (renderings, scripts) {
+        (Ok(r), Ok(s)) => (r, s),
+        (Err(e), _) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested manifests: {e}")),
+        (_, Err(e)) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested manifests: {e}")),
     };
     let mut progress = Progress {
         scan_id,
@@ -693,6 +702,7 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         requested,
         renderings,
         rendered_at,
+        scripts,
     };
     let executed = run.execute(&targets, &root_meta).and_then(|r| {
         run.commit_batch()?;
@@ -1751,8 +1761,9 @@ impl Run<'_> {
                 }
                 // Seeking extractors run here, on the same handle, before
                 // the final handle comparison, so that it covers their time
-                // (§3.4).
+                // (§3.4); converters are seeking extractors too (§12.1).
                 self.seek(file, meta.size, &digest, &mut outputs, &mut failures)?;
+                self.convert(file, &digest, &wanted, &mut manifests, &mut manifest_failures)?;
             }
         }
         let after = fsx::meta_of(&*file).ok();
@@ -1812,6 +1823,41 @@ impl Run<'_> {
                     config: x.config().to_string(),
                     error,
                 }),
+            }
+        }
+        Ok(())
+    }
+
+    /// Run the converters that render this file as a manifest and whose
+    /// identity has no manifest of this content yet (§4.2), each through
+    /// `uv` on the same handle.
+    fn convert(
+        &mut self,
+        file: &File,
+        digest: &[u8; 32],
+        wanted: &[usize],
+        manifests: &mut Vec<(usize, Rendered)>,
+        failures: &mut Vec<(usize, SeekError)>,
+    ) -> Result<()> {
+        let mut due = Vec::new();
+        for &i in wanted {
+            let r = &self.renderings[i];
+            if r.kind == manifest::Kind::Converter && !(self.settings.skip_existing && manifest::exists(self.conn, digest, r)?) {
+                due.push(i);
+            }
+        }
+        if due.is_empty() {
+            return Ok(());
+        }
+        // A converter may take long: hold no write transaction.
+        self.commit_batch()?;
+        for i in due {
+            let r = &self.renderings[i];
+            let script = &self.scripts[&r.converter.expect("a converter's rendering names it")];
+            self.counts.extractor_runs += 1;
+            match converter::run(self.conn, &self.settings, &self.catalog_dir, &r.name, &r.version, script, &r.config, file) {
+                Ok(out) => manifests.push((i, out)),
+                Err(e) => failures.push((i, e)),
             }
         }
         Ok(())
@@ -1995,7 +2041,10 @@ impl Run<'_> {
             self.counts.extractor_failures += 1;
             let (code, why) = match error {
                 SeekError::Missing(tool) => ("extractor_tool_missing", format!("{tool} is not installed")),
-                SeekError::Timeout(tool) => ("extractor_timeout", format!("{tool} did not finish in time and was killed")),
+                SeekError::Timeout(tool) => (
+                    "extractor_timeout",
+                    format!("{tool} did not finish within {:?} and was killed", self.settings.converter_deadline),
+                ),
                 SeekError::Failed(m) => ("extractor_failed", m.clone()),
             };
             self.diag(Some(loc), "warning", code, &format!("{}: no manifest: {why}", r.label()))?;

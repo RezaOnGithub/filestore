@@ -1199,13 +1199,30 @@ anything after a value on its line, or bytes that are not UTF-8 fail the
 whole file. An empty file is a JSON Lines manifest without records, and
 not a JSON document. A file over 64 MiB is not rendered.
 
+A file in any other format is rendered by a **converter**: a Python script
+with PEP 723 inline metadata, registered under a name and version, which
+Filestore runs with `uv run --script`. It receives the file open on
+descriptor 3 (`/dev/fd/3`), never its path, and its configuration, the
+canonical JSON text of the request's `config`, as its only argument; it
+prints JSON Lines, which the rules above judge, and exits with status 0. A
+converter's run has 120 s, `uv` installing the script's dependencies
+included; the first run of a script needs network access for that, and
+later runs find its environment cached. A missing `uv`, a run past the
+deadline, an exit status other than 0, more than 64 MiB of output, or
+output that breaks the rules gives no manifest and a diagnostic, which
+quotes the end of what it wrote to standard error. Content that already
+has a converter's manifest under the same identity is not rendered by it
+again. Converters have their own namespace: a converter may be called
+`json`, and its manifests are not the built-in's.
+
 The records come from the full read that recognized the file's Blob and
 are stored with its content result, whether or not the file's location
 could be confirmed and whether or not the scan is published. A rendering
 that fails stores nothing: the file stays an ordinary Blob, and a
 [diagnostic](#diagnostics) says why. There is one manifest per Blob and
-identity (`kind` `builtin` and the extractor's name, version, and
-configuration): rendering the same content again stores nothing new, and
+identity: its `kind` (`builtin` or `converter`), and the extractor's or
+converter's name, version, and configuration. Rendering the same content
+again stores nothing new, and
 records that differ from the stored ones are an
 `extractor_output_conflict` that keeps the first. Identical bytes found
 elsewhere have the same manifest. `filestore rebuild` leaves manifests
