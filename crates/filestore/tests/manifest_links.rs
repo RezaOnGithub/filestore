@@ -406,7 +406,7 @@ fn a_page_of_records_gives_the_links_that_name_each_record() {
     // Only current statements count.
     links::withdraw(&e.cat.conn, &a.id).unwrap();
     let page = manifest::records(&e.cat.conn, &m, &all).unwrap();
-    assert_eq!(page.records[0].links.iter().map(|l| l.statement.clone()).collect::<Vec<_>>(), [bundle.id.clone()]);
+    assert_eq!(page.records[0].links.iter().map(|l| l.statement.clone()).collect::<Vec<_>>(), std::slice::from_ref(&bundle.id));
     assert!(page.records[1].links.is_empty() && page.links_to_manifest.is_empty());
 }
 
