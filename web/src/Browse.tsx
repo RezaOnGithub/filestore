@@ -5,6 +5,7 @@ import { basesOf } from "./Bundles";
 import type { BundleBase } from "./Bundles";
 import { Detail } from "./Detail";
 import { LineageDialog, TagDialog } from "./dialogs";
+import { TreatAsManifestDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
 import { LazyArtifactImage } from "./thumbs";
 import type { Counts, Entry, Operation, Statement, Status, Target, TreeNode } from "./types";
@@ -105,7 +106,7 @@ function DirPane() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [scope, setScope] = useState<"tree" | "dir">("tree");
-  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle">(null);
+  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle" | "manifest">(null);
   const [thumbColumn, setThumbColumn] = useState(() => loadFlag(THUMB_COLUMN));
 
   const all = useMemo(() => [...(view.data?.entries ?? []), ...(view.data?.history ?? [])], [view.data]);
@@ -180,6 +181,7 @@ function DirPane() {
     </th>
   );
   const allExact = selEntries.length > 0 && selEntries.every(exact);
+  const allFiles = selEntries.length > 0 && selEntries.every((e) => e.kind === "file" && e.present);
   // Widths of the columns other than Name. The thumbnail column takes its
   // room from Content, which shows less once the picture is there, and from
   // Last check.
@@ -305,6 +307,13 @@ function DirPane() {
           <button disabled={!allExact} title={allExact ? "Record the selected files' content as revisions" : "Only verified files have known content: Verify first"} onClick={() => setDialog("lineage")}>
             Add to Lineage…
           </button>
+          <button
+            disabled={!allFiles}
+            title={allFiles ? "Verify the selected files and render each as JSON records: json, jsonl, or a registered converter" : "Only files can be manifests: select present files only"}
+            onClick={() => setDialog("manifest")}
+          >
+            Treat as manifests…
+          </button>
           <button className="link" onClick={() => setSelected(new Set())}>
             clear
           </button>
@@ -416,6 +425,7 @@ function DirPane() {
         <LineageDialog items={selEntries.map((e) => ({ blob: e.blob!, path: e.path, name: e.name }))} onClose={() => setDialog(null)} />
       )}
       {dialog === "bundle" && <DeclareBundleDialog path={nav.path} onClose={() => setDialog(null)} />}
+      {dialog === "manifest" && <TreatAsManifestDialog paths={selEntries.map((e) => e.path)} onClose={() => setDialog(null)} />}
     </section>
   );
 }

@@ -3,16 +3,17 @@ import { api } from "./api";
 import { DeclareBundleDialog } from "./bundleDialogs";
 import { DirLink } from "./Bundles";
 import { LineageDialog, TagDialog } from "./dialogs";
+import { TreatAsManifestDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
 import { ArtifactImage } from "./thumbs";
 import type { Entry } from "./types";
-import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime } from "./util";
-import { Ago, Badge, BlobLink, CheckState, ErrorBox, Loading, PathLink, StatementLink, TagChips, ThumbnailToggle } from "./widgets";
+import { END_REASON, baseName, displayPath, exact, explain, fmtBytes, fmtTime, plural } from "./util";
+import { Ago, Badge, BlobLink, CheckState, ErrorBox, Loading, ManifestLink, PathLink, Rendering, StatementLink, TagChips, ThumbnailToggle } from "./widgets";
 
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
   const loc = useApi(() => api.location(path), [path]);
-  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle">(null);
+  const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle" | "manifest">(null);
   if (!loc.data) return loc.error ? <ErrorBox error={loc.error} /> : <Loading what="evidence" />;
   const d = loc.data;
   const e: Entry | undefined = d.current ?? d.occurrences[0];
@@ -53,6 +54,11 @@ export function Detail({ path }: { path: string }) {
         {isDir && e.present && (
           <button onClick={() => setDialog("bundle")} title="Declare this directory a bundle: fix every file below it with the content verified there">
             Declare bundle…
+          </button>
+        )}
+        {e.kind === "file" && e.present && (
+          <button onClick={() => setDialog("manifest")} title="Verify this file and render its content as JSON records: json, jsonl, or a registered converter">
+            Treat as manifest…
           </button>
         )}
       </div>
@@ -196,6 +202,20 @@ export function Detail({ path }: { path: string }) {
           </div>
         </div>
       )}
+      {!isDir && d.manifests.length > 0 && (
+        <div className="card">
+          <div className="card-head">
+            <b>Manifests</b> <span className="muted">(this content rendered as JSON records)</span>
+          </div>
+          <ul className="plain">
+            {d.manifests.map((m) => (
+              <li key={m.id}>
+                <ManifestLink id={m.id} /> <Rendering m={m} />, {plural(m.records, "record")} <span className="muted small">made <Ago ms={m.created_at} /></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!isDir && d.links.length > 0 && (
         <div className="card">
           <div className="card-head">
@@ -302,6 +322,7 @@ export function Detail({ path }: { path: string }) {
       {dialog === "tag" && <TagDialog targets={[{ kind: "blob", id: e.blob!, label: e.name }]} onClose={() => setDialog(null)} />}
       {dialog === "lineage" && <LineageDialog items={[{ blob: e.blob!, path, name: e.name }]} onClose={() => setDialog(null)} />}
       {dialog === "bundle" && <DeclareBundleDialog path={path} onClose={() => setDialog(null)} />}
+      {dialog === "manifest" && <TreatAsManifestDialog paths={[path]} onClose={() => setDialog(null)} />}
     </div>
   );
 }

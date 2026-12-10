@@ -1,10 +1,127 @@
-// Dialogs for manifests (DESIGN.md §12.1): registering a converter.
+// Dialogs for manifests (DESIGN.md §12.1): treating files as manifests,
+// and registering a converter.
 
 import { useState } from "react";
 import { ApiError, api } from "./api";
-import { useApp } from "./state";
-import { baseName } from "./util";
-import { Modal } from "./widgets";
+import { useApi, useApp } from "./state";
+import type { ManifestRequest } from "./types";
+import { baseName, byNameNewestFirst, displayPath, plural } from "./util";
+import { ErrorBox, Modal } from "./widgets";
+
+// ----- treat as manifest ------------------------------------------------------
+
+/** The configuration typed for a converter: a JSON object, or why not. */
+function parseConfig(text: string): { config?: Record<string, unknown>; error?: string } {
+  if (!text.trim()) return { config: {} };
+  try {
+    const v: unknown = JSON.parse(text);
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "The configuration must be a JSON object, such as {} or {\"key\": \"value\"}." };
+    return { config: v as Record<string, unknown> };
+  } catch (e) {
+    return { error: `The configuration is not JSON: ${(e as Error).message}` };
+  }
+}
+
+/**
+ * Treat files as manifests: a Verify of each that asks for it to be
+ * rendered by `json`, `jsonl`, or a registered converter with its
+ * configuration. The scan's view then shows what it made and why a
+ * rendering failed.
+ */
+export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onClose(): void }) {
+  const { toast, go, pollNow, status } = useApp();
+  const converters = useApi(() => api.converters(), []);
+  const [choice, setChoice] = useState("builtin:json");
+  const [configText, setConfigText] = useState("{}");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const isConverter = choice.startsWith("converter:");
+  const parsed = isConverter ? parseConfig(configText) : { config: {} };
+  const what = paths.length === 1 ? displayPath(paths[0]) : plural(paths.length, "file");
+  const submit = async () => {
+    if (parsed.error) return;
+    let req: ManifestRequest;
+    if (isConverter) {
+      const key = choice.slice("converter:".length);
+      const i = key.indexOf("/");
+      req = { converter: key.slice(0, i), version: key.slice(i + 1), config: parsed.config };
+    } else req = { extractor: choice.slice("builtin:".length) as "json" | "jsonl" };
+    setPending(true);
+    setError(null);
+    try {
+      const r = await api.treatAsManifests(paths, req);
+      const waits = status?.busy ? ` (it waits for scan #${status.busy.scan_id})` : "";
+      toast(`Scan #${r.id} queued: a Verify of ${what} that renders ${paths.length === 1 ? "it" : "each"} as a manifest${waits}`);
+      pollNow();
+      onClose();
+      go({ tab: "scans", scan: r.id });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <Modal title={`Treat ${what} as ${paths.length === 1 ? "a manifest" : "manifests"}`} onClose={onClose} wide>
+      <p className="muted small">
+        A manifest is a file whose content is rendered as JSON records, kept in the catalog: {paths.length === 1 ? "the file" : "each file"} stays where it is, unchanged. This requests a
+        Verify that reads {paths.length === 1 ? "it" : "each"} in full and renders it; the request is the record of your decision, also if rendering fails. The scan's view shows the
+        manifests it made, and why a rendering failed.
+      </p>
+      {paths.length > 1 && (
+        <div className="scroll-box small">
+          {paths.slice(0, 50).map((p) => (
+            <div key={p}>{displayPath(p)}</div>
+          ))}
+          {paths.length > 50 && <div className="muted">… and {paths.length - 50} more</div>}
+        </div>
+      )}
+      <div className="two-col">
+        <div>
+          <b>Rendered by</b>
+          <label className="radio">
+            <input type="radio" checked={choice === "builtin:json"} onChange={() => setChoice("builtin:json")} /> <span className="mono">json</span>: the file is one JSON document, one
+            record
+          </label>
+          <label className="radio">
+            <input type="radio" checked={choice === "builtin:jsonl"} onChange={() => setChoice("builtin:jsonl")} /> <span className="mono">jsonl</span>: JSON Lines, one record per line
+          </label>
+          {converters.data &&
+            byNameNewestFirst(converters.data).map((c) => {
+              const key = `converter:${c.name}/${c.version}`;
+              return (
+                <label key={key} className="radio">
+                  <input type="radio" checked={choice === key} onChange={() => setChoice(key)} /> ⚙ <span className="mono">{c.name}</span> version{" "}
+                  <span className="mono">{c.version}</span> <span className="muted small">a converter, {plural(c.manifests, "manifest")} so far</span>
+                </label>
+              );
+            })}
+          {converters.data?.length === 0 && <p className="muted small">No converters are registered: a file in another format needs one (Manifests tab, Converters).</p>}
+          <ErrorBox error={converters.error} />
+        </div>
+        <div>
+          <b>Configuration</b>
+          {isConverter ? (
+            <>
+              <p className="muted small">A JSON object, the converter's only argument; part of the manifest's identity.</p>
+              <textarea className="mono wide" rows={4} value={configText} onChange={(e) => setConfigText(e.target.value)} spellCheck={false} />
+              {parsed.error && <div className="field-error">{parsed.error}</div>}
+            </>
+          ) : (
+            <p className="muted small">The built-in extractors take none.</p>
+          )}
+        </div>
+      </div>
+      <ErrorBox error={error} />
+      <div className="modal-foot">
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={pending || !!parsed.error} onClick={submit}>
+          Verify and render
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 // ----- register a converter ---------------------------------------------------
 

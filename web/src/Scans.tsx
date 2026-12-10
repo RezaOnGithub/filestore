@@ -1,8 +1,8 @@
 import { api } from "./api";
 import { useApi, useApp } from "./state";
-import type { ScanView, Target } from "./types";
-import { displayPath, fmtBytes, fmtTime } from "./util";
-import { Ago, CheckState, ErrorBox, Loading, Outcome, PathLink, StatementLink } from "./widgets";
+import type { ManifestRequest, ScanDetail, ScanView, Target } from "./types";
+import { displayPath, fmtBytes, fmtTime, plural } from "./util";
+import { Ago, CheckState, ErrorBox, Loading, ManifestLink, Outcome, PathLink, Rendering, StatementLink } from "./widgets";
 
 function targetText(t: Target): string {
   const p = displayPath(t.path);
@@ -16,9 +16,9 @@ function scopeText(s: ScanView): string {
   return `${t.length} targets`;
 }
 
-/** The operation, with the extractors the request named. */
+/** The operation, with the extractors the request named, and "manifests" when its targets ask for renderings. */
 function operationText(s: ScanView): string {
-  return [s.operation, ...s.extractors.map((x) => x.name)].join(" + ");
+  return [s.operation, ...s.extractors.map((x) => x.name), ...(s.targets.some((t) => t.manifests?.length) ? ["manifests"] : [])].join(" + ");
 }
 
 function duration(s: ScanView): string {
@@ -113,9 +113,91 @@ const COUNT_LABELS: Record<string, string> = {
   boundaries: "mount boundaries",
   symlinks: "symlinks",
   other_types: "special files",
-  extractor_runs: "extractor runs (requested extractors, such as thumbnail)",
-  extractor_failures: "extractor runs that produced nothing (see the diagnostics)",
+  extractor_runs: "extractor runs (requested extractors, such as thumbnail, and converters)",
+  extractor_failures: "extractor runs and renderings that produced nothing (see the diagnostics)",
+  manifests: "manifests made",
 };
+
+/** A rendering a file target asks for, in words. */
+function renderingText(m: ManifestRequest): string {
+  if ("extractor" in m) return m.extractor;
+  const config = m.config && Object.keys(m.config).length ? ` ${JSON.stringify(m.config)}` : "";
+  return `converter ${m.converter} ${m.version}${config}`;
+}
+
+/** What a diagnostic of a rendering that made no manifest says, and the standard error it quotes. */
+function renderingFailure(message: string): { why: string; stderr: string | null } {
+  const at = message.indexOf("; standard error: ");
+  return at < 0 ? { why: message, stderr: null } : { why: message.slice(0, at), stderr: message.slice(at + "; standard error: ".length) };
+}
+
+/**
+ * The manifests a scan made, and the renderings that made none with their
+ * diagnostics, a converter's last lines of standard error in monospace.
+ */
+function ScanManifests({ d }: { d: ScanDetail }) {
+  const asked = d.scan.targets.filter((t) => t.manifests?.length);
+  const failed = d.diagnostics.filter((g) => g.message.includes(": no manifest: "));
+  if (asked.length === 0 && d.manifests.length === 0 && failed.length === 0) return null;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <b>Manifests</b>{" "}
+        <span className="muted">
+          {d.manifests_total} made
+          {failed.length ? `, ${failed.length} rendering${failed.length === 1 ? "" : "s"} failed` : ""}
+        </span>
+      </div>
+      {asked.length > 0 && (
+        <details>
+          <summary className="small">
+            Asked for: {plural(asked.length, "file")}, rendered by {[...new Set(asked.flatMap((t) => t.manifests!.map(renderingText)))].join(", ")}
+          </summary>
+          <ul className="plain small">
+            {asked.map((t) => (
+              <li key={t.path}>
+                <PathLink path={t.path} /> <span className="muted">{t.manifests!.map(renderingText).join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {d.manifests.length > 0 && (
+        <ul className="plain">
+          {d.manifests.map((m) => (
+            <li key={m.id}>
+              <ManifestLink id={m.id} /> <Rendering m={m} />, {plural(m.records, "record")}
+              {m.paths.length > 0 && (
+                <>
+                  {" "}
+                  of <PathLink path={m.paths[0]} />
+                  {m.paths.length > 1 && <span className="muted"> +{m.paths.length - 1}</span>}
+                </>
+              )}
+            </li>
+          ))}
+          {d.manifests_total > d.manifests.length && <li className="muted small">… and {d.manifests_total - d.manifests.length} more</li>}
+        </ul>
+      )}
+      {asked.length > 0 && d.manifests.length === 0 && failed.length === 0 && d.scan.state === "closed" && (
+        <p className="muted small">
+          No new manifest and no failure: the content had its manifests already (a rendering stores nothing new), or the scan did not read the file; its Browse view shows its manifests.
+        </p>
+      )}
+      {failed.map((g, i) => {
+        const f = renderingFailure(g.message);
+        return (
+          <div key={i} className="rendering-failure">
+            <div>
+              <span className="warn">{g.code}</span> {g.path != null && <PathLink path={g.path} />} <span>{f.why}</span>
+            </div>
+            {f.stderr && <pre className="stderr">{f.stderr}</pre>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function ScanPanel({ id }: { id: number }) {
   const { status, toast, pollNow } = useApp();
@@ -233,6 +315,7 @@ function ScanPanel({ id }: { id: number }) {
           )}
         </div>
       )}
+      <ScanManifests d={d.data} />
       {d.data.diagnostics.length > 0 && (
         <div className="card">
           <div className="card-head">
