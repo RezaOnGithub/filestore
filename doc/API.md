@@ -2562,9 +2562,9 @@ against a server for another tree: `ROOT` is its root directory, which
 holds the item `mirror/crab` of DESIGN.md §12.4 with random bytes for the
 video files, a small SQLite database, and a `crab_files.xml` that lists
 them as Archive.org does, with their real sizes and checksums. `uv` had
-the converter's dependency, pydantic, cached; on a first run it downloads
-it, within the converter's deadline. The outputs are pasted from that
-run.
+the converter's Python and its dependency, pydantic, cached; on a first
+run it downloads them, within the converter's deadline. The outputs are
+pasted from that run.
 
 ```
 $ cd "$ROOT/mirror/crab" && stat -c "%8s  %n" * && cd - > /dev/null
@@ -2592,17 +2592,19 @@ $ sed -n '1,10p;/"crab_files.xml"/,$p' "$ROOT/mirror/crab/crab_files.xml"
 </files>
 ```
 
-Register the converter. Registering runs nothing; the catalog keeps the
-text, which `GET /api/converters/{name}/{version}` gives back:
+Register the converter, as version `2`: the example's text changed when
+it pinned its Python version, and a changed script is a new version.
+Registering runs nothing; the catalog keeps the text, which
+`GET /api/converters/{name}/{version}` gives back:
 
 ```
-$ jq -n --rawfile script examples/converters/ia_files.py '{name: "ia-files", version: "1", script: $script, request_id: "ia-1"}' | curl -s -H "$H" -H "content-type: application/json" -d @- "$BASE/api/converters"; echo
-{"name":"ia-files","op":"op_p7ub7zj6tjixp4zb27h44lgzhm","version":"1"}
+$ jq -n --rawfile script examples/converters/ia_files.py '{name: "ia-files", version: "2", script: $script, request_id: "ia-1"}' | curl -s -H "$H" -H "content-type: application/json" -d @- "$BASE/api/converters"; echo
+{"name":"ia-files","op":"op_r3et2mdfmmqcjzrba42bzxxr4y","version":"2"}
 $ curl -s -H "$H" "$BASE/api/converters" | jq -c '.[]'
-{"bytes":2634,"created_at":1796931809585,"manifests":0,"name":"ia-files","op":"op_p7ub7zj6tjixp4zb27h44lgzhm","version":"1"}
-$ curl -s -H "$H" "$BASE/api/converters/ia-files/1" | jq -r .script | head -4
+{"bytes":2970,"created_at":1796934922778,"manifests":0,"name":"ia-files","op":"op_r3et2mdfmmqcjzrba42bzxxr4y","version":"2"}
+$ curl -s -H "$H" "$BASE/api/converters/ia-files/2" | jq -r .script | head -4
 # /// script
-# requires-python = ">=3.12"
+# requires-python = "==3.12.*"
 # dependencies = ["pydantic==2.14.4"]
 # ///
 ```
@@ -2612,22 +2614,22 @@ converter. The converter runs once, on the open file, and the manifest's
 identity names it; the file list's path leads to the manifest:
 
 ```
-$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}, {"path": "mirror/crab/crab_files.xml", "kind": "file", "manifests": [{"converter": "ia-files", "version": "1"}]}]}' "$BASE/api/scans"; echo
-{"id":1,"public_id":"scan_mo3b7uf3bocutdjnnu6cztfd4u"}
+$ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}, {"path": "mirror/crab/crab_files.xml", "kind": "file", "manifests": [{"converter": "ia-files", "version": "2"}]}]}' "$BASE/api/scans"; echo
+{"id":1,"public_id":"scan_lsvnrjttwqfq6r6j6ty2xebucm"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq -c '{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures, manifests}), manifests: .scan.policy.manifests, diagnostics}'
-{"outcome":"succeeded","counts":{"files_verified":7,"extractor_runs":1,"extractor_failures":0,"manifests":1},"manifests":[{"config":"{}","kind":"converter","name":"ia-files","version":"1"}],"diagnostics":[]}
+{"outcome":"succeeded","counts":{"files_verified":7,"extractor_runs":1,"extractor_failures":0,"manifests":1},"manifests":[{"config":"{}","kind":"converter","name":"ia-files","version":"2"}],"diagnostics":[]}
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq .
 [
   {
-    "blob": "blob_bu2dkv7xq4ryvzecusrsdhlcya",
+    "blob": "blob_que3hsl2dfuktymhrrdiqrehta",
     "config": "{}",
     "converter": {
       "name": "ia-files",
-      "version": "1"
+      "version": "2"
     },
-    "created_at": 1796931809950,
-    "id": "manifest_dv7tgpjz7jlxe54v747hmy3kua",
+    "created_at": 1796934923494,
+    "id": "manifest_hy24buoi7sjdsjne5oi3nehwem",
     "kind": "converter",
     "name": "ia-files",
     "paths": [
@@ -2635,7 +2637,7 @@ $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/a
     ],
     "records": 7,
     "scan": 1,
-    "version": "1"
+    "version": "2"
   }
 ]
 ```
@@ -2647,7 +2649,7 @@ those whose `source` is `"derivative"`, those whose text contains
 ```
 $ M=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq -r ".[0].id")
 $ curl -s -H "$H" "$BASE/api/manifests/$M/records?limit=2" | jq -c '{manifest, total, offset, limit}, .records[]'
-{"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","total":7,"offset":0,"limit":2}
+{"manifest":"manifest_hy24buoi7sjdsjne5oi3nehwem","total":7,"offset":0,"limit":2}
 {"ordinal":0,"data":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"}}
 {"ordinal":1,"data":{"name":"crab.ogv","source":"derivative","format":"Ogg Video","original":"crab.mp4","mtime":1701388860,"size":1572864,"md5":"70301f341366b7bb297a26fdbad9fcd5","crc32":"8c8a5e65","sha1":"b67a43516be016fcd89ed63cfde055f22c903f48"}}
 $ curl -s -G -H "$H" --data-urlencode 'path=$.source' --data-urlencode 'equals="derivative"' "$BASE/api/manifests/$M/records" | jq -c '{total, records}'
@@ -2666,7 +2668,7 @@ value it names, the whole record or the entry:
 
 ```
 $ cat crab-bad.jsonl
-{"filestore_links": 1, "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"filestore_links": 1, "manifest": "manifest_hy24buoi7sjdsjne5oi3nehwem", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
 {"path": "crab.mp4", "record": 0, "entry": "$.sha256", "role": "original"}
 {"path": "crab_files.xml", "record": 7}
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab-bad.jsonl "$BASE/api/link-statements" | jq .
@@ -2689,7 +2691,7 @@ $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab-bad.j
   "failures_total": 2
 }
 $ cat crab.jsonl
-{"filestore_links": 1, "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"filestore_links": 1, "manifest": "manifest_hy24buoi7sjdsjne5oi3nehwem", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
 {"path": "crab.mp4", "record": 0, "role": "original"}
 {"path": "crab.ogv", "record": 1, "entry": "$.original", "role": "derivative"}
 {"path": "__ia_thumb.jpg", "record": 2, "role": "thumbnail"}
@@ -2698,10 +2700,10 @@ $ cat crab.jsonl
 {"path": "crab_archive.torrent", "record": 5}
 {"path": "crab_files.xml", "record": 6}
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
-{"bundle":true,"evaluated_seq":1,"id":"stmt_umhuihm2yzmhmusjvu3cbsusjy","links":7,"op":"op_min4m3jeq26i53v2grs6e575b4","replaces":null}
+{"bundle":true,"evaluated_seq":1,"id":"stmt_x2mrdjm33cgdujka77xpc3xox4","links":7,"op":"op_2u75xxgvf2cqydtyqcjjg4oax4","replaces":null}
 $ STMT=$(curl -s -H "$H" "$BASE/api/link-statements" | jq -r ".[0].id")
 $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq -c '{bundle, manifest, links}, (.lines[] | {path, record, entry, value_omitted, value})'
-{"bundle":true,"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","links":7}
+{"bundle":true,"manifest":"manifest_hy24buoi7sjdsjne5oi3nehwem","links":7}
 {"path":"crab.mp4","record":0,"entry":null,"value_omitted":false,"value":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"}}
 {"path":"crab.ogv","record":1,"entry":"$.original","value_omitted":false,"value":"crab.mp4"}
 {"path":"__ia_thumb.jpg","record":2,"entry":null,"value_omitted":false,"value":{"name":"__ia_thumb.jpg","source":"original","format":"Item Tile","mtime":1701388920,"size":2048,"md5":"6202fb6471e1c2e280b8e98d5f6351f0","crc32":"426d5b05","sha1":"d06f6039ff438838b55e4c42a45401db0a7a4f37"}}
@@ -2719,9 +2721,9 @@ line:
 $ B=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.ogv" "$BASE/api/location" | jq -r .current.blob)
 $ curl -s -H "$H" "$BASE/api/blobs/$B" | jq '.links[] | {statement, bundle, manifest, path, role, record, entry, value}'
 {
-  "statement": "stmt_umhuihm2yzmhmusjvu3cbsusjy",
+  "statement": "stmt_x2mrdjm33cgdujka77xpc3xox4",
   "bundle": true,
-  "manifest": "manifest_dv7tgpjz7jlxe54v747hmy3kua",
+  "manifest": "manifest_hy24buoi7sjdsjne5oi3nehwem",
   "path": "crab.ogv",
   "role": "derivative",
   "record": 1,
@@ -2729,7 +2731,7 @@ $ curl -s -H "$H" "$BASE/api/blobs/$B" | jq '.links[] | {statement, bundle, mani
   "value": "crab.mp4"
 }
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/location" | jq -c '{manifests: [.manifests[] | {id, kind, name, version, records}], links: [.links[] | {statement, record, applies}]}'
-{"manifests":[{"id":"manifest_dv7tgpjz7jlxe54v747hmy3kua","kind":"converter","name":"ia-files","version":"1","records":7}],"links":[{"statement":"stmt_umhuihm2yzmhmusjvu3cbsusjy","record":6,"applies":true}]}
+{"manifests":[{"id":"manifest_hy24buoi7sjdsjne5oi3nehwem","kind":"converter","name":"ia-files","version":"2","records":7}],"links":[{"statement":"stmt_x2mrdjm33cgdujka77xpc3xox4","record":6,"applies":true}]}
 ```
 
 Check the bundle: the check reads no manifest records, and the converter
@@ -2738,13 +2740,13 @@ both operations:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":2,"public_id":"scan_wh4dkivxhrvszr7bcbowqsw6pi"}
+{"id":2,"public_id":"scan_vfjojtipipblz6eqswnx2flsp4"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/2" | jq -c '{extractor_runs: .scan.summary.counts.extractor_runs, check: (.bundle_check | {base, state, counts})}'
 {"extractor_runs":0,"check":{"base":"mirror/crab","state":"intact","counts":{"added":0,"changed":0,"expected":7,"missing":0,"sample_match":0,"unresolved":0,"verified_match":7}}}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c '.[] | {kind, summary, changes}'
-{"kind":"submit_link_statement","summary":"Declared bundle stmt_umhuihm2yzmhmusjvu3cbsusjy with 7 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":1,"links":7,"manifest":"manifest_dv7tgpjz7jlxe54v747hmy3kua","observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_umhuihm2yzmhmusjvu3cbsusjy"}]}
-{"kind":"register_converter","summary":"Registered converter ia-files version 1 (2634 bytes)","changes":[{"after":{"bytes":2634,"lines":75},"before":null,"entity":{"converter":"ia-files","version":"1"}}]}
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_x2mrdjm33cgdujka77xpc3xox4 with 7 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":1,"links":7,"manifest":"manifest_hy24buoi7sjdsjne5oi3nehwem","observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_x2mrdjm33cgdujka77xpc3xox4"}]}
+{"kind":"register_converter","summary":"Registered converter ia-files version 2 (2970 bytes)","changes":[{"after":{"bytes":2970,"lines":82},"before":null,"entity":{"converter":"ia-files","version":"2"}}]}
 ```
 
 Stop the server. The command line lists the converter, and a rebuild of
@@ -2752,7 +2754,7 @@ the projection leaves the manifest, which is evidence, as it was:
 
 ```
 $ filestore converter list --catalog "$CATALOG"
-ia-files 1  2634 bytes, 1 manifest(s), registered 2026-12-10 19:43 UTC (op_p7ub7zj6tjixp4zb27h44lgzhm)
+ia-files 2  2970 bytes, 1 manifest(s), registered 2026-12-10 20:35 UTC (op_r3et2mdfmmqcjzrba42bzxxr4y)
 $ filestore rebuild --catalog "$CATALOG"
-rebuilt 10 occurrences and 1 bundle checks in 6.45ms; identical to the incremental projection
+rebuilt 10 occurrences and 1 bundle checks in 9.14ms; identical to the incremental projection
 ```
