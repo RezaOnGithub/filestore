@@ -963,7 +963,10 @@ ID suffices.
   would copy it each time. The manifest's own Blob is linked to nothing
   by being named; only lines link, and a line may name the manifest's
   file. `replaces` may cross kinds: Q14's bundle without a manifest
-  superseded by one that names it is a test (`tests/manifest_links.rs`).
+  superseded by one that names it is a test (`tests/manifest_links.rs`),
+  and the UI's *Link files…* offers it (3.4). An accepted sidecar
+  suggestion submits its statements through `links::submit` too, with
+  the acceptance's provenance on each operation (1.11).
 * **Submission.** A statement is JSON Lines, given to
   `POST /api/link-statements` (through the ledger, 1.12) or to
   `filestore link` on standard input. Paths and `base` use the text form
