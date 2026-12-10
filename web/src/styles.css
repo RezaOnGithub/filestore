@@ -1542,3 +1542,7 @@ label.block {
   display: block;
   margin: 8px 0 4px;
 }
+
+.manifest-path {
+  word-break: break-all;
+}

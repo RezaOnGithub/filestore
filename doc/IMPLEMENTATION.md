@@ -1339,7 +1339,11 @@ below are where they left room.
   record, evaluated by SQLite as statements and filters are, so that the
   browser needs no second implementation of SQLite's path syntax.
   `GET /api/link-statements?manifest=` lists the statements that name a
-  manifest, and a scan's view the manifests its reads made.
+  manifest, and a scan's view the manifests its reads made. The list of
+  manifests comes in pages, with the total, filtered by text in a
+  current path or the rendering (`manifest::page`): it had been cut at
+  the newest 2,000 without saying so, and filtered in the browser, so an
+  older manifest could not be found.
 * **Privacy.** A manifest's records are a copy of the file, checksums it
   lists included (an Archive.org file list has MD5 and SHA-1 values);
   that is file content, which §12.1 puts inside the catalog, not a
@@ -1678,8 +1682,10 @@ field was added.
   that the content may have had its manifests already: a rendering
   stores nothing new, and the scan has no record of it.
 * **Manifests tab** (`web/src/Manifests.tsx`). A narrow list of
-  manifests (2,000, newest first): a current path of the file or the
-  Blob, the rendering (a converter marked ⚙ and linked to its script),
+  manifests, newest first, 500 to a page, filtered on the server by a
+  current path or the rendering, with how many match: a current path of
+  the file in full (two `list.jsonl` in different directories differ)
+  or the Blob, the rendering (a converter marked ⚙ and linked to its script),
   a configuration other than `{}`, records, and age; and the selected
   manifest beside it. Its view gives the statements that name it (with
   their lines on demand and *withdraw…*), the files linked to the
@@ -1887,7 +1893,7 @@ field was added.
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
 | Files below a directory | 100,000 (a request may ask for fewer); 1,000 incomplete directories | `links::FILES_LIMIT`, `INCOMPLETE_LIMIT` |
 | A statement's detail; a bundle check's report | not cut: about 190 to 210 bytes a line (5.6 to 6.3 MB for 30,000), and 135 bytes a path (4.1 MB); the UI fetches a report once, and a detail again only when the statement's checks or the latest publication change | `links::detail`, `bundles::check_detail`; `web/src/Bundles.tsx` |
-| API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries; 2,000 manifests | `api.rs`; `manifest::LIST_LIMIT` |
+| API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries; manifests in pages of at most 2,000 (the UI's of 500), filtered on the server | `api.rs`; `manifest::LIST_LIMIT` |
 | Suggestion evidence | 200 items per suggestion (total count reported) | `advise::EVIDENCE_LIMIT` |
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
 | Sidecar proposals | 100 directories, each with all its pairs | `advise.rs` |

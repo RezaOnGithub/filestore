@@ -13,6 +13,7 @@ import type {
   LineageView,
   LocationDetail,
   Manifest,
+  ManifestPage,
   ManifestRequest,
   OpView,
   Operation,
@@ -309,7 +310,9 @@ export const api = {
     request<ConverterDetail>("GET", `/api/converters/${encodeURIComponent(name)}/${encodeURIComponent(version)}`),
   registerConverter: (name: string, version: string, script: string) =>
     request<{ name: string; version: string; op: string | null }>("POST", "/api/converters", { name, version, script, request_id: rid() }),
-  manifests: () => request<Manifest[]>("GET", "/api/manifests"),
+  /** Manifests, newest first, a page of them: those whose current path or rendering contains `text`, if given. */
+  manifests: (text: string, offset: number, limit: number) =>
+    request<ManifestPage>("GET", `/api/manifests?${q({ q: text || undefined, offset, limit })}`),
   manifest: (id: string) => request<Manifest>("GET", `/api/manifests/${encodeURIComponent(id)}`),
   records: (id: string, query: RecordQuery) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query })}`),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),

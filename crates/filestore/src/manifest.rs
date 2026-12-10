@@ -632,19 +632,51 @@ pub fn of_scan(conn: &Connection, scan: i64) -> Result<Vec<ManifestView>> {
     views(conn, &format!("m.scan_id = ?1 ORDER BY m.id LIMIT {OF_SCAN_LIMIT}"), &[&scan])
 }
 
-/// Manifests, newest first: every one, those of a Blob (a public ID), or
-/// those of the content of the current file at a path (the text form),
-/// as views of the file show it: verified or plausible. A path with no
-/// current occurrence is not found; a file whose content is unidentified
-/// or ruled out has none.
-pub fn list(conn: &Connection, blob: Option<&str>, path: Option<&str>) -> Result<Vec<ManifestView>> {
-    let order = format!("ORDER BY m.id DESC LIMIT {LIST_LIMIT}");
-    match (blob, path) {
-        (Some(_), Some(_)) => Err(Error::Invalid("give `blob` or `path`, not both".into())),
-        (Some(b), None) => {
-            let row = crate::semantic::blob_id(conn, b)?;
-            views(conn, &format!("m.blob_id = ?1 {order}"), &[&row])
-        }
+/// Which manifests to list (`GET /api/manifests`).
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct ManifestQuery {
+    /// Those of a Blob, a public ID.
+    pub blob: Option<String>,
+    /// Those of the content of the current file at a path (the text form).
+    pub path: Option<String>,
+    /// Those with a current path that contains this text, or whose
+    /// rendering's name, or name and version, does; ASCII letters match
+    /// regardless of case, as in a path search.
+    pub q: Option<String>,
+    /// Manifests to skip, of those that match.
+    pub offset: Option<i64>,
+    /// Manifests to give: 1 to `LIST_LIMIT`, `LIST_LIMIT` by default.
+    pub limit: Option<i64>,
+}
+
+/// A page of the manifests that match a query, newest first.
+#[derive(Serialize, Debug)]
+pub struct ManifestPage {
+    pub manifests: Vec<ManifestView>,
+    /// Manifests that match, on this page or not.
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Manifests, newest first: every one, those of a Blob, or those of the
+/// content of the current file at a path, as views of the file show it:
+/// verified or plausible; with `q`, those whose current path or rendering
+/// contains it; a page of them. A path with no current occurrence is not
+/// found; a file whose content is unidentified or ruled out has none.
+pub fn page(conn: &Connection, q: &ManifestQuery) -> Result<ManifestPage> {
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(LIST_LIMIT);
+    if offset < 0 {
+        return Err(Error::Invalid("`offset` must not be negative".into()));
+    }
+    if !(1..=LIST_LIMIT).contains(&limit) {
+        return Err(Error::Invalid(format!("`limit` must be from 1 to {LIST_LIMIT}")));
+    }
+    // The Blob the manifests must be of, if any.
+    let blob: Option<i64> = match (&q.blob, &q.path) {
+        (Some(_), Some(_)) => return Err(Error::Invalid("give `blob` or `path`, not both".into())),
+        (Some(b), None) => Some(crate::semantic::blob_id(conn, b)?),
         (None, Some(p)) => {
             let bytes = pathenc::decode_relative(p)?;
             let current: Option<Option<i64>> = conn
@@ -657,13 +689,31 @@ pub fn list(conn: &Connection, blob: Option<&str>, path: Option<&str>) -> Result
                 )
                 .optional()?;
             match current {
-                None => Err(Error::NotFound(format!("current file {p:?}"))),
-                Some(None) => Ok(Vec::new()),
-                Some(Some(row)) => views(conn, &format!("m.blob_id = ?1 {order}"), &[&row]),
+                None => return Err(Error::NotFound(format!("current file {p:?}"))),
+                Some(None) => return Ok(ManifestPage { manifests: Vec::new(), total: 0, offset, limit }),
+                Some(row) => row,
             }
         }
-        (None, None) => views(conn, &format!("1 {order}"), &[]),
-    }
+        (None, None) => None,
+    };
+    let pattern = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(crate::query::contains_pattern);
+    let cond = "(?1 IS NULL OR m.blob_id = ?1)
+        AND (?2 IS NULL OR lower(m.name) LIKE ?2 ESCAPE '\\' OR lower(m.name || ' ' || m.version) LIKE ?2 ESCAPE '\\'
+             OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
+                        WHERE o.content_blob_id = m.blob_id AND o.content IN ('verified', 'plausible')
+                          AND o.ended_seq IS NULL AND o.epoch_id = (SELECT max(id) FROM epochs)
+                          AND lower(CAST(l.path AS TEXT)) LIKE ?2 ESCAPE '\\'))";
+    let total: i64 = conn.query_row(&format!("SELECT count(*) FROM manifests m WHERE {cond}"), params![blob, pattern], |r| r.get(0))?;
+    let manifests = views(conn, &format!("{cond} ORDER BY m.id DESC LIMIT ?3 OFFSET ?4"), &[&blob, &pattern, &limit, &offset])?;
+    Ok(ManifestPage { manifests, total, offset, limit })
+}
+
+/// The manifests of a Blob, or of the content of the current file at a
+/// path, or every one, as `page` gives them with no other bounds: its
+/// first page.
+pub fn list(conn: &Connection, blob: Option<&str>, path: Option<&str>) -> Result<Vec<ManifestView>> {
+    let q = ManifestQuery { blob: blob.map(String::from), path: path.map(String::from), ..Default::default() };
+    Ok(page(conn, &q)?.manifests)
 }
 
 /// Manifest `id`, with its row.

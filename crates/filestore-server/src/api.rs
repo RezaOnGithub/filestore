@@ -789,14 +789,8 @@ async fn register_converter(State(h): State<Handle>, ApiJson(b): ApiJson<Convert
         .await?)
 }
 
-#[derive(Deserialize)]
-struct ManifestsQuery {
-    blob: Option<String>,
-    path: Option<String>,
-}
-
-async fn manifests(State(h): State<Handle>, ApiQuery(q): ApiQuery<ManifestsQuery>) -> ApiResult {
-    ok(h.call(move |w| manifest::list(&w.cat.conn, q.blob.as_deref(), q.path.as_deref())).await?)
+async fn manifests(State(h): State<Handle>, ApiQuery(q): ApiQuery<manifest::ManifestQuery>) -> ApiResult {
+    ok(h.call(move |w| manifest::page(&w.cat.conn, &q)).await?)
 }
 
 async fn manifest_detail(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {

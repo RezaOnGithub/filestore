@@ -43,7 +43,9 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert_eq!(detail["scan"]["policy"]["manifests"], json!([{"kind": "builtin", "name": "jsonl", "version": "1", "config": "{}"}]));
 
     // From a path to its manifests, and from its Blob.
-    let list = srv.get_json(&format!("/api/manifests?path={}", q("docs/files.jsonl")));
+    let page = srv.get_json(&format!("/api/manifests?path={}", q("docs/files.jsonl")));
+    assert_eq!((&page["total"], &page["offset"], &page["limit"]), (&json!(1), &json!(0), &json!(2000)), "{page}");
+    let list = &page["manifests"];
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
     let m = &list[0];
     let mid = m["id"].as_str().unwrap().to_owned();
@@ -60,12 +62,27 @@ fn a_manifest_is_made_and_read_through_the_api() {
     let failed = srv.get_json(&format!("/api/scans/{failed}"));
     assert_eq!((&failed["manifests"], &failed["manifests_total"]), (&json!([]), &json!(0)));
     assert!(failed["diagnostics"][0]["message"].as_str().unwrap().starts_with("json: no manifest: "), "{failed}");
-    assert_eq!(srv.get_json(&format!("/api/manifests?blob={blob}"))[0]["id"], mid);
-    assert_eq!(srv.get_json("/api/manifests").as_array().unwrap().len(), 1);
+    assert_eq!(srv.get_json(&format!("/api/manifests?blob={blob}"))["manifests"][0]["id"], mid);
+    assert_eq!(srv.get_json("/api/manifests")["manifests"].as_array().unwrap().len(), 1);
     assert_eq!(srv.get_json(&format!("/api/manifests/{mid}"))["records"], 3);
     assert_eq!(srv.get_json(&format!("/api/blobs/{blob}"))["manifests"][0]["id"], mid);
     assert_eq!(srv.get_json(&format!("/api/location?path={}", q("docs/files.jsonl")))["manifests"][0]["id"], mid);
-    assert_eq!(srv.get_json(&format!("/api/manifests?path={}", q("docs/a.txt"))), json!([]));
+    assert_eq!(srv.get_json(&format!("/api/manifests?path={}", q("docs/a.txt"))), json!({"manifests": [], "total": 0, "offset": 0, "limit": 2000}));
+    // A filter on a current path or the rendering, and pages.
+    let ids = |query: &str| -> Value {
+        let p = srv.get_json(&format!("/api/manifests?{query}"));
+        json!({"total": p["total"], "ids": p["manifests"].as_array().unwrap().iter().map(|m| m["id"].clone()).collect::<Vec<_>>()})
+    };
+    assert_eq!(ids("q=FILES.json"), json!({"total": 1, "ids": [mid]}), "ASCII letters regardless of case");
+    assert_eq!(ids("q=jsonl"), json!({"total": 1, "ids": [mid]}));
+    assert_eq!(ids("q=jsonl%201"), json!({"total": 1, "ids": [mid]}), "name and version");
+    assert_eq!(ids("q=nothing"), json!({"total": 0, "ids": []}));
+    assert_eq!(ids("q=%25"), json!({"total": 0, "ids": []}), "a % is literal");
+    assert_eq!(ids("offset=1"), json!({"total": 1, "ids": []}));
+    assert_eq!(ids("limit=1"), json!({"total": 1, "ids": [mid]}));
+    for query in ["limit=0", "limit=2001", "offset=-1"] {
+        srv.authed("GET", &format!("/api/manifests?{query}")).send().assert_error(StatusCode::BAD_REQUEST);
+    }
 
     // Records, paged, as stored: a number too large for a 64-bit float
     // keeps its digits.
@@ -259,7 +276,7 @@ fn the_example_converter_runs_through_the_api() {
     );
     let detail = srv.get_json(&format!("/api/scans/{id}"));
     assert_eq!(detail["scan"]["summary"]["counts"]["manifests"], 1, "{detail}");
-    let m = &srv.get_json(&format!("/api/manifests?path={}", q("docs/docs_files.xml")))[0];
+    let m = &srv.get_json(&format!("/api/manifests?path={}", q("docs/docs_files.xml")))["manifests"][0];
     assert_eq!((&m["kind"], &m["converter"], &m["records"]), (&json!("converter"), &json!({"name": "ia-files", "version": "1"}), &json!(2)));
     let records = srv.get_json(&format!("/api/manifests/{}/records", m["id"].as_str().unwrap()));
     assert_eq!(records["records"][1]["data"], json!({"name": "b.txt", "source": "original", "format": "Text", "size": 6}));
@@ -438,7 +455,7 @@ fn a_sidecar_suggestion_is_accepted_through_the_api() {
         &srv,
         json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}, {"path": "docs/a.json", "kind": "file", "manifests": [{"extractor": "json"}]}]}),
     );
-    let mid = srv.get_json(&format!("/api/manifests?path={}", q("docs/a.json")))[0]["id"].clone();
+    let mid = srv.get_json(&format!("/api/manifests?path={}", q("docs/a.json")))["manifests"][0]["id"].clone();
     let blob = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")))["current"]["blob"].clone();
     let all = srv.get_json("/api/suggestions");
     let sug = all.as_array().unwrap().iter().find(|x| x["advisor"] == "sidecar-links").unwrap_or_else(|| panic!("{all}")).clone();

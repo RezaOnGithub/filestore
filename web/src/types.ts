@@ -592,6 +592,15 @@ export interface RecordView {
   links_total: number;
 }
 
+/** A page of the manifests that match a query, newest first (`GET /api/manifests`). */
+export interface ManifestPage {
+  manifests: Manifest[];
+  /** Manifests that match, on this page or not. */
+  total: number;
+  offset: number;
+  limit: number;
+}
+
 /** A page of a manifest's records (`GET /api/manifests/{id}/records`). */
 export interface RecordsPage {
   manifest: string;

@@ -163,8 +163,8 @@ integers in bytes. Day counts are integers.
 
 ### List limits
 
-Lists are cut at a fixed length. Only a manifest's
-[records](#get-apimanifestsidrecords) come in pages.
+Lists are cut at a fixed length. Only [manifests](#get-apimanifests) and a
+manifest's [records](#get-apimanifestsidrecords) come in pages.
 
 | Route | Limit | Order |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ Lists are cut at a fixed length. Only a manifest's
 | `GET /api/blobs/{id}` | 500 occurrences | current first, then by path |
 | `GET /api/history` | 500 | newest first |
 | `GET /api/files` | 100,000 files, or `limit` (`truncated` says so); 1,000 directories (`incomplete_total` counts all) | by path (bytewise) |
-| `GET /api/manifests` | 2,000 | newest first |
+| `GET /api/manifests` | a page of `limit` (at most 2,000, the default; `total` counts all that match) | newest first |
 | `GET /api/manifests/{id}/records` | a page of `limit` (at most 1,000; `total` counts all that match); 100 links per record and to the manifest as a whole (`links_total`, `links_to_manifest_total`) | by ordinal; links by statement and line |
 | Suggestions | 200 evidence items each (`evidence_total` counts all) | |
 
@@ -801,7 +801,7 @@ of:
 | [`GET /api/converters`](#get-apiconverters) | Registered converters |
 | [`POST /api/converters`](#post-apiconverters) | Register a converter |
 | [`GET /api/converters/{name}/{version}`](#get-apiconvertersnameversion) | One converter with its script |
-| [`GET /api/manifests`](#get-apimanifests) | Manifests: all, of a Blob, or of the file at a path |
+| [`GET /api/manifests`](#get-apimanifests) | Manifests: all, of a Blob, or of the file at a path; filtered, a page at a time |
 | [`GET /api/manifests/{id}`](#get-apimanifestsid) | One manifest |
 | [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) | A manifest's records, a page at a time, filtered, with their links; or one element of each |
 | [`GET /api/files`](#get-apifiles) | The files below a directory, and whether each would resolve |
@@ -1352,14 +1352,27 @@ A converter as listed, with `script`, its text. 404 if unknown.
 
 #### `GET /api/manifests`
 
-Query: `blob` (optional, a Blob ID) or `path` (optional, a
-[path](#paths)), not both (400). The [manifests](#manifest) of that Blob,
-or of the content of the current file at `path`, as the location view
-shows it: the Blob the file is `verified`, `modified`, or `plausible` as;
-none while it is unidentified or ruled out (`changed`). Without either,
-every manifest. Newest first, at most 2,000. 404 for an unknown Blob or a
-path with no current occurrence. This is how a tool finds the ID that a
-[link statement](#link-statements) names.
+Query, all optional: `blob` (a Blob ID) or `path` (a [path](#paths)),
+not both (400); `q`, text; `offset` (manifests to skip, default 0) and
+`limit` (1 to 2,000, the default). The [manifests](#manifest) of that
+Blob, or of the content of the current file at `path`, as the location
+view shows it: the Blob the file is `verified`, `modified`, or
+`plausible` as; none while it is unidentified or ruled out (`changed`).
+Without either, every manifest. With `q`, only those with a current
+path that contains it, or whose rendering's `name`, or `name` and
+`version` with a space between them (`ia-files 2`), does: as in a
+[search](#get-apisearch), only ASCII letters match regardless of case,
+and `%` and `_` are literal. Newest first, a page of them:
+
+| Field | Type | |
+| --- | --- | --- |
+| `manifests` | [Manifest](#manifest)[] | At most `limit`. |
+| `total` | integer | Manifests that match, on this page or not. |
+| `offset`, `limit` | integer | As used. |
+
+404 for an unknown Blob or a path with no current occurrence; 400 for an
+`offset` below 0 or a `limit` out of range. This is how a tool finds the
+ID that a [link statement](#link-statements) names.
 
 #### `GET /api/manifests/{id}`
 
@@ -2654,9 +2667,9 @@ Registering runs nothing; the catalog keeps the text, which
 
 ```
 $ jq -n --rawfile script examples/converters/ia_files.py '{name: "ia-files", version: "2", script: $script, request_id: "ia-1"}' | curl -s -H "$H" -H "content-type: application/json" -d @- "$BASE/api/converters"; echo
-{"name":"ia-files","op":"op_b44tkct726uigpyuonegydpoue","version":"2"}
+{"name":"ia-files","op":"op_ux7ods6hzchhjcymq7uz5l476q","version":"2"}
 $ curl -s -H "$H" "$BASE/api/converters" | jq -c '.[]'
-{"bytes":2970,"created_at":1796937858011,"manifests":0,"name":"ia-files","op":"op_b44tkct726uigpyuonegydpoue","version":"2"}
+{"bytes":2970,"created_at":1796942143228,"manifests":0,"name":"ia-files","op":"op_ux7ods6hzchhjcymq7uz5l476q","version":"2"}
 $ curl -s -H "$H" "$BASE/api/converters/ia-files/2" | jq -r .script | head -4
 # /// script
 # requires-python = "==3.12.*"
@@ -2670,31 +2683,36 @@ identity names it; the file list's path leads to the manifest:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "mirror/crab", "kind": "dir"}, {"path": "mirror/crab/crab_files.xml", "kind": "file", "manifests": [{"converter": "ia-files", "version": "2"}]}]}' "$BASE/api/scans"; echo
-{"id":1,"public_id":"scan_gcfffvpmbielmiafvisur3irvq"}
+{"id":1,"public_id":"scan_5ozaov6v4zdslbpb7q5h6pdgzy"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/1" | jq -c '{outcome: .scan.outcome, counts: (.scan.summary.counts | {files_verified, extractor_runs, extractor_failures, manifests}), manifests: .scan.policy.manifests, diagnostics}'
 {"outcome":"succeeded","counts":{"files_verified":7,"extractor_runs":1,"extractor_failures":0,"manifests":1},"manifests":[{"config":"{}","kind":"converter","name":"ia-files","version":"2"}],"diagnostics":[]}
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq .
-[
-  {
-    "blob": "blob_cqun56gmon2l4h6c7rz4ikcp5e",
-    "config": "{}",
-    "converter": {
+{
+  "limit": 2000,
+  "manifests": [
+    {
+      "blob": "blob_dkyuqmboirk2pnzcfecik53qjy",
+      "config": "{}",
+      "converter": {
+        "name": "ia-files",
+        "version": "2"
+      },
+      "created_at": 1796942144647,
+      "id": "manifest_ljokkyouovdjqf7la33nz5d2aq",
+      "kind": "converter",
       "name": "ia-files",
+      "paths": [
+        "mirror/crab/crab_files.xml"
+      ],
+      "records": 7,
+      "scan": 1,
       "version": "2"
-    },
-    "created_at": 1796937858387,
-    "id": "manifest_pwmkyt64hkirogubdcalrs6dby",
-    "kind": "converter",
-    "name": "ia-files",
-    "paths": [
-      "mirror/crab/crab_files.xml"
-    ],
-    "records": 7,
-    "scan": 1,
-    "version": "2"
-  }
-]
+    }
+  ],
+  "offset": 0,
+  "total": 1
+}
 ```
 
 The records, one per `<file>`, as the converter printed them: a page,
@@ -2703,9 +2721,9 @@ each with the links that name it (none yet), those whose `source` is
 and, with `select`, one element of each record instead of the records:
 
 ```
-$ M=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq -r ".[0].id")
+$ M=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/manifests" | jq -r ".manifests[0].id")
 $ curl -s -H "$H" "$BASE/api/manifests/$M/records?limit=2" | jq -c '{manifest, total, offset, limit}, .records[]'
-{"manifest":"manifest_pwmkyt64hkirogubdcalrs6dby","total":7,"offset":0,"limit":2}
+{"manifest":"manifest_ljokkyouovdjqf7la33nz5d2aq","total":7,"offset":0,"limit":2}
 {"ordinal":0,"data":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"},"links":[],"links_total":0}
 {"ordinal":1,"data":{"name":"crab.ogv","source":"derivative","format":"Ogg Video","original":"crab.mp4","mtime":1701388860,"size":1572864,"md5":"70301f341366b7bb297a26fdbad9fcd5","crc32":"8c8a5e65","sha1":"b67a43516be016fcd89ed63cfde055f22c903f48"},"links":[],"links_total":0}
 $ curl -s -G -H "$H" --data-urlencode 'path=$.source' --data-urlencode 'equals="derivative"' "$BASE/api/manifests/$M/records" | jq -c '{total, records}'
@@ -2726,7 +2744,7 @@ value it names, the whole record or the entry:
 
 ```
 $ cat crab-bad.jsonl
-{"filestore_links": 1, "manifest": "manifest_pwmkyt64hkirogubdcalrs6dby", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"filestore_links": 1, "manifest": "manifest_ljokkyouovdjqf7la33nz5d2aq", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
 {"path": "crab.mp4", "record": 0, "entry": "$.sha256", "role": "original"}
 {"path": "crab_files.xml", "record": 7}
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab-bad.jsonl "$BASE/api/link-statements" | jq .
@@ -2749,7 +2767,7 @@ $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab-bad.j
   "failures_total": 2
 }
 $ cat crab.jsonl
-{"filestore_links": 1, "manifest": "manifest_pwmkyt64hkirogubdcalrs6dby", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
+{"filestore_links": 1, "manifest": "manifest_ljokkyouovdjqf7la33nz5d2aq", "submitter": {"name": "curl", "version": "8", "configuration": "by hand"}, "base": "mirror/crab", "bundle": true}
 {"path": "crab.mp4", "record": 0, "role": "original"}
 {"path": "crab.ogv", "record": 1, "entry": "$.original", "role": "derivative"}
 {"path": "__ia_thumb.jpg", "record": 2, "role": "thumbnail"}
@@ -2758,10 +2776,10 @@ $ cat crab.jsonl
 {"path": "crab_archive.torrent", "record": 5}
 {"path": "crab_files.xml", "record": 6}
 $ curl -s -H "$H" -H "content-type: application/jsonl" --data-binary @crab.jsonl "$BASE/api/link-statements?request_id=crab-1" | jq -c .
-{"bundle":true,"evaluated_seq":1,"id":"stmt_2wjft5szbsncecgu7zzb47loqq","links":7,"op":"op_zq4g4inibndyrvfalwcm3ps7bi","replaces":null}
+{"bundle":true,"evaluated_seq":1,"id":"stmt_xkq2t4xwhbdxoib7esufto6da4","links":7,"op":"op_4cst6qfnpvmuwkk2sp5zpa3mmu","replaces":null}
 $ STMT=$(curl -s -H "$H" "$BASE/api/link-statements" | jq -r ".[0].id")
 $ curl -s -H "$H" "$BASE/api/link-statements/$STMT" | jq -c '{bundle, manifest, links}, (.lines[] | {path, record, entry, value_omitted, value})'
-{"bundle":true,"manifest":"manifest_pwmkyt64hkirogubdcalrs6dby","links":7}
+{"bundle":true,"manifest":"manifest_ljokkyouovdjqf7la33nz5d2aq","links":7}
 {"path":"crab.mp4","record":0,"entry":null,"value_omitted":false,"value":{"name":"crab.mp4","source":"original","format":"MPEG4","mtime":1701388800,"size":3145728,"md5":"39b6d0414e7f8f444f1d14ecca03988e","crc32":"38950a9f","sha1":"f4e95dbf06b6d04784fc5665d17cebf909581cee"}}
 {"path":"crab.ogv","record":1,"entry":"$.original","value_omitted":false,"value":"crab.mp4"}
 {"path":"__ia_thumb.jpg","record":2,"entry":null,"value_omitted":false,"value":{"name":"__ia_thumb.jpg","source":"original","format":"Item Tile","mtime":1701388920,"size":2048,"md5":"6202fb6471e1c2e280b8e98d5f6351f0","crc32":"426d5b05","sha1":"d06f6039ff438838b55e4c42a45401db0a7a4f37"}}
@@ -2781,9 +2799,9 @@ linked Blob:
 $ B=$(curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab.ogv" "$BASE/api/location" | jq -r .current.blob)
 $ curl -s -H "$H" "$BASE/api/blobs/$B" | jq '.links[] | {statement, bundle, manifest, path, role, record, entry, value}'
 {
-  "statement": "stmt_2wjft5szbsncecgu7zzb47loqq",
+  "statement": "stmt_xkq2t4xwhbdxoib7esufto6da4",
   "bundle": true,
-  "manifest": "manifest_pwmkyt64hkirogubdcalrs6dby",
+  "manifest": "manifest_ljokkyouovdjqf7la33nz5d2aq",
   "path": "crab.ogv",
   "role": "derivative",
   "record": 1,
@@ -2791,12 +2809,12 @@ $ curl -s -H "$H" "$BASE/api/blobs/$B" | jq '.links[] | {statement, bundle, mani
   "value": "crab.mp4"
 }
 $ curl -s -G -H "$H" --data-urlencode "path=mirror/crab/crab_files.xml" "$BASE/api/location" | jq -c '{manifests: [.manifests[] | {id, kind, name, version, records}], links: [.links[] | {statement, record, applies}]}'
-{"manifests":[{"id":"manifest_pwmkyt64hkirogubdcalrs6dby","kind":"converter","name":"ia-files","version":"2","records":7}],"links":[{"statement":"stmt_2wjft5szbsncecgu7zzb47loqq","record":6,"applies":true}]}
+{"manifests":[{"id":"manifest_ljokkyouovdjqf7la33nz5d2aq","kind":"converter","name":"ia-files","version":"2","records":7}],"links":[{"statement":"stmt_xkq2t4xwhbdxoib7esufto6da4","record":6,"applies":true}]}
 $ curl -s -H "$H" "$BASE/api/link-statements?manifest=$M" | jq -c '.[] | {id, bundle, manifest, links}'
-{"id":"stmt_2wjft5szbsncecgu7zzb47loqq","bundle":true,"manifest":"manifest_pwmkyt64hkirogubdcalrs6dby","links":7}
+{"id":"stmt_xkq2t4xwhbdxoib7esufto6da4","bundle":true,"manifest":"manifest_ljokkyouovdjqf7la33nz5d2aq","links":7}
 $ curl -s -H "$H" "$BASE/api/manifests/$M/records?limit=2" | jq -c '(.records[] | {ordinal, links_total, links}), {links_to_manifest_total}'
-{"ordinal":0,"links_total":1,"links":[{"statement":"stmt_2wjft5szbsncecgu7zzb47loqq","bundle":true,"ordinal":0,"blob":"blob_kh5qhilh73mttvsdwjddyuo7fe","path":"crab.mp4","entry":null,"role":"original","paths":["mirror/crab/crab.mp4"]}]}
-{"ordinal":1,"links_total":1,"links":[{"statement":"stmt_2wjft5szbsncecgu7zzb47loqq","bundle":true,"ordinal":1,"blob":"blob_4p7rp2tgozhp6at4nqf7xxu6cq","path":"crab.ogv","entry":"$.original","role":"derivative","paths":["mirror/crab/crab.ogv"]}]}
+{"ordinal":0,"links_total":1,"links":[{"statement":"stmt_xkq2t4xwhbdxoib7esufto6da4","bundle":true,"ordinal":0,"blob":"blob_dxeoub4vqcxspu2wsazewvi64m","path":"crab.mp4","entry":null,"role":"original","paths":["mirror/crab/crab.mp4"]}]}
+{"ordinal":1,"links_total":1,"links":[{"statement":"stmt_xkq2t4xwhbdxoib7esufto6da4","bundle":true,"ordinal":1,"blob":"blob_ymtzdpt3bse3k3llyzhoqvbj3m","path":"crab.ogv","entry":"$.original","role":"derivative","paths":["mirror/crab/crab.ogv"]}]}
 {"links_to_manifest_total":0}
 ```
 
@@ -2806,12 +2824,12 @@ both operations:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d "{\"operation\": \"verify\", \"targets\": [{\"path\": \"mirror/crab\", \"kind\": \"dir\"}], \"bundle\": \"$STMT\"}" "$BASE/api/scans"; echo
-{"id":2,"public_id":"scan_ydyt6quxe2emfrbanlnqok4vz4"}
+{"id":2,"public_id":"scan_2er4e2vnnwj37xlzq7n2nprjjq"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/2" | jq -c '{extractor_runs: .scan.summary.counts.extractor_runs, check: (.bundle_check | {base, state, counts})}'
 {"extractor_runs":0,"check":{"base":"mirror/crab","state":"intact","counts":{"added":0,"changed":0,"expected":7,"missing":0,"sample_match":0,"unresolved":0,"verified_match":7}}}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c '.[] | {kind, summary, changes}'
-{"kind":"submit_link_statement","summary":"Declared bundle stmt_2wjft5szbsncecgu7zzb47loqq with 7 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":1,"links":7,"manifest":"manifest_pwmkyt64hkirogubdcalrs6dby","observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_2wjft5szbsncecgu7zzb47loqq"}]}
+{"kind":"submit_link_statement","summary":"Declared bundle stmt_xkq2t4xwhbdxoib7esufto6da4 with 7 links at mirror/crab","changes":[{"after":{"base":"mirror/crab","bundle":true,"evaluated_seq":1,"links":7,"manifest":"manifest_ljokkyouovdjqf7la33nz5d2aq","observed_since":null,"replaces":null,"submitter":{"configuration":"by hand","name":"curl","version":"8"}},"before":null,"entity":"stmt_xkq2t4xwhbdxoib7esufto6da4"}]}
 {"kind":"register_converter","summary":"Registered converter ia-files version 2 (2970 bytes)","changes":[{"after":{"bytes":2970,"lines":82},"before":null,"entity":{"converter":"ia-files","version":"2"}}]}
 ```
 
@@ -2826,21 +2844,21 @@ the same suggestion again (with another request ID) is 409:
 
 ```
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"operation": "verify", "targets": [{"path": "media", "kind": "dir"}, {"path": "media/talk.info.json", "kind": "file", "manifests": [{"extractor": "json"}]}]}' "$BASE/api/scans"; echo
-{"id":3,"public_id":"scan_htsgcqp3pluq3twa3q5w6fw4lm"}
+{"id":3,"public_id":"scan_vfiaz4mjdcimvrglisl5jnldqe"}
 $ while curl -s -H "$H" "$BASE/api/status" | jq -e ".busy != null or (.queued | length > 0)" > /dev/null; do sleep 0.5; done
 $ curl -s -H "$H" "$BASE/api/scans/3" | jq -c '{outcome: .scan.outcome, manifests: [.manifests[] | {id, name, records, paths}], manifests_total}'
-{"outcome":"succeeded","manifests":[{"id":"manifest_zydoaog6fepd3o6i7nh5djxsw4","name":"json","records":1,"paths":["media/talk.info.json"]}],"manifests_total":1}
+{"outcome":"succeeded","manifests":[{"id":"manifest_lk5dn3azi7lnwaklmzzhnsjka4","name":"json","records":1,"paths":["media/talk.info.json"]}],"manifests_total":1}
 $ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "sidecar-links") | {id, priority, title, action, evidence}'
 {
-  "id": "sug_2ad463fa42ddb27162c2",
+  "id": "sug_5de45b045576bcc503c6",
   "priority": 6,
   "title": "Link 1 sidecar in /media to the file it describes",
   "action": {
     "statements": [
       {
         "base": "media",
-        "blob": "blob_ju6b5cvpaqiaqek4wwjacs34xq",
-        "manifest": "manifest_zydoaog6fepd3o6i7nh5djxsw4",
+        "blob": "blob_eefj33nr3ucfhkbjx5nygvriyu",
+        "manifest": "manifest_lk5dn3azi7lnwaklmzzhnsjka4",
         "path": "talk.mp4",
         "sidecar": "talk.info.json"
       }
@@ -2849,18 +2867,18 @@ $ curl -s -H "$H" "$BASE/api/suggestions" | jq '.[] | select(.advisor == "sideca
   },
   "evidence": [
     {
-      "detail": "described by talk.info.json beside it, a manifest of one record (json), manifest_zydoaog6fepd3o6i7nh5djxsw4",
+      "detail": "described by talk.info.json beside it, a manifest of one record (json), manifest_lk5dn3azi7lnwaklmzzhnsjka4",
       "path": "media/talk.mp4"
     }
   ]
 }
 $ SUG=$(curl -s -H "$H" "$BASE/api/suggestions" | jq -r '.[] | select(.advisor == "sidecar-links") | .id')
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"request_id": "sidecar-1"}' "$BASE/api/suggestions/$SUG/accept" | jq -c .
-{"statements":[{"bundle":false,"evaluated_seq":3,"id":"stmt_qyfe5ceyyzsrbg6en6uu26pfea","links":1,"op":"op_2gmo7vtr6fsnyixos3jcl5gcfu","replaces":null}]}
+{"statements":[{"bundle":false,"evaluated_seq":3,"id":"stmt_7mkfzdjfyz4iftui2auwbntqee","links":1,"op":"op_u2or33yzjlibejyak4by5q5hla","replaces":null}]}
 $ curl -s -G -H "$H" --data-urlencode "path=media/talk.mp4" "$BASE/api/location" | jq -c '.links[] | {statement, manifest, submitter, base, record, entry, value}'
-{"statement":"stmt_qyfe5ceyyzsrbg6en6uu26pfea","manifest":"manifest_zydoaog6fepd3o6i7nh5djxsw4","submitter":{"name":"sidecar-links","version":"1","configuration":"a manifest of one record held by a verified file, linked as a whole to the one verified file beside it whose name its name extends"},"base":"media","record":null,"entry":null,"value":null}
+{"statement":"stmt_7mkfzdjfyz4iftui2auwbntqee","manifest":"manifest_lk5dn3azi7lnwaklmzzhnsjka4","submitter":{"name":"sidecar-links","version":"1","configuration":"a manifest of one record held by a verified file, linked as a whole to the one verified file beside it whose name its name extends"},"base":"media","record":null,"entry":null,"value":null}
 $ curl -s -H "$H" "$BASE/api/history" | jq -c '.[0] | {kind, advisor, summary}'
-{"kind":"submit_link_statement","advisor":"sidecar-links","summary":"Declared statement stmt_qyfe5ceyyzsrbg6en6uu26pfea with 1 link at media"}
+{"kind":"submit_link_statement","advisor":"sidecar-links","summary":"Declared statement stmt_7mkfzdjfyz4iftui2auwbntqee with 1 link at media"}
 $ curl -s -H "$H" "$BASE/api/suggestions" | jq '[.[] | select(.advisor == "sidecar-links")] | length'
 0
 $ curl -s -H "$H" -H "content-type: application/json" -d '{"request_id": "sidecar-2"}' "$BASE/api/suggestions/$SUG/accept" | jq -c .
@@ -2872,7 +2890,7 @@ the projection leaves the manifest, which is evidence, as it was:
 
 ```
 $ filestore converter list --catalog "$CATALOG"
-ia-files 2  2970 bytes, 1 manifest(s), registered 2026-12-10 21:24 UTC (op_b44tkct726uigpyuonegydpoue)
+ia-files 2  2970 bytes, 1 manifest(s), registered 2026-12-10 22:35 UTC (op_ux7ods6hzchhjcymq7uz5l476q)
 $ filestore rebuild --catalog "$CATALOG"
-rebuilt 13 occurrences and 1 bundle checks in 7.35ms; identical to the incremental projection
+rebuilt 13 occurrences and 1 bundle checks in 7.86ms; identical to the incremental projection
 ```

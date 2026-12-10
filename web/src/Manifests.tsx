@@ -2,12 +2,12 @@
 // records with the files linked to them and the statements that name it,
 // and the registered converters with their scripts.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { LinkFilesDialog, LinkRecordDialog, RegisterConverterDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
 import type { Manifest, RecordLink, RecordQuery, RecordView, Statement } from "./types";
-import { baseName, byNameNewestFirst, displayPath, fmtBytes, plural, shortId } from "./util";
+import { byNameNewestFirst, displayPath, fmtBytes, plural, shortId } from "./util";
 import { Ago, BlobLink, ErrorBox, JsonValue, LinkTarget, Loading, Modal, PathLink, PrettyJson, Rendering, StatementLink } from "./widgets";
 
 export function Manifests() {
@@ -54,66 +54,105 @@ function ManifestPlace({ m }: { m: Manifest }) {
       </span>
     );
   return (
-    <span title={m.paths.map(displayPath).join("\n")}>
-      {baseName(m.paths[0])}
+    <span className="manifest-path" title={m.paths.map(displayPath).join("\n")}>
+      {displayPath(m.paths[0])}
       {m.paths.length > 1 && <span className="muted"> +{m.paths.length - 1}</span>}
     </span>
   );
 }
 
+/** Manifests listed on a page. */
+const LIST_PAGE = 500;
+
 function ManifestList() {
   const { nav, go } = useApp();
-  const list = useApi(() => api.manifests(), []);
+  const [text, setText] = useState("");
   const [filter, setFilter] = useState("");
-  const rows = useMemo(() => {
-    const f = filter.toLowerCase();
-    return (list.data ?? []).filter((m) => !f || m.paths.some((p) => p.toLowerCase().includes(f)) || m.name.toLowerCase().includes(f));
-  }, [list.data, filter]);
+  const [offset, setOffset] = useState(0);
+  // The server filters, so a manifest beyond the first page is found.
+  const list = useApi(() => api.manifests(filter, offset, LIST_PAGE), [filter, offset]);
+  const p = list.data;
   return (
     <>
-      <div className="toolbar">
-        <input placeholder="Filter by path or rendering…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        {list.data && <span className="muted small">{plural(list.data.length, "manifest")}</span>}
-      </div>
+      <form
+        className="toolbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFilter(text.trim());
+          setOffset(0);
+        }}
+      >
+        <input placeholder="Path or rendering contains…" value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit">Filter</button>
+        {filter && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setText("");
+              setFilter("");
+              setOffset(0);
+            }}
+          >
+            clear
+          </button>
+        )}
+      </form>
       <p className="muted small">
         A manifest is a file whose content was rendered as JSON records: select a file in Browse and choose <i>Treat as manifest…</i>. The file stays as it is.
       </p>
-      {!list.data ? (
+      {!p ? (
         list.error ? <ErrorBox error={list.error} /> : <Loading what="manifests" />
       ) : (
-        <table className="entries">
-          <thead>
-            <tr>
-              <th>File</th>
-              <th>Rendered by</th>
-              <th className="num">Records</th>
-              <th>Made</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((m) => (
-              <tr key={m.id} className={nav.manifest === m.id ? "sel" : ""} onClick={() => go({ manifest: m.id, record: null, statement: null })}>
-                <td className="name">
-                  <ManifestPlace m={m} />
-                </td>
-                <td>
-                  <Rendering m={m} />
-                </td>
-                <td className="num">{m.records.toLocaleString()}</td>
-                <td className="nowrap">
-                  <Ago ms={m.created_at} />
-                </td>
-              </tr>
-            ))}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={4} className="muted pad">
-                  {list.data.length ? "No manifest matches the filter." : "No manifests yet."}
-                </td>
-              </tr>
+        <>
+          <div className="pager small">
+            <span>
+              {p.total === 0
+                ? filter
+                  ? "No manifest matches."
+                  : "No manifests yet."
+                : p.total <= p.limit && offset === 0
+                  ? `${plural(p.total, filter ? "manifest matches" : "manifest", filter ? "manifests match" : "manifests")}, newest first`
+                  : `${(offset + 1).toLocaleString()}–${Math.min(p.total, offset + p.manifests.length).toLocaleString()} of ${p.total.toLocaleString()}${filter ? " that match" : ""}, newest first`}
+            </span>
+            {p.total > p.limit && (
+              <>
+                <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LIST_PAGE))}>
+                  ‹ newer
+                </button>
+                <button disabled={offset + LIST_PAGE >= p.total} onClick={() => setOffset(offset + LIST_PAGE)}>
+                  older ›
+                </button>
+              </>
             )}
-          </tbody>
-        </table>
+          </div>
+          <table className="entries">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Rendered by</th>
+                <th className="num">Records</th>
+                <th>Made</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.manifests.map((m) => (
+                <tr key={m.id} className={nav.manifest === m.id ? "sel" : ""} onClick={() => go({ manifest: m.id, record: null, statement: null })}>
+                  <td className="name">
+                    <ManifestPlace m={m} />
+                  </td>
+                  <td>
+                    <Rendering m={m} />
+                  </td>
+                  <td className="num">{m.records.toLocaleString()}</td>
+                  <td className="nowrap">
+                    <Ago ms={m.created_at} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </>
   );

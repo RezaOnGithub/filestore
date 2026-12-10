@@ -692,7 +692,7 @@ pub fn tree(cat: &Catalog, path: &str) -> Result<Vec<TreeNode>> {
 /// A `LIKE … ESCAPE '\'` pattern for text containing `q`, to compare with
 /// `lower(…)`. SQLite's `lower()` folds ASCII letters only, so `q` is folded
 /// the same way; `\`, `%`, and `_` match themselves.
-fn contains_pattern(q: &str) -> String {
+pub(crate) fn contains_pattern(q: &str) -> String {
     let q = q.to_ascii_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     format!("%{q}%")
 }
