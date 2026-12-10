@@ -268,17 +268,18 @@ pub(crate) fn occurs_at(conn: &Connection, statement: i64, base: &[u8], epoch: i
         .query_row(params![statement, base, epoch], |r| r.get(0))?)
 }
 
-/// Whether the scan of a check opened its base directory: one of its
-/// listing attempts there has a freshly opened observation of it. A base
-/// that could not be opened (gone, not a directory, inaccessible) leaves
-/// every path unresolved, which no Verify of it changes.
-pub(crate) fn opened_base(conn: &Connection, scan_id: i64, base: &[u8]) -> Result<bool> {
+/// Whether the catalog shows `base` listable now: a current directory
+/// occurrence in epoch `epoch` whose latest listing did not fail. While it
+/// does not (gone, not a directory, inaccessible), every path of a bundle
+/// check there stays unresolved, and a Verify of it would change nothing.
+pub(crate) fn base_listable(conn: &Connection, base: &[u8], epoch: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM enumerations e JOIN locations l ON l.id = e.location_id
-                            WHERE e.scan_id = ?1 AND l.path = ?2 AND e.dir_obs_id IS NOT NULL)",
+            "SELECT EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
+                            WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL
+                              AND o.kind = 'dir' AND o.listing_issue IS NULL)",
         )?
-        .query_row(params![scan_id, base], |r| r.get(0))?)
+        .query_row(params![base, epoch], |r| r.get(0))?)
 }
 
 /// The paths a stored check left unresolved, relative to its base, with

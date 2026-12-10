@@ -618,3 +618,25 @@ fn bundles_that_expect_different_content_in_a_large_file_converge() {
     }
     e.assert_rebuild_matches();
 }
+
+#[test]
+fn a_base_that_could_not_be_listed_gets_its_verify_once_it_is_listed_again() {
+    let e = env();
+    e.write("c/a.txt", b"alpha");
+    e.write("c/b.txt", b"bravo");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare_paths(&e, "c", &["a.txt", "b.txt"]);
+    assert_eq!(check(&e, Operation::Verify, &stmt, "c"), "intact");
+    let c = e.root.join("c");
+    fs::set_permissions(&c, fs::Permissions::from_mode(0o000)).unwrap();
+    let state = check(&e, Operation::Check, &stmt, "c");
+    fs::set_permissions(&c, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(state, "unresolved");
+    assert!(proposed(&e).is_empty(), "no Verify while the base shows unlistable: {:?}", proposed(&e));
+    // Access restored; the Inventory that `listing-gaps` proposes lists it.
+    e.scan(Operation::Inventory, vec![dir("c", Some(0))]);
+    assert_eq!(proposed(&e), vec![(Operation::Verify, "c".into(), stmt.clone())]);
+    assert_eq!(accept(&e), "intact");
+    assert!(proposed(&e).is_empty());
+    e.assert_rebuild_matches();
+}

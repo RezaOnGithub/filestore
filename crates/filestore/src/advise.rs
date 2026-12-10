@@ -894,11 +894,13 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
             if !bundles::occurs_at(conn, row, &base, epoch)? {
                 continue;
             }
-            // The check could not open the base itself: a Verify of it would
-            // not either. Its listing failed, which the `listing-gaps`
-            // advisor proposes to settle; once a listing above shows what is
-            // there, the files that ended are newer evidence (above).
-            if !bundles::opened_base(conn, c.scan, &base)? {
+            // While the catalog shows the base unlistable (gone, or its
+            // listing failed), a Verify of it would change nothing; the
+            // `listing-gaps` advisor proposes the Inventory that settles
+            // it. Once a scan has listed the base, the Verify is proposed;
+            // once a listing above shows it gone, the files that ended are
+            // newer evidence (above).
+            if !bundles::base_listable(conn, &base, epoch)? {
                 continue;
             }
             let evidence = bundles::unresolved_paths(conn, c.scan)?
