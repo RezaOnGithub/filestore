@@ -1481,15 +1481,59 @@ fn without_extension(name: &[u8]) -> Option<&[u8]> {
 }
 
 /// Whether a sidecar whose name without its last extension is `stem`
-/// describes the file named `name`, by name: `name` without its last
+/// describes the file named `name`, by name (what `Names::described`
+/// finds by lookup; this states the rule, and the tests hold the two
+/// together): `name` without its last
 /// extension, or `name` whole, equals `stem` or is a prefix of it that ends
 /// at a dot. So `x.json`, `x.info.json`, and `x.mp4.json` each describe
 /// `x.mp4`, and `x.json` does not describe `xy.mp4`. Bytes, case and all.
+#[cfg(test)]
 fn describes(stem: &[u8], name: &[u8]) -> bool {
     [without_extension(name), Some(name)]
         .into_iter()
         .flatten()
         .any(|n| !n.is_empty() && (stem == n || (stem.starts_with(n) && stem[n.len()] == b'.')))
+}
+
+/// The files of one directory by name, and by name without its last
+/// extension: a sidecar's candidates are looked up, not compared with
+/// every file, so a directory of many sidecars costs what its names do.
+struct Names<'a> {
+    whole: HashMap<&'a [u8], Vec<usize>>,
+    stems: HashMap<&'a [u8], Vec<usize>>,
+    /// Lookups made, for a test of the cost.
+    lookups: usize,
+}
+
+impl<'a> Names<'a> {
+    fn new(names: &[&'a [u8]]) -> Names<'a> {
+        let mut out = Names { whole: HashMap::new(), stems: HashMap::new(), lookups: 0 };
+        for (i, n) in names.iter().enumerate() {
+            out.whole.entry(*n).or_default().push(i);
+            if let Some(s) = without_extension(n) {
+                out.stems.entry(s).or_default().push(i);
+            }
+        }
+        out
+    }
+
+    /// The files that a sidecar whose name without its last extension is
+    /// `stem` describes by name (`describes`), by index, sorted: those
+    /// whose name, or name without its last extension, is `stem` or a
+    /// prefix of it that ends at a dot. Two lookups per such prefix.
+    fn described(&mut self, stem: &[u8]) -> Vec<usize> {
+        let ends = stem.iter().enumerate().filter(|(i, b)| *i > 0 && **b == b'.').map(|(i, _)| i);
+        let mut out = Vec::new();
+        for end in ends.chain(std::iter::once(stem.len())) {
+            let prefix = &stem[..end];
+            self.lookups += 2;
+            out.extend(self.whole.get(prefix).into_iter().flatten());
+            out.extend(self.stems.get(prefix).into_iter().flatten());
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// Sidecar manifests to link to the file beside them that they describe:
@@ -1535,25 +1579,23 @@ fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
         let mut proposed: Vec<ProposedStatement> = Vec::new();
         let mut evidence = Vec::new();
         let mut seen: HashSet<(String, String)> = HashSet::new();
-        for m in &files {
+        let names: Vec<&[u8]> = files.iter().map(|f| pathenc::file_name(&ctx.current[f].path)).collect();
+        let mut index = Names::new(&names);
+        for (mi, m) in files.iter().enumerate() {
             let mc = &ctx.current[m];
             let Some(of_m) = mc.blob.and_then(|b| manifests.get(&b)) else { continue };
             if !of_m.iter().any(|x| x.2 == 1) {
                 continue;
             }
-            let m_name = pathenc::file_name(&mc.path);
+            let m_name = names[mi];
             let Some(stem) = without_extension(m_name) else { continue };
-            let described: Vec<&i64> = files
-                .iter()
-                .filter(|f| {
-                    let fc = &ctx.current[*f];
-                    *f != m
-                        && !fc.blob.is_some_and(|b| manifests.contains_key(&b))
-                        && describes(stem, pathenc::file_name(&fc.path))
-                })
+            let described: Vec<usize> = index
+                .described(stem)
+                .into_iter()
+                .filter(|&f| f != mi && !ctx.current[&files[f]].blob.is_some_and(|b| manifests.contains_key(&b)))
                 .collect();
             let [f] = described.as_slice() else { continue };
-            let fc = &ctx.current[*f];
+            let fc = &ctx.current[&files[*f]];
             let f_blob = fc.blob.expect("a verified file has a Blob");
             if !links::resolves(conn, epoch, &fc.path)? {
                 continue;
@@ -1641,6 +1683,39 @@ mod tests {
         assert!(!d("x.json", ".mp4"));
         assert_eq!(without_extension(b"README"), None);
         assert_eq!(without_extension(b".json"), None, "a leading dot starts no extension");
+    }
+
+    #[test]
+    fn lookup_finds_what_the_rule_describes() {
+        let names: Vec<&[u8]> = [
+            "x.mp4", "x", "x.json", "x.info.json", "x.mp4.json", "xy.mp4", "X.mp4", "a.b.mkv", "a.b.c.json", "a", "a.b", ".x", ".x.json", "x.",
+            "x..json", "y.json.mp4", "y.json", "notes", "notes.json",
+        ]
+        .iter()
+        .map(|n| n.as_bytes())
+        .collect();
+        let mut index = Names::new(&names);
+        for m in &names {
+            let Some(stem) = without_extension(m) else { continue };
+            let by_rule: Vec<usize> = (0..names.len()).filter(|&f| describes(stem, names[f])).collect();
+            assert_eq!(index.described(stem), by_rule, "{}", String::from_utf8_lossy(m));
+        }
+    }
+
+    #[test]
+    fn a_directory_of_ten_thousand_pairs_costs_lookups_not_comparisons() {
+        let n = 10_000;
+        let owned: Vec<String> = (0..n).flat_map(|i| [format!("v{i:05}.mp4"), format!("v{i:05}.json")]).collect();
+        let names: Vec<&[u8]> = owned.iter().map(|n| n.as_bytes()).collect();
+        let mut index = Names::new(&names);
+        for i in 0..n {
+            let stem = without_extension(names[2 * i + 1]).unwrap();
+            let found: Vec<usize> = index.described(stem).into_iter().filter(|&f| f != 2 * i + 1).collect();
+            assert_eq!(found, [2 * i]);
+        }
+        // Two lookups per sidecar, where testing every file would make
+        // 2 * n of them per sidecar.
+        assert!(index.lookups <= 2 * n, "{} lookups", index.lookups);
     }
 
     #[test]

@@ -782,6 +782,15 @@ under rules the coordinator set:
 * Priority 6, that of the name sequences: after everything about
   evidence and bundle checks, before the thumbnail backfill. It reads the
   catalog only and runs nothing.
+* **Cost.** A sidecar's candidates are looked up, not compared with
+  every file of its directory: the directory's files are indexed by
+  name and by name without the last extension, and a sidecar's stem and
+  each prefix of it that ends at a dot are looked up in both. A
+  directory of 3,000 videos with 3,000 sidecar manifests took 2.3 to
+  2.8 s per computation of the suggestions (release build, `filestore
+  suggest`), on every `GET /api/suggestions` and every acceptance; it
+  takes 0.23 to 0.28 s, most of it the other advisors and resolving the
+  3,000 paths.
 
 ### 1.12 Command acceptance (§10.1) — Simplified
 
