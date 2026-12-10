@@ -41,6 +41,16 @@ export class ApiError extends Error {
     this.data = data;
   }
 
+  /**
+   * The server was stopping and did nothing: a 409 whose message begins
+   * "the server is stopping", as doc/API.md documents it. Not a conflict
+   * of the user's making: the request can be sent again after the
+   * restart.
+   */
+  get stopping(): boolean {
+    return this.status === 409 && this.message.startsWith("the server is stopping");
+  }
+
   /** A rejected link statement's failing lines (the first 1,000) and their total. */
   get failures(): { failures: StatementFailure[]; total: number } | null {
     const f = this.data?.failures;

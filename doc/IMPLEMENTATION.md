@@ -1696,7 +1696,13 @@ field was added.
   Converters section lists converters and shows a script read-only, in
   monospace with line numbers (a CSS counter, so copying takes the code
   only), and registers one from pasted text or a chosen file; a 409 says
-  to choose a new version.
+  to choose a new version when that name and version are registered (the
+  dialog asks for the converter after the refusal, rather than reading
+  the message). A server that is stopping refuses waiting requests with
+  a 409 whose message begins "the server is stopping" (API.md); the UI
+  tells it by that prefix (`ApiError.stopping`), shows the message,
+  which says that nothing was done and to try again after the restart,
+  and takes it neither for a conflict nor for a stale suggestion.
 * **Linking files to records** (`LinkFilesDialog`). DESIGN.md §12.4's
   last step, in general. A base directory (by default that of the
   manifest's file; the *Check at…* picker changes it) and the JSON path

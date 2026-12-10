@@ -447,7 +447,7 @@ export function ReviewDialog({ s, onClose, onDone }: { s: Suggestion; onClose():
       pollNow();
       onDone();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
+      if (e instanceof ApiError && e.status === 409 && !e.stopping) {
         toast(`${e.message}`, "error");
         onDone();
       } else setError((e as Error).message);

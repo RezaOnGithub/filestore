@@ -156,7 +156,15 @@ export function RegisterConverterDialog({ onClose }: { onClose(): void }) {
       onClose();
       go({ tab: "manifests", converter: `${name}/${version}` });
     } catch (e) {
-      setError({ text: (e as Error).message, conflict: e instanceof ApiError && e.status === 409 });
+      // A 409 is a name and version registered with another script only
+      // if that converter exists; the server may also refuse with 409
+      // because it is stopping.
+      let conflict = false;
+      if (e instanceof ApiError && e.status === 409 && !e.stopping) conflict = await api.converter(name, version).then(
+        () => true,
+        () => false,
+      );
+      setError({ text: (e as Error).message, conflict });
     } finally {
       setPending(false);
     }

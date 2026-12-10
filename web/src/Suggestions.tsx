@@ -114,7 +114,9 @@ function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; on
       reload();
     } catch (e) {
       toast((e as Error).message, "error");
-      if (e instanceof ApiError && e.status === 409) reload();
+      // No longer offered: show the current ones. A server that was
+      // stopping did nothing, and the suggestion still stands.
+      if (e instanceof ApiError && e.status === 409 && !e.stopping) reload();
     } finally {
       setPending(false);
     }
