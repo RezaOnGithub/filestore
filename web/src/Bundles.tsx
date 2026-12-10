@@ -58,8 +58,20 @@ function submitterText(s: Statement): string {
   return `${s.submitter.name} ${s.submitter.version}`;
 }
 
+/**
+ * What a statement's detail depends on, as a key: its entry in the list
+ * (status, checks, their flags) and the latest publication, which alone
+ * changes the files that hold its Blobs. The detail, 210 bytes a line, is
+ * fetched again only when this changes, not on every change of the
+ * catalog.
+ */
+function detailVersion(list: Statement[] | undefined, id: string, seq: number | undefined): string {
+  const s = list?.find((x) => x.id === id);
+  return JSON.stringify([seq ?? 0, s ? [s.status, s.replaced_by, s.checks] : null]);
+}
+
 export function Bundles() {
-  const { nav, go } = useApp();
+  const { nav, go, status } = useApp();
   const [history, setHistory] = useState(false);
   const list = useApi(() => api.statements(history), [history]);
   const bundles = list.data?.filter((s) => s.bundle) ?? [];
@@ -128,7 +140,13 @@ export function Bundles() {
           </table>
         )}
       </div>
-      <aside className="split-side">{nav.bundle ? <BundlePanel id={nav.bundle} history={history} /> : <div className="muted pad">Select a bundle.</div>}</aside>
+      <aside className="split-side">
+        {nav.bundle ? (
+          <BundlePanel id={nav.bundle} history={history} version={detailVersion(list.data, nav.bundle, status?.info?.publication_seq)} />
+        ) : (
+          <div className="muted pad">Select a bundle.</div>
+        )}
+      </aside>
     </div>
   );
 }
@@ -136,9 +154,9 @@ export function Bundles() {
 /** Rows of a long list shown before "show all". */
 const ROWS = 300;
 
-function BundlePanel({ id, history }: { id: string; history: boolean }) {
+function BundlePanel({ id, history, version }: { id: string; history: boolean; version: string }) {
   const { runScan, toast, pollNow } = useApp();
-  const st = useApi(() => api.statement(id), [id]);
+  const st = useApi(() => api.statement(id), [id, version], false);
   const [dialog, setDialog] = useState<null | "check-at" | "withdraw" | { dismiss: BundleBase }>(null);
   const [allLines, setAllLines] = useState(false);
   if (!st.data) return st.error ? <ErrorBox error={st.error} /> : <Loading what="bundle" />;
@@ -320,7 +338,8 @@ const ORDER = { changed: 0, missing: 1, unresolved: 2, sample_match: 3, verified
 /** The report of a bundle check: each path's outcome and reason, added files, structural differences, unlisted directories. */
 function CheckReport({ check }: { check: BundleCheck }) {
   const { go } = useApp();
-  const r = useApi(() => api.bundleCheck(check.scan), [check.scan]);
+  // A check's report never changes: fetched once per check.
+  const r = useApi(() => api.bundleCheck(check.scan), [check.scan], false);
   const [all, setAll] = useState(false);
   const c = check.counts;
   const summary = [

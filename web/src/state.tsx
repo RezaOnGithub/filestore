@@ -188,11 +188,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Fetch data for a view. Refetches when `deps` change, and when catalog data
- * changes (data_version) while no scan holds the catalog; during a scan the
- * last loaded data stays on screen with its original age.
+ * Fetch data for a view. Refetches when `deps` change, and, unless
+ * `followData` is false, when catalog data changes (data_version) while no
+ * scan holds the catalog; during a scan the last loaded data stays on
+ * screen with its original age. With `followData` false, `deps` must say
+ * when the data can have changed.
  */
-export function useApi<T>(fn: () => Promise<T>, deps: unknown[]) {
+export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = true) {
   const { version, busy } = useApp();
   const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean }>({
     error: null,
@@ -214,6 +216,6 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[]) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, seen, tick]);
+  }, [...deps, followData ? seen : 0, tick]);
   return { ...state, reload: () => setTick((t) => t + 1) };
 }

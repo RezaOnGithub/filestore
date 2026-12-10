@@ -1379,6 +1379,7 @@ field was added.
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
 | Files below a directory | 100,000 (a request may ask for fewer); 1,000 incomplete directories | `links::FILES_LIMIT`, `INCOMPLETE_LIMIT` |
+| A statement's detail; a bundle check's report | not cut: about 190 to 210 bytes a line (5.6 to 6.3 MB for 30,000), and 135 bytes a path (4.1 MB); the UI fetches a report once, and a detail again only when the statement's checks or the latest publication change | `links::detail`, `bundles::check_detail`; `web/src/Bundles.tsx` |
 | API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries | `api.rs` |
 | Suggestion evidence | 200 items per suggestion (total count reported) | `advise::EVIDENCE_LIMIT` |
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
@@ -1421,3 +1422,12 @@ declares them a bundle by path, 100,000 lines (2.7 MB), was accepted by
 whose 100,000 paths name no file was rejected in 4.8 s, of which reading
 and checking the lines took about 0.3 s; through the API it took 5.5 s
 and answered 136 KB (the first 1,000 failures and the count, 1.17).
+
+A bundle of 30,000 files, the whole of a tree of 30,000 small files in
+300 directories, release build on the same machine: the list of
+statements, which computes `newer_evidence` (1.17) for its one check by
+one query over the 30,000 links, answered in 37 to 54 ms, both when
+nothing had changed since the check (the query reads every path) and
+after a touched file; the location view of one of its files in 37 ms.
+The statement's detail took 0.21 s and 5.6 MB, the check's report 0.15 s
+and 4.1 MB, and the suggestions 0.23 to 0.33 s.
