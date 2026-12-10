@@ -1145,8 +1145,10 @@ below are where they left room.
 * **Converters: running** (decisions 2 and 3). A converter is a seeking
   extractor, run after the registry's on the same handle, and skipped for
   content that has its manifest. The stored text is written to
-  `<catalog>/converters/<name>-<version>.py` (again whenever the file
-  differs), and three programs run through `tool::run`:
+  `<catalog>/converters/<name>/<version>/<name>.py` (again whenever the
+  file differs; a directory per name and per version, since a name and
+  version joined by `-` could collide: `a-b` 1 and `a` `b-1`), and three
+  programs run through `tool::run`:
   1. `uv sync --no-config --quiet --script <that file>` makes or updates
      the script's environment from its inline metadata, installing its
      dependencies on first use;

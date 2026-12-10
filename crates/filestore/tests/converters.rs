@@ -147,7 +147,7 @@ fn a_converter_reads_the_file_as_descriptor_3_and_gets_its_configuration() {
     assert_eq!(e.records_at("item/list.txt", "converter", "echo"), ["{\"args\":1,\"text\":\"crab\"}", "{\"config\":{\"a\":[1],\"b\":2}}"]);
     // `uv` prepared the stored text, from the catalog, and named the
     // interpreter, which ran it: never the scanned file.
-    let script = e.cat.dir().join("converters/echo-1.py");
+    let script = e.cat.dir().join("converters/echo/1/echo.py");
     let shown = script.display();
     let calls: Vec<String> = std::fs::read_to_string(uv.join("uv.log")).unwrap().lines().map(String::from).collect();
     assert_eq!(calls, [format!("sync --no-config --quiet --script {shown}"), format!("python find --no-config --script {shown}")]);
@@ -326,6 +326,26 @@ fn records_of_two_converters_may_differ_in_shape() {
     assert_eq!(out.summary["counts"]["manifests"], 2);
     assert_eq!(e.records_at("list.txt", "converter", "lines"), ["\"crab one\"", "\"crab two\""]);
     assert_eq!(e.records_at("list.txt", "converter", "words"), ["{\"words\":4}"]);
+}
+
+#[test]
+fn converters_whose_labels_run_together_keep_their_own_scripts() {
+    let mut e = env();
+    fake_uv(&mut e);
+    // `a-b` version `1` and `a` version `b-1`.
+    converter::register(&e.cat.conn, "a-b", "1", "echo '\"a-b 1\"'\n").unwrap();
+    converter::register(&e.cat.conn, "a", "b-1", "echo '\"a b-1\"'\n").unwrap();
+    e.write("f.txt", b"bytes");
+    let out = e.verify(vec![file_as(
+        "f.txt",
+        vec![common::converter("a-b", "1", json!({})), common::converter("a", "b-1", json!({}))],
+    )]);
+    assert_eq!(out.summary["counts"]["manifests"], 2);
+    assert_eq!(e.records_at("f.txt", "converter", "a-b"), ["\"a-b 1\""]);
+    assert_eq!(e.records_at("f.txt", "converter", "a"), ["\"a b-1\""]);
+    let scripts = e.cat.dir().join("converters");
+    assert_eq!(std::fs::read_to_string(scripts.join("a-b/1/a-b.py")).unwrap(), "echo '\"a-b 1\"'\n");
+    assert_eq!(std::fs::read_to_string(scripts.join("a/b-1/a.py")).unwrap(), "echo '\"a b-1\"'\n");
 }
 
 #[test]

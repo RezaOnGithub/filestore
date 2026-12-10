@@ -180,15 +180,18 @@ pub(crate) fn script(conn: &Connection, id: i64) -> Result<String> {
     Ok(conn.query_row("SELECT script FROM converters WHERE id = ?1", [id], |r| r.get(0))?)
 }
 
-/// Write `text` to the converter's file in the catalog, unless it holds it
-/// already. The path stays the same for a name and version, because `uv`
-/// keeps a script's environment by its path: the next run finds it.
+/// Write `text` to the converter's file in the catalog,
+/// `converters/<name>/<version>/<name>.py`, unless it holds it already.
+/// The path stays the same for a name and version, because `uv` keeps a
+/// script's environment by its path: the next run finds it. A directory
+/// per name and per version keeps two converters from sharing a file (and
+/// so an environment): labels hold no `/`, and none is `.` or `..`.
 fn script_file(catalog: &Path, name: &str, version: &str, text: &str) -> io::Result<PathBuf> {
-    let dir = catalog.join(SCRIPT_DIR);
+    let dir = catalog.join(SCRIPT_DIR).join(name).join(version);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{name}-{version}.py"));
+    let path = dir.join(format!("{name}.py"));
     if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
-        let tmp = dir.join(format!(".{name}-{version}.py.tmp"));
+        let tmp = dir.join(format!(".{name}.py.tmp"));
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &path)?;
     }
