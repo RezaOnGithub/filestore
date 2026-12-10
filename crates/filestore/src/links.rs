@@ -493,6 +493,12 @@ fn resolve(
     Ok(judge(&shown, s, observed_since))
 }
 
+/// Whether a `path` line naming root-relative `path` would resolve now,
+/// with no `observed_since`.
+pub(crate) fn resolves(conn: &Connection, epoch: i64, path: &[u8]) -> Result<bool> {
+    Ok(resolve(conn, Some(epoch), path, None)?.is_ok())
+}
+
 /// The rules of §12.2 for the current occurrence at `shown`, in order: the
 /// first that fails gives the reason.
 fn judge(shown: &str, s: Seen, observed_since: Option<i64>) -> std::result::Result<Resolved, (&'static str, String)> {
@@ -557,6 +563,12 @@ fn blob_row(conn: &Connection, public_id: &str) -> Result<Option<i64>> {
 
 /// Validate, resolve, and record a statement given as JSON Lines.
 pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
+    submit_as(conn, text, None)
+}
+
+/// `submit`, recording `provenance` (an accepted suggestion's) with the
+/// statement's operation.
+pub(crate) fn submit_as(conn: &Connection, text: &str, provenance: Option<i64>) -> Result<Submission> {
     let tx = crate::catalog::atomic(conn)?;
     let mut f = Failures::default();
     let mut given = GivenPaths::new();
@@ -757,7 +769,7 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
             "after": {"status": "superseded", "superseded_by": public},
         }));
     }
-    let (op_row, op) = semantic::record_op_row(&tx, "submit_link_statement", &summary, Value::Array(changes), None)?;
+    let (op_row, op) = semantic::record_op_row(&tx, "submit_link_statement", &summary, Value::Array(changes), provenance)?;
     tx.execute(
         "INSERT INTO link_statements (public_id, manifest_id, semantic_op_id, submitter_name, submitter_version,
                                       submitter_configuration, is_bundle, base, observed_since, evaluated_seq,

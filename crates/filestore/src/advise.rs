@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::extract::{ExtractorRequest, Sniff, StreamExtractor};
 use crate::ids::{fmt_time, now_ms};
+use crate::links::{self, Submission};
 use crate::query::{active_epoch, file_status};
 use crate::scan::{self, Operation, ScanRef, ScanRequest, Target, TargetKind};
 use crate::{Catalog, Error, Result, bundles, pathenc, thumbnail};
@@ -44,6 +45,9 @@ pub mod priority {
     pub const BUNDLE_CHECKS: u32 = 5;
     pub const LINEAGE_SUCCESSOR: u32 = 5;
     pub const NAME_SEQUENCE: u32 = 6;
+    /// Sidecar manifests beside the files they describe: organising, like
+    /// name sequences.
+    pub const SIDECAR_LINKS: u32 = 6;
     pub const THUMBNAIL_BACKFILL: u32 = 7;
 
     /// The advisors about files whose content is in doubt: changed,
@@ -77,6 +81,19 @@ pub struct ProposedRevision {
     pub path: String,
 }
 
+/// A link statement a suggestion proposes: one that names `manifest`, with
+/// `base` as its base and one `path` line, the file `path` in it, which
+/// holds `blob`. `sidecar` is the name, in `base`, of the file that holds
+/// the manifest's Blob.
+#[derive(Serialize, Clone, Debug)]
+pub struct ProposedStatement {
+    pub manifest: String,
+    pub base: String,
+    pub sidecar: String,
+    pub path: String,
+    pub blob: String,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
@@ -104,6 +121,9 @@ pub enum Action {
         parent_label: Option<String>,
         revision: ProposedRevision,
     },
+    /// Submit these link statements (DESIGN.md §12.2), each linking one
+    /// file to a manifest as a whole, with the advisor as their submitter.
+    LinkStatements { statements: Vec<ProposedStatement> },
 }
 
 impl Action {
@@ -301,6 +321,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
     out.extend(bundle_checks(&ctx, epoch)?);
     out.extend(lineage_successors(&ctx)?);
     out.extend(name_sequences(&ctx)?);
+    out.extend(sidecar_links(&ctx, epoch)?);
     out.sort_by_key(|s| s.priority);
     Ok(out)
 }
@@ -326,10 +347,40 @@ pub fn record_provenance(conn: &Connection, s: &Suggestion, modifications: Optio
     Ok(conn.last_insert_rowid())
 }
 
+/// What accepting a suggestion did: the scan it queued, or the link
+/// statements it submitted.
+#[derive(Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum Accepted {
+    Scan(ScanRef),
+    Statements { statements: Vec<links::Accepted> },
+}
+
+/// Accept a suggestion that proposes a scan or link statements: what it
+/// proposes and its provenance are recorded in one transaction. A
+/// semantic change is accepted through its own operation instead.
+pub fn accept(cat: &Catalog, id: &str) -> Result<Accepted> {
+    let s = find(cat, id)?;
+    match &s.action {
+        Action::Scan { .. } => Ok(Accepted::Scan(queue(cat, &s)?)),
+        Action::LinkStatements { .. } => Ok(Accepted::Statements { statements: link(&cat.conn, &s)? }),
+        _ => Err(Error::Invalid("this suggestion is a semantic change; review and accept it from its dialog".into())),
+    }
+}
+
 /// Accept a scan suggestion: the queued request, with its extractors and
 /// bundle, and its provenance are recorded in one transaction.
 pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
-    let s = find(cat, id)?;
+    queue(cat, &find(cat, id)?)
+}
+
+/// Accept a link suggestion (`accept`).
+pub fn accept_links(cat: &Catalog, id: &str) -> Result<Vec<links::Accepted>> {
+    link(&cat.conn, &find(cat, id)?)
+}
+
+/// Queue the scan that suggestion `s` proposes, with its provenance.
+fn queue(cat: &Catalog, s: &Suggestion) -> Result<ScanRef> {
     let Action::Scan {
         operation,
         targets,
@@ -340,7 +391,7 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
         return Err(Error::Invalid("this suggestion is a semantic change; review and accept it from its dialog".into()));
     };
     let tx = crate::catalog::atomic(&cat.conn)?;
-    let prov = record_provenance(&tx, &s, None)?;
+    let prov = record_provenance(&tx, s, None)?;
     let r = scan::submit(
         &tx,
         &ScanRequest {
@@ -353,6 +404,55 @@ pub fn accept_scan(cat: &Catalog, id: &str) -> Result<ScanRef> {
     )?;
     tx.commit()?;
     Ok(r)
+}
+
+/// How the sidecar advisor names itself as the submitter of the statements
+/// its accepted suggestions submit (DESIGN.md §12.2).
+pub const SIDECAR_ADVISOR: &str = "sidecar-links";
+const SIDECAR_CONFIGURATION: &str =
+    "a manifest of one record held by a verified file, linked as a whole to the one verified file beside it whose name its name extends";
+
+/// Submit the statements that link suggestion `s` proposes, with its
+/// provenance, all in one atomic section. The caller has found `s` with
+/// `find`. If a line no longer resolves, nothing is recorded, and the
+/// suggestion is stale: a conflict that gives the reasons.
+pub fn link(conn: &Connection, s: &Suggestion) -> Result<Vec<links::Accepted>> {
+    let Action::LinkStatements { statements } = &s.action else {
+        return Err(Error::Invalid("this suggestion does not propose link statements".into()));
+    };
+    let tx = crate::catalog::atomic(conn)?;
+    let prov = record_provenance(&tx, s, None)?;
+    let submitter = serde_json::json!({
+        "name": SIDECAR_ADVISOR, "version": ADVISOR_VERSION.to_string(), "configuration": SIDECAR_CONFIGURATION,
+    });
+    let mut accepted = Vec::new();
+    let mut stale = Vec::new();
+    for p in statements {
+        let header = serde_json::json!({"filestore_links": 1, "manifest": p.manifest, "submitter": submitter, "base": p.base});
+        let text = format!("{header}\n{}\n", serde_json::json!({"path": p.path}));
+        match links::submit_as(&tx, &text, Some(prov))? {
+            Submission::Accepted(a) => accepted.push(a),
+            Submission::Rejected(r) => {
+                let why: Vec<String> = r.failures.iter().map(|f| format!("{}: {}", f.reason, f.message)).collect();
+                stale.push(format!("{} with {}: {}", at_base(&p.base, &p.path), p.manifest, why.join("; ")));
+            }
+        }
+    }
+    if !stale.is_empty() {
+        return Err(Error::Conflict(format!(
+            "this suggestion is stale, and nothing was recorded: {} no longer {}: {}; review the current suggestions",
+            plural(stale.len(), "statement", "statements"),
+            if stale.len() == 1 { "resolves" } else { "resolve" },
+            stale.join("; ")
+        )));
+    }
+    tx.commit()?;
+    Ok(accepted)
+}
+
+/// `/base/path` for display.
+fn at_base(base: &str, path: &str) -> String {
+    if base.is_empty() { format!("/{path}") } else { format!("/{base}/{path}") }
 }
 
 impl Ctx<'_> {
@@ -1371,6 +1471,140 @@ fn name_sequences(ctx: &Ctx) -> Result<Vec<Suggestion>> {
     Ok(out)
 }
 
+/// A name without its last extension, if it has one: the part before its
+/// last dot, which is not its first byte.
+fn without_extension(name: &[u8]) -> Option<&[u8]> {
+    match name.iter().rposition(|&b| b == b'.') {
+        Some(i) if i > 0 => Some(&name[..i]),
+        _ => None,
+    }
+}
+
+/// Whether a sidecar whose name without its last extension is `stem`
+/// describes the file named `name`, by name: `name` without its last
+/// extension, or `name` whole, equals `stem` or is a prefix of it that ends
+/// at a dot. So `x.json`, `x.info.json`, and `x.mp4.json` each describe
+/// `x.mp4`, and `x.json` does not describe `xy.mp4`. Bytes, case and all.
+fn describes(stem: &[u8], name: &[u8]) -> bool {
+    [without_extension(name), Some(name)]
+        .into_iter()
+        .flatten()
+        .any(|n| !n.is_empty() && (stem == n || (stem.starts_with(n) && stem[n.len()] == b'.')))
+}
+
+/// Sidecar manifests to link to the file beside them that they describe:
+/// one suggestion per directory, for every manifest of one record held by
+/// a verified file there whose name describes exactly one other verified
+/// file there that is no manifest itself, and that a path line names now,
+/// unless a current statement about the manifest links that file's Blob
+/// already. IMPLEMENTATION.md 1.11 gives the rules.
+fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
+    let conn = ctx.conn;
+    // Every manifest by its Blob: its row, public ID, records, and how it
+    // was rendered.
+    let mut manifests: HashMap<i64, Vec<(i64, String, i64, String)>> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT blob_id, id, public_id, record_count, kind, name, version FROM manifests ORDER BY id")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let (kind, name, version): (String, String, String) = (r.get(4)?, r.get(5)?, r.get(6)?);
+        let label = if kind == crate::manifest::Kind::Converter.as_str() { format!("converter {name} {version}") } else { name };
+        manifests.entry(r.get(0)?).or_default().push((r.get(1)?, r.get(2)?, r.get(3)?, label));
+    }
+    drop(rows);
+    if manifests.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The Blobs that current statements about each manifest link.
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT s.manifest_id, k.blob_id FROM manifest_links k JOIN link_statements s ON s.id = k.statement_id
+         WHERE s.manifest_id IS NOT NULL AND s.withdrawn_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)",
+    )?;
+    let linked: HashSet<(i64, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    // Verified files, by directory.
+    let mut by_dir: BTreeMap<Vec<u8>, Vec<i64>> = BTreeMap::new();
+    for id in ctx.files_where(|c| file_status(&c.content, c.modified_any) == "verified" && c.issue.is_none() && c.blob.is_some()) {
+        let c = &ctx.current[&id];
+        if let Some(dir) = c.parent.and_then(|p| ctx.current.get(&p)) {
+            by_dir.entry(dir.path.clone()).or_default().push(id);
+        }
+    }
+    let mut out = Vec::new();
+    for (dir, files) in by_dir {
+        let base = pathenc::encode(&dir);
+        let mut proposed: Vec<ProposedStatement> = Vec::new();
+        let mut evidence = Vec::new();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for m in &files {
+            let mc = &ctx.current[m];
+            let Some(of_m) = mc.blob.and_then(|b| manifests.get(&b)) else { continue };
+            if !of_m.iter().any(|x| x.2 == 1) {
+                continue;
+            }
+            let m_name = pathenc::file_name(&mc.path);
+            let Some(stem) = without_extension(m_name) else { continue };
+            let described: Vec<&i64> = files
+                .iter()
+                .filter(|f| {
+                    let fc = &ctx.current[*f];
+                    *f != m
+                        && !fc.blob.is_some_and(|b| manifests.contains_key(&b))
+                        && describes(stem, pathenc::file_name(&fc.path))
+                })
+                .collect();
+            let [f] = described.as_slice() else { continue };
+            let fc = &ctx.current[*f];
+            let f_blob = fc.blob.expect("a verified file has a Blob");
+            if !links::resolves(conn, epoch, &fc.path)? {
+                continue;
+            }
+            let path = pathenc::encode(pathenc::file_name(&fc.path));
+            for (row, public, records, label) in of_m {
+                if *records != 1 || linked.contains(&(*row, f_blob)) || !seen.insert((public.clone(), path.clone())) {
+                    continue;
+                }
+                let sidecar = pathenc::encode(m_name);
+                evidence.push(Evidence {
+                    path: pathenc::encode(&fc.path),
+                    detail: format!("described by {sidecar} beside it, a manifest of one record ({label}), {public}"),
+                });
+                proposed.push(ProposedStatement {
+                    manifest: public.clone(),
+                    base: base.clone(),
+                    sidecar,
+                    path: path.clone(),
+                    blob: ctx.blob(Some(f_blob)),
+                });
+            }
+        }
+        if proposed.is_empty() {
+            continue;
+        }
+        let at = if base.is_empty() { "the root directory".to_string() } else { format!("/{base}") };
+        out.push(make(
+            "sidecar-links",
+            priority::SIDECAR_LINKS,
+            format!(
+                "Link {} in {at} to the {} {} describe{}",
+                plural(proposed.len(), "sidecar", "sidecars"),
+                if proposed.len() == 1 { "file" } else { "files" },
+                if proposed.len() == 1 { "it" } else { "they" },
+                if proposed.len() == 1 { "s" } else { "" },
+            ),
+            &format!(
+                "In {at}, each of these verified files is a manifest of one record whose name extends the name of exactly one other verified file there, as x.json, x.info.json, and x.mp4.json each extend x.mp4, and no current statement about the manifest links that file."
+            ),
+            "A name is a convention, not proof: a sidecar may describe something else. Each statement links the file to the manifest as a whole; it can be withdrawn, and stays in history.",
+            "Records which file each sidecar describes, so that the file's views show its manifest and the record.",
+            Action::LinkStatements { statements: proposed },
+            evidence,
+            ctx.seq,
+        ));
+    }
+    out.truncate(100);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1389,6 +1623,24 @@ mod tests {
         assert_eq!(sequence_key("12.pdf"), None);
         assert_eq!(sequence_key("IMG_1234.JPG"), None);
         assert_eq!(sequence_key("file042.txt"), None);
+    }
+
+    #[test]
+    fn a_sidecar_describes_the_file_whose_name_its_name_extends() {
+        let d = |m: &str, f: &str| describes(without_extension(m.as_bytes()).unwrap(), f.as_bytes());
+        assert!(d("x.json", "x.mp4"));
+        assert!(d("x.info.json", "x.mp4"));
+        assert!(d("x.mp4.json", "x.mp4"));
+        assert!(d("x.json", "x"));
+        assert!(d("a.b.c.json", "a.b.mkv"));
+        assert!(!d("x.json", "xy.mp4"));
+        assert!(!d("xy.json", "x.mp4"));
+        assert!(!d("x.json", "X.mp4"), "bytes, case and all");
+        assert!(!d("x.json", "x.info.json"));
+        assert!(!d("x.info.json", "x.mp4.json"));
+        assert!(!d("x.json", ".mp4"));
+        assert_eq!(without_extension(b"README"), None);
+        assert_eq!(without_extension(b".json"), None, "a leading dot starts no extension");
     }
 
     #[test]
