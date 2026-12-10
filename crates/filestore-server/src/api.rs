@@ -423,10 +423,13 @@ async fn accept_suggestion(State(h): State<Handle>, ApiPath(id): ApiPath<String>
         .call(move |w| {
             let payload = json!({"suggestion": id});
             let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "accept_suggestion", &payload, |cat| {
-                advise::accept_scan(cat, &id)
+                advise::accept(cat, &id)
             })?;
             if fresh {
-                w.enqueue_scan(v["id"].as_i64().unwrap_or_default());
+                // A scan to run, or link statements recorded.
+                if let Some(scan) = v["id"].as_i64() {
+                    w.enqueue_scan(scan);
+                }
                 w.changed();
             }
             Ok(v)

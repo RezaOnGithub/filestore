@@ -118,7 +118,7 @@ first failing lines as data, and `failures_total`.
 | 401 | No valid [token](#authentication). |
 | 404 | No such route, or the route exists but the object it names does not (`not found: <id>`). |
 | 405 | The route exists but not with this method. The `Allow` header lists the methods it takes. |
-| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered, a name that is taken, a converter's name and version registered with another script, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
+| 409 | The request conflicts with the catalog: a reused `request_id` with another payload, a suggestion that is no longer offered or whose statements no longer resolve, a name that is taken, a converter's name and version registered with another script, a root identity with nothing to adopt, a thumbnail override to a Blob without a thumbnail, a check of a bundle that is no longer current, the withdrawal of a superseded statement. Also a request whose work panicked inside the server: the message is `the worker dropped the request`, and the server carries on with the next request. |
 | 413 | The body is larger than 2 MiB, 8 MiB for a converter, or 64 MiB for a link statement. |
 | 415 | A route that takes a body got no `Content-Type` or one that is not JSON (JSON Lines for `POST /api/link-statements`). |
 | 500 | A database or I/O failure inside the server. |
@@ -646,8 +646,10 @@ the file's content result stands.
 `possible-moves`, `thumbnail-backfill` (a `verify` that names the
 `thumbnail` extractor), `bundle-checks` (a `check` or `verify` that
 names a bundle; these all propose scans), `lineage-successor`,
-`name-sequence` (propose semantic changes). IMPLEMENTATION.md 1.11
-describes each.
+`name-sequence` (propose semantic changes), `sidecar-links` (proposes
+link statements: a sidecar manifest of one record linked to the file
+beside it whose name its name extends, as `x.json`, `x.info.json`, and
+`x.mp4.json` extend `x.mp4`). IMPLEMENTATION.md 1.11 describes each.
 
 ### Suggestion actions
 
@@ -668,6 +670,13 @@ describes each.
   revision}`: add `revision` (`{blob, label, path}`) to Lineage `lineage`
   with parent revision `parent`. Accept it with
   `POST /api/lineages/{lineage}/revisions` and `suggestion` set.
+* `link_statements`: `{type, statements}`, each
+  `{manifest, base, sidecar, path, blob}`: a [link statement](#link-statements)
+  that names manifest `manifest`, with `base` as its base and one line,
+  `{"path": path}`, which links the file there, holding Blob `blob`, to
+  the manifest as a whole; `sidecar` is the name, in `base`, of the file
+  that holds the manifest. Accept it with
+  `POST /api/suggestions/{id}/accept`, which submits every statement.
 
 ### Assignment target kinds
 
@@ -774,7 +783,7 @@ of:
 | [`GET /api/scans/{id}`](#get-apiscansid) | One scan with diagnostics |
 | [`POST /api/scans/{id}/cancel`](#post-apiscansidcancel) | Cancel a scan |
 | [`GET /api/suggestions`](#get-apisuggestions) | Advisors' suggestions |
-| [`POST /api/suggestions/{id}/accept`](#post-apisuggestionsidaccept) | Accept a scan suggestion |
+| [`POST /api/suggestions/{id}/accept`](#post-apisuggestionsidaccept) | Accept a scan or link suggestion |
 | [`GET /api/tags`](#get-apitags) | Hierarchies and tags |
 | [`POST /api/tag-hierarchies`](#post-apitag-hierarchies) | Create a hierarchy |
 | [`POST /api/tags`](#post-apitags) | Create a tag |
@@ -1083,11 +1092,24 @@ by priority.
 Body: optional. Without a `Content-Type`, the body is ignored; with one,
 it must be JSON `{"request_id": "<id>"}` (`request_id` optional).
 
-Accepts a suggestion whose action is `scan`: queues the scan it proposes,
-with its `extractors` and `bundle`, and records the suggestion as its
-provenance, atomically. Response: `{id, public_id}` of the scan. 409 if the
-suggestion is no longer offered (the catalog changed since); 400 for a
-suggestion of another type.
+Accepts a suggestion whose action is `scan` or `link_statements`, and
+records the suggestion as the provenance of what it does, atomically:
+
+* `scan`: queues the scan it proposes, with its `extractors` and
+  `bundle`. Response: `{id, public_id}` of the scan.
+* `link_statements`: submits each statement it proposes, as
+  [`POST /api/link-statements`](#post-apilink-statements) would, with
+  the advisor as the submitter: `{"name": "sidecar-links", "version":
+  "<advisor_version>", "configuration": "…"}`. Response:
+  `{"statements": [...]}`, each as an accepted statement there. Each
+  statement's `submit_link_statement` operation names the advisor in the
+  [history](#get-apihistory).
+
+409 if the suggestion is no longer offered (the catalog changed since),
+and for `link_statements` if a line no longer resolves: nothing is then
+recorded, and the message gives each failing statement with its
+[reasons](#statement-failure-reasons). 400 for a suggestion of another
+type.
 
 ### Tags
 

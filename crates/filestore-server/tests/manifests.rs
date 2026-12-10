@@ -425,3 +425,43 @@ fn cancelling_a_scan_or_stopping_the_server_stops_a_running_converter() {
     assert!(took.is_some_and(|t| t < std::time::Duration::from_secs(10)), "the server took {took:?} to stop");
     assert!(ends(pid), "the converter {pid} outlived the server");
 }
+
+#[test]
+fn a_sidecar_suggestion_is_accepted_through_the_api() {
+    let s = scratch();
+    std::fs::write(s.root.join("docs/a.json"), "{\"title\": \"Alpha\"}").unwrap();
+    let srv = Server::start(&s);
+    scan(
+        &srv,
+        json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}, {"path": "docs/a.json", "kind": "file", "manifests": [{"extractor": "json"}]}]}),
+    );
+    let mid = srv.get_json(&format!("/api/manifests?path={}", q("docs/a.json")))[0]["id"].clone();
+    let blob = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")))["current"]["blob"].clone();
+    let all = srv.get_json("/api/suggestions");
+    let sug = all.as_array().unwrap().iter().find(|x| x["advisor"] == "sidecar-links").unwrap_or_else(|| panic!("{all}")).clone();
+    assert_eq!(
+        sug["action"],
+        json!({"type": "link_statements", "statements": [{"manifest": mid, "base": "docs", "sidecar": "a.json", "path": "a.txt", "blob": blob}]})
+    );
+    assert_eq!((&sug["priority"], &sug["evidence"][0]["path"]), (&json!(6), &json!("docs/a.txt")));
+    let id = sug["id"].as_str().unwrap();
+    let r = srv.authed("POST", &format!("/api/suggestions/{id}/accept")).json(&json!({"request_id": "sidecar-1"})).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let accepted = r.json();
+    let stmt = accepted["statements"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(accepted["statements"].as_array().unwrap().len(), 1);
+    assert_eq!((&accepted["statements"][0]["bundle"], &accepted["statements"][0]["links"]), (&json!(false), &json!(1)));
+    // A retry returns the recorded result; the statement is there once.
+    let again = srv.authed("POST", &format!("/api/suggestions/{id}/accept")).json(&json!({"request_id": "sidecar-1"})).send();
+    assert_eq!(again.json(), accepted);
+    let listed = srv.get_json(&format!("/api/link-statements?manifest={}", mid.as_str().unwrap()));
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["submitter"]["name"], "sidecar-links");
+    let a = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")));
+    assert_eq!((&a["links"][0]["statement"], &a["links"][0]["record"], &a["links"][0]["value"]), (&json!(stmt), &Value::Null, &Value::Null));
+    assert_eq!(srv.get_json("/api/history")[0]["advisor"], "sidecar-links");
+    // Converged: not offered again, and accepting it again is 409.
+    assert!(srv.get_json("/api/suggestions").as_array().unwrap().iter().all(|x| x["advisor"] != "sidecar-links"));
+    let msg = srv.authed("POST", &format!("/api/suggestions/{id}/accept")).send().assert_error(StatusCode::CONFLICT);
+    assert!(msg.contains("no longer offered"), "{msg}");
+}
