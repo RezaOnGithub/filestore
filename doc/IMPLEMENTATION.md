@@ -1250,7 +1250,10 @@ field was added.
   the catalog and will not be part of the bundle (if they appear later,
   a check reports them as added); the dialog offers a Verify when one
   could list it (its last listing did not fail) and declares without
-  them through a button that says so. Otherwise it submits a statement
+  them through a button that says so. When current bundles are declared
+  at the directory, it names them; with exactly one, it offers to
+  replace it (checked by default), which sends `replaces`, and otherwise
+  says that it declares alongside. Otherwise it submits a statement
   with
   `bundle: true`, the directory as `base`, and one `path` line per file,
   as a `Blob` built from one part per line. The UI names itself as the

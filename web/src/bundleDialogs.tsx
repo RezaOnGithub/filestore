@@ -7,7 +7,7 @@ import { ApiError, api } from "./api";
 import { useApi, useApp } from "./state";
 import type { StatementFailure, TreeNode } from "./types";
 import { FAILURE_REASON, displayPath, plural, shortId } from "./util";
-import { ErrorBox, Loading, Modal } from "./widgets";
+import { Ago, ErrorBox, Loading, Modal, StatementLink } from "./widgets";
 
 /**
  * How the UI identifies itself as the submitter of the statements it makes
@@ -34,6 +34,11 @@ const SHOWN = 300;
 export function DeclareBundleDialog({ path, onClose }: { path: string; onClose(): void }) {
   const { runScan, toast, go, pollNow } = useApp();
   const files = useApi(() => api.files(path), [path]);
+  // Current bundles declared at this directory: one can be replaced.
+  const statements = useApi(() => api.statements(false), []);
+  const here = statements.data?.filter((s) => s.bundle && s.base === path) ?? [];
+  const [replace, setReplace] = useState(true);
+  const replaces = here.length === 1 && replace ? here[0].id : undefined;
   const [rejected, setRejected] = useState<{ failures: StatementFailure[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -58,10 +63,14 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
     setError(null);
     try {
       const r = await api.submitStatement(
-        { filestore_links: 1, submitter: SUBMITTER, base: path, bundle: true },
+        { filestore_links: 1, submitter: SUBMITTER, base: path, bundle: true, ...(replaces ? { replaces } : {}) },
         d.files.map((f) => ({ path: f.path })),
       );
-      toast(`Declared bundle ${shortId(r.id)} of ${plural(r.links, "file")} at ${displayPath(path)}`);
+      toast(
+        r.replaces
+          ? `Declared bundle ${shortId(r.id)} of ${plural(r.links, "file")} at ${displayPath(path)}, replacing ${shortId(r.replaces)}`
+          : `Declared bundle ${shortId(r.id)} of ${plural(r.links, "file")} at ${displayPath(path)}`,
+      );
       pollNow();
       onClose();
       go({ tab: "bundles", bundle: r.id });
@@ -156,6 +165,22 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
             <p className="muted small">
               {plural(boundaries.length, "directory", "directories")} on another filesystem {boundaries.length === 1 ? "is" : "are"} not entered; the bundle cannot hold their files:{" "}
               {boundaries.map((x) => x.path).join(", ")}.
+            </p>
+          )}
+          {here.length === 1 && (
+            <div className="note">
+              <p>
+                A current bundle is declared here already: <StatementLink id={here[0].id} />, {plural(here[0].links, "file")}, by {here[0].submitter.name}, declared <Ago ms={here[0].created_at} />.
+              </p>
+              <label>
+                <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace it: the new bundle supersedes it, which stays in history
+              </label>
+              {!replace && <p className="small">The new bundle is declared alongside it: both stay current.</p>}
+            </div>
+          )}
+          {here.length > 1 && (
+            <p className="note">
+              {here.length} current bundles are declared here already ({here.map((s) => shortId(s.id)).join(", ")}). This declares another alongside them.
             </p>
           )}
           {d.others > 0 && <p className="muted small">{plural(d.others, "entry", "entries")} below that {d.others === 1 ? "is" : "are"} not a regular file (symlinks, special files) will not be part of it.</p>}
