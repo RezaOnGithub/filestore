@@ -1230,8 +1230,10 @@ below are where they left room.
   content of the current file at a path, verified or plausible),
   `manifest::detail`, and `manifest::records`: pages of at most 1,000 by
   ordinal, filtered by a JSON path that must exist (a JSON `null`
-  counts), optionally equal to a JSON value of the same type, and by a
-  substring of the record's minified text. Blob detail and the location
+  counts), optionally equal to a JSON value of the same type (integers
+  compared as their text, so exactly at any size, where SQLite's own
+  comparison would take integers beyond 64 bits as floating point; reals
+  as floating point), and by a substring of the record's minified text. Blob detail and the location
   view list their content's manifests. Records are not indexed by path;
   a filter reads every record of the manifest.
 * **Privacy.** A manifest's records are a copy of the file, checksums it

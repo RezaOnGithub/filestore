@@ -470,3 +470,22 @@ fn nothing_is_added_to_the_manifests_of_a_closed_scan() {
     assert!(err.to_string().contains("scan is not running"), "{err}");
     assert_eq!(e.count(&format!("SELECT count(*) FROM manifest_records WHERE manifest_id = {manifest}")), 1);
 }
+
+#[test]
+fn equals_compares_integers_exactly_whatever_their_size() {
+    let e = env();
+    e.write(
+        "n.jsonl",
+        b"{\"n\": 123456789012345678901234567890}\n{\"n\": 123456789012345678901234567891}\n{\"n\": 5}\n{\"n\": 1.50}\n{\"n\": -0}\n",
+    );
+    e.verify(vec![file_as("n.jsonl", vec![builtin("jsonl")])]);
+    let id = manifest::list(&e.cat.conn, None, None).unwrap()[0].id.clone();
+    let equal = |v: &str| ordinals(&e, &id, query(Some("$.n"), Some(v), None)).0;
+    assert_eq!(equal("123456789012345678901234567890"), [0]);
+    assert_eq!(equal("123456789012345678901234567891"), [1]);
+    assert_eq!(equal("123456789012345678901234567892"), Vec::<i64>::new());
+    assert_eq!(equal(" 5 "), [2]);
+    assert_eq!(equal("5.0"), Vec::<i64>::new(), "a real is no integer");
+    assert_eq!(equal("1.5"), [3], "reals compare as numbers");
+    assert_eq!(equal("-0"), [4]);
+}

@@ -1327,9 +1327,11 @@ Query, all optional: `offset` (records to skip, default 0), `limit`
   included;
 * `equals` (only with `path`): a JSON value that the element must equal:
   of the same JSON type, integers and reals counting as different, as do
-  `true` and `1`, and with the same value, strings compared after
-  unescaping, arrays and objects as their minified text. A string needs
-  its quotes: `equals="crab.mp4"`, URL-encoded;
+  `true` and `1`, and with the same value: integers exactly, however
+  large (`-0` only equals `-0`), reals as 64-bit floating point (`1.5`
+  equals `1.50`), strings after unescaping, arrays and objects as their
+  minified text. A string needs its quotes: `equals="crab.mp4"`,
+  URL-encoded;
 * `contains`: text that the record's minified JSON must contain, case
   and all.
 

@@ -687,7 +687,9 @@ pub struct RecordQuery {
     pub path: Option<String>,
     /// A JSON value the element at `path` must equal: the same JSON type
     /// (integers and reals differ, as do `true` and `1`) and the same
-    /// value, strings compared after unescaping, arrays and objects as
+    /// value: integers exactly, as their text (a JSON integer has one way
+    /// to be written, but for `-0`), whatever their size; reals as 64-bit
+    /// floating point; strings after unescaping; arrays and objects as
     /// their minified text.
     pub equals: Option<String>,
     /// Text the record's minified JSON must contain, case and all.
@@ -737,7 +739,9 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
     let (row, _) = find(conn, id)?;
     let cond = "manifest_id = ?1
         AND (?2 IS NULL OR json_type(data, ?2) IS NOT NULL)
-        AND (?3 IS NULL OR (json_type(data, ?2) IS json_type(?3) AND (data ->> ?2) IS (?3 ->> '$')))
+        AND (?3 IS NULL OR (json_type(data, ?2) IS json_type(?3) AND
+             CASE json_type(?3) WHEN 'integer' THEN (data -> ?2) = json(?3)
+                                ELSE (data ->> ?2) IS (?3 ->> '$') END))
         AND (?4 IS NULL OR instr(json(data), ?4) > 0)";
     let filter = params![row, q.path, q.equals, contains];
     let total: i64 = conn.query_row(&format!("SELECT count(*) FROM manifest_records WHERE {cond}"), filter, |r| r.get(0))?;
