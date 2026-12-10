@@ -760,6 +760,84 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
     })
 }
 
+// ----- what links name ---------------------------------------------------------
+
+/// The JSON text of a value a link names, inlined in views, at most.
+pub const VALUE_LIMIT: usize = 4096;
+
+/// What one path names in a record.
+#[derive(Debug)]
+pub struct Named {
+    /// The path names an element of the record, a JSON `null` included.
+    pub exists: bool,
+    /// Its JSON text, when asked for and at most `VALUE_LIMIT` bytes.
+    pub value: Option<Box<RawValue>>,
+    /// It exists, and is larger than that.
+    pub omitted: bool,
+}
+
+/// What each of `paths` (checked with `check_path`) names in record
+/// `ordinal` of manifest row `manifest`; `None` when there is no such
+/// record. One query for all of them, the record bound once: a statement
+/// can name thousands of entries of one large record, and reading the
+/// record from its table for each would copy it each time.
+pub fn lookup(conn: &Connection, manifest: i64, ordinal: i64, paths: &[&str], values: bool) -> Result<Option<Vec<Named>>> {
+    let record: Option<Vec<u8>> = conn
+        .prepare_cached("SELECT data FROM manifest_records WHERE manifest_id = ?1 AND ordinal = ?2")?
+        .query_row(params![manifest, ordinal], |r| r.get(0))
+        .optional()?;
+    let Some(record) = record else { return Ok(None) };
+    // A container whose stored form is this large is not rendered at all:
+    // its text would be larger than the limit anyway.
+    let guard = 2 * VALUE_LIMIT as i64;
+    let mut stmt = conn.prepare_cached(
+        "SELECT e.key, json_type(?1, e.value) IS NOT NULL,
+                CASE WHEN NOT ?3 OR json_type(?1, e.value) IS NULL THEN NULL
+                     WHEN json_type(?1, e.value) IN ('object', 'array') AND length(jsonb_extract(?1, e.value)) > ?4
+                     THEN NULL
+                     ELSE ?1 -> e.value END
+         FROM json_each(?2) e",
+    )?;
+    let mut out: Vec<Named> = paths.iter().map(|_| Named { exists: false, value: None, omitted: false }).collect();
+    let rows = stmt.query_map(params![record, serde_json::to_string(paths)?, values, guard], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<String>>(2)?))
+    })?;
+    for row in rows {
+        let (i, exists, text) = row?;
+        let named = &mut out[i as usize];
+        named.exists = exists;
+        if values && exists {
+            match text.filter(|t| t.len() <= VALUE_LIMIT) {
+                Some(t) => named.value = Some(RawValue::from_string(t)?),
+                None => named.omitted = true,
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// What a link names: `(manifest row, record ordinal, entry)`.
+pub type Key<'a> = (i64, i64, Option<&'a str>);
+
+/// The value each link names: its entry, or without one its record; in
+/// the order given.
+pub fn values(conn: &Connection, links: &[Key]) -> Result<Vec<Named>> {
+    let mut out: Vec<Named> = links.iter().map(|_| Named { exists: false, value: None, omitted: false }).collect();
+    let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, (m, r, _)) in links.iter().enumerate() {
+        groups.entry((*m, *r)).or_default().push(i);
+    }
+    for ((m, r), idx) in groups {
+        let paths: Vec<&str> = idx.iter().map(|&i| links[i].2.unwrap_or("$")).collect();
+        if let Some(found) = lookup(conn, m, r, &paths, true)? {
+            for (i, named) in idx.into_iter().zip(found) {
+                out[i] = named;
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

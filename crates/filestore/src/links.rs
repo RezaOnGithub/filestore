@@ -11,18 +11,20 @@
 //! user can withdraw one; a correction is a new statement that `replaces`
 //! the earlier one in the same atomic section.
 //!
-//! Manifests do not exist yet (PLANS.md step 3), so a statement that names
-//! one is rejected as naming an unknown manifest, and only bundles without
-//! a manifest can be accepted.
+//! A statement may name a manifest (§12.1), and then its lines may point at
+//! a record of it and an entry inside the record; a named entry must
+//! resolve in the actual record. The manifest's own Blob is not linked to
+//! anything by that: only lines link.
 
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::ids::{new_public_id, now_ms};
-use crate::{Error, Result, pathenc, semantic};
+use crate::{Error, Result, manifest, pathenc, semantic};
 
 /// The format version a header's `filestore_links` must give.
 pub const FORMAT_VERSION: u64 = 1;
@@ -45,8 +47,9 @@ pub struct Submitter {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub line: usize,
-    /// `invalid`, `unknown_manifest`, `unknown_blob`, `unknown_statement`,
-    /// `not_current`, or one of the path-resolution reasons of §12.2:
+    /// `invalid`, `unknown_manifest`, `unknown_record`, `entry_unresolved`,
+    /// `unknown_blob`, `unknown_statement`, `not_current`, or one of the
+    /// path-resolution reasons of §12.2:
     /// `location_unknown`, `occurrence_unidentified`,
     /// `modified_since_verification`, `content_contradicted`,
     /// `evidence_unresolved`, `observation_too_old`.
@@ -392,9 +395,10 @@ fn parse_line(number: usize, text: &str, h: &Header, f: &mut Failures, given: &m
         }
     }
     if let Some(v) = obj.get("entry") {
-        match v.as_str() {
-            Some(e) => line.entry = Some(e.to_string()),
-            None => f.add(number, "invalid", "`entry` must be a JSON path"),
+        match v.as_str().map(|e| (e, manifest::check_path(e))) {
+            Some((e, Ok(()))) => line.entry = Some(e.to_string()),
+            Some((_, Err(m))) => f.add(number, "invalid", format!("`entry`: {m}")),
+            None => f.add(number, "invalid", "`entry` must be a SQLite JSON path, such as \"$.files[0]\""),
         }
     }
     if let Some(v) = obj.get("role") {
@@ -570,8 +574,15 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
     }
 
     // The header's references.
+    let mut manifest: Option<(i64, i64)> = None;
     if let Some(m) = &h.manifest {
-        f.add(1, "unknown_manifest", format!("no manifest {m} exists (manifests are not implemented yet)"));
+        let row: Option<(i64, i64)> = tx
+            .query_row("SELECT id, record_count FROM manifests WHERE public_id = ?1", [m], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        match row {
+            Some(found) => manifest = Some(found),
+            None => f.add(1, "unknown_manifest", format!("no manifest {m} exists")),
+        }
     }
     let mut replaces: Option<i64> = None;
     if let Some(r) = &h.replaces {
@@ -640,6 +651,10 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
             }
         }
         parsed.retain(|l| !nested.contains(&l.number));
+    }
+    // Records and entries, in the manifest as it is.
+    if let Some((manifest_row, records)) = manifest {
+        check_entries(&tx, manifest_row, records, &parsed, &mut f)?;
     }
     let unresolved_paths: Vec<usize> = parsed.iter().filter(|l| l.blob.is_none()).map(|l| l.number).collect();
     if h.bundle && h.base.is_none() && h.base_valid && !unresolved_paths.is_empty() {
@@ -747,7 +762,7 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
         "INSERT INTO link_statements (public_id, manifest_id, semantic_op_id, submitter_name, submitter_version,
                                       submitter_configuration, is_bundle, base, observed_since, evaluated_seq,
                                       replaces_statement_id, created_at)
-         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?12, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             public,
             op_row,
@@ -759,7 +774,8 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
             h.observed_since,
             evaluated_seq,
             replaces,
-            now_ms()
+            now_ms(),
+            manifest.map(|m| m.0)
         ],
     )?;
     let statement = tx.last_insert_rowid();
@@ -790,6 +806,52 @@ pub fn submit(conn: &Connection, text: &str) -> Result<Submission> {
         evaluated_seq,
         replaces: replaces_public,
     }))
+}
+
+/// §12.2's rules for `record` and `entry` in the statement's manifest, row
+/// `manifest` with `records` records: a named record exists; `entry`
+/// without `record` is in the only record; a named entry resolves in the
+/// actual record, which it does when the path names an element of it, a
+/// JSON `null` included (SQLite's `json_type` is not NULL).
+fn check_entries(conn: &Connection, manifest: i64, records: i64, lines: &[Line], f: &mut Failures) -> Result<()> {
+    let mut entries: HashMap<i64, Vec<(usize, &str)>> = HashMap::new();
+    for line in lines {
+        let record = match (line.record, &line.entry) {
+            (Some(r), _) if r >= records => {
+                let have = if records == 1 { "1 record".into() } else { format!("{records} records") };
+                f.add(line.number, "unknown_record", format!("the manifest has {have}, numbered from 0; record {r} does not exist"));
+                continue;
+            }
+            (Some(r), _) => r,
+            (None, Some(_)) if records == 1 => 0,
+            (None, Some(_)) if records == 0 => {
+                f.add(line.number, "unknown_record", "the manifest has no records, so `entry` names nothing");
+                continue;
+            }
+            (None, Some(_)) => {
+                f.add(
+                    line.number,
+                    "invalid",
+                    format!("`entry` without `record` names an entry of a manifest's only record; this one has {records}"),
+                );
+                continue;
+            }
+            (None, None) => continue,
+        };
+        if let Some(e) = &line.entry {
+            entries.entry(record).or_default().push((line.number, e));
+        }
+    }
+    for (record, wanted) in entries {
+        let paths: Vec<&str> = wanted.iter().map(|w| w.1).collect();
+        let found = manifest::lookup(conn, manifest, record, &paths, false)?.unwrap_or_default();
+        for ((number, entry), named) in wanted.iter().zip(found) {
+            if !named.exists {
+                f.add(*number, "entry_unresolved", format!("{entry} names nothing in record {record}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Withdraw a current statement (§12.2, "Corrections"): its links stop
@@ -867,6 +929,11 @@ pub struct LineView {
     pub role: Option<String>,
     pub record: Option<i64>,
     pub entry: Option<String>,
+    /// The JSON value the line names in the manifest: its entry, or
+    /// without one its record; null when it names neither, or when the
+    /// value is larger than `manifest::VALUE_LIMIT` (`value_omitted`).
+    pub value: Option<Box<RawValue>>,
+    pub value_omitted: bool,
     /// For a line resolved from a path: the scan of the read that verified
     /// its Blob, and of the observation that showed the file unchanged.
     pub verified_in_scan: Option<i64>,
@@ -888,9 +955,10 @@ const STATEMENT_SELECT: &str = "SELECT s.id, s.public_id, s.is_bundle, s.submitt
         s.submitter_configuration, s.base, s.observed_since, s.evaluated_seq, p.public_id,
         (SELECT n.public_id FROM link_statements n WHERE n.replaces_statement_id = s.id),
         s.created_at, s.withdrawn_at, (SELECT count(*) FROM manifest_links k WHERE k.statement_id = s.id),
-        o.public_id
+        o.public_id, m.public_id
     FROM link_statements s JOIN semantic_ops o ON o.id = s.semantic_op_id
-    LEFT JOIN link_statements p ON p.id = s.replaces_statement_id";
+    LEFT JOIN link_statements p ON p.id = s.replaces_statement_id
+    LEFT JOIN manifests m ON m.id = s.manifest_id";
 
 fn statement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StatementView)> {
     let replaced_by: Option<String> = r.get(10)?;
@@ -905,7 +973,7 @@ fn statement_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StatementView)> {
         StatementView {
             id: r.get(1)?,
             bundle: r.get(2)?,
-            manifest: None,
+            manifest: r.get(15)?,
             submitter: Submitter {
                 name: r.get(3)?,
                 version: r.get(4)?,
@@ -969,12 +1037,27 @@ pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
                 role: r.get(3)?,
                 record: r.get(4)?,
                 entry: r.get(5)?,
+                value: None,
+                value_omitted: false,
                 verified_in_scan: r.get(6)?,
                 observed_in_scan: r.get(7)?,
                 files: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let manifest: Option<i64> = conn.query_row("SELECT manifest_id FROM link_statements WHERE id = ?1", [row], |r| r.get(0))?;
+    if let Some(m) = manifest {
+        let (at, keys): (Vec<usize>, Vec<manifest::Key>) = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.record.is_some() || l.entry.is_some())
+            .map(|(i, l)| (i, (m, l.record.unwrap_or(0), l.entry.as_deref())))
+            .unzip();
+        let found = manifest::values(conn, &keys)?;
+        for (i, v) in at.into_iter().zip(found) {
+            (lines[i].value, lines[i].value_omitted) = (v.value, v.omitted);
+        }
+    }
     statement.checks = crate::bundles::latest_checks(conn, row)?;
     // The files that hold each line's Blob where the bundle occurs: at the
     // line's path under its declared base and every base it was checked at,
@@ -1025,12 +1108,19 @@ pub struct LinkView {
     pub role: Option<String>,
     pub record: Option<i64>,
     pub entry: Option<String>,
+    /// The JSON value the link names in the manifest: its entry, or
+    /// without one its record; null when it names neither, or when the
+    /// value is larger than `manifest::VALUE_LIMIT` (`value_omitted`).
+    pub value: Option<Box<RawValue>>,
+    pub value_omitted: bool,
 }
 
 /// A link and what locates it: its statement's row ID, `base`, and the
 /// link's relative path.
 struct Placed {
     statement: i64,
+    /// Its statement's manifest's row.
+    manifest: Option<i64>,
     base: Option<Vec<u8>>,
     path: Option<Vec<u8>>,
     view: LinkView,
@@ -1039,8 +1129,9 @@ struct Placed {
 fn current_links(conn: &Connection, blob: i64) -> Result<Vec<Placed>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT s.public_id, s.is_bundle, s.submitter_name, s.submitter_version, s.submitter_configuration, s.base,
-                k.ordinal, k.relative_path, k.role, k.record_ordinal, k.entry_path, s.id
+                k.ordinal, k.relative_path, k.role, k.record_ordinal, k.entry_path, s.id, s.manifest_id, m.public_id
          FROM manifest_links k JOIN link_statements s ON s.id = k.statement_id
+         LEFT JOIN manifests m ON m.id = s.manifest_id
          WHERE k.blob_id = ?1 AND {CURRENT} ORDER BY s.id, k.ordinal"
     ))?;
     let rows = stmt.query_map([blob], |r| {
@@ -1048,10 +1139,11 @@ fn current_links(conn: &Connection, blob: i64) -> Result<Vec<Placed>> {
         let path: Option<Vec<u8>> = r.get(7)?;
         Ok(Placed {
             statement: r.get(11)?,
+            manifest: r.get(12)?,
             view: LinkView {
                 statement: r.get(0)?,
                 bundle: r.get(1)?,
-                manifest: None,
+                manifest: r.get(13)?,
                 submitter: Submitter {
                     name: r.get(2)?,
                     version: r.get(3)?,
@@ -1063,12 +1155,29 @@ fn current_links(conn: &Connection, blob: i64) -> Result<Vec<Placed>> {
                 role: r.get(8)?,
                 record: r.get(9)?,
                 entry: r.get(10)?,
+                value: None,
+                value_omitted: false,
             },
             base,
             path,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut placed: Vec<Placed> = rows.collect::<rusqlite::Result<_>>()?;
+    // What each names in its manifest, one query per record.
+    let (at, keys): (Vec<usize>, Vec<manifest::Key>) = placed
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let v = &p.view;
+            let m = p.manifest.filter(|_| v.record.is_some() || v.entry.is_some())?;
+            Some((i, (m, v.record.unwrap_or(0), v.entry.as_deref())))
+        })
+        .unzip();
+    let found = manifest::values(conn, &keys)?;
+    for (i, v) in at.into_iter().zip(found) {
+        (placed[i].view.value, placed[i].view.value_omitted) = (v.value, v.omitted);
+    }
+    Ok(placed)
 }
 
 /// Every current link of a Blob (a row ID), by statement and line.

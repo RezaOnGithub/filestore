@@ -205,7 +205,7 @@ fn every_rule_of_the_format_is_enforced() {
     header_failure(format!("{plain}\n{}", line(json!({"blob": ba}))), "must name a `manifest`");
     let f = header_failure(format!("{}\n{}", h(json!({"bundle": false})), line(json!({"blob": ba}))), "must name");
     assert_eq!(f.reason, "invalid");
-    // ... and no manifest exists yet, so one that is named is unknown.
+    // ... and a manifest that is named must exist.
     let f = header_failure(format!("{}\n{}", h(json!({"manifest": "man_x"})), a()), "man_x");
     assert_eq!(f.reason, "unknown_manifest");
 

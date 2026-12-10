@@ -464,7 +464,7 @@ A [link statement](#link-statements), as listed.
 | --- | --- | --- |
 | `id` | string | `stmt_…` |
 | `bundle` | boolean | It declares a bundle. |
-| `manifest` | string \| null | The manifest it is about; always null until manifests exist. |
+| `manifest` | string \| null | The [manifest](#manifest) it is about; null for a bundle that names none. |
 | `submitter` | object | `{name, version, configuration}`, strings, as the header gave them. |
 | `base` | string \| null | The header's `base`. For a bundle, where it was when it was declared. |
 | `observed_since` | integer \| null | The header's `observed_since`. |
@@ -490,7 +490,9 @@ A current link of a Blob, in [Blob detail](#get-apiblobsid) and the
 | `ordinal` | integer | Its line among the statement's links, from 0 (the line after the header). |
 | `path` | string \| null | In a bundle, the file's path in the bundle; null otherwise. |
 | `role` | string \| null | The line's `role`, stored and shown, never interpreted. |
-| `record`, `entry` | integer \| null, string \| null | The manifest record and entry; always null until manifests exist. |
+| `record`, `entry` | integer \| null, string \| null | The line's `record` and `entry` in the statement's manifest, as given: `entry` without `record` is in the manifest's only record. Both null for a link to the manifest as a whole, and in a statement without a manifest. |
+| `value` | any \| null | The JSON value the link names in its manifest, so that a view can show it without asking for the record: what `entry` names, a JSON `null` included, or without `entry` the whole record. Null when the link names neither, and when the value's JSON text is longer than 4 KiB (`value_omitted`). |
+| `value_omitted` | boolean | `value` is left out because it is larger than that. |
 
 ### Bundle check
 
@@ -714,7 +716,8 @@ the full reads of a `verify` request that names them in `extractors`:
 
 Why a line of a rejected [link statement](#link-statements) failed:
 `invalid` (the format or a rule; the message says which), `unknown_blob`,
-`unknown_manifest` (any manifest, until manifests exist),
+`unknown_manifest`, `unknown_record` (the manifest has no such record),
+`entry_unresolved` (`entry` names nothing in the record),
 `unknown_statement` (`replaces` names none), `not_current` (`replaces`
 names a superseded or withdrawn statement), and the reasons a `path` line
 does not [resolve](#naming-a-file-by-path): `location_unknown`,
@@ -1256,9 +1259,11 @@ certain Blobs, that the Blobs form a bundle, or both. A **bundle**
 group of files that must not change, such as a mirrored item or a
 directory to keep frozen. It has no location of its own; it can be
 [checked](#checking-a-bundle) at any directory. A statement is a catalog
-record: it never adds a file to the tree. Manifests do not exist yet, so
-the only statements that can be accepted are bundles that name no
-manifest.
+record: it never adds a file to the tree. A statement that names a
+[manifest](#manifests) says that it describes the linked Blobs; its lines
+may point at a record of it and an entry inside the record. A statement
+that is not a bundle must name one: a sidecar, for example, one manifest
+and one or a few Blobs, with no layout.
 
 **Format.** JSON Lines: one JSON object per line, lines separated by
 `\n` (a `\r` before it is ignored, and so is one final `\n`). The first
@@ -1267,7 +1272,7 @@ line is the header:
 | Member | Required | |
 | --- | --- | --- |
 | `filestore_links` | yes | The format version, `1`. |
-| `manifest` | unless `bundle` | A manifest ID. None exists yet, so any is rejected as unknown, and a statement that is not a bundle cannot be accepted. |
+| `manifest` | unless `bundle` | A [manifest](#manifests) ID, `manifest_…`. [`GET /api/manifests`](#get-apimanifests) finds the manifests of a path or a Blob. |
 | `submitter` | yes | `{"name", "version", "configuration"}`, non-empty strings: the program that produced the statement, or the frontend that submits it for a user. |
 | `base` | no | A root-relative directory, in the [text form](#paths). Line paths are relative to it; without it they are root-relative. `""` is the root. |
 | `bundle` | no | `true` declares a bundle; `false` is the same as absent. |
@@ -1280,7 +1285,8 @@ Every later line links one Blob:
 | --- | --- |
 | `blob` | A Blob ID. Taken as stated, without consulting any evidence: the submitter is responsible for it. |
 | `path` | A relative path in the text form, at `base`. Without `blob` it is [resolved](#naming-a-file-by-path) to the Blob verified there. |
-| `record`, `entry` | A manifest record (an integer from 0) and a JSON path inside it; only when the statement names a manifest. |
+| `record` | The ordinal of a record of the manifest, an integer from 0; only when the statement names a manifest. |
+| `entry` | A SQLite JSON path inside that record, such as `$.files[0]` or `$.formats[#-1].id`; only when the statement names a manifest. |
 | `role` | A non-empty string, stored and shown, never interpreted. |
 
 The rules: unknown members and duplicate lines (equal objects) are
@@ -1292,6 +1298,19 @@ bundle cannot hold another; the later of the two lines fails, naming
 both); a line that also gives `blob` records the path as layout
 without resolving it, and `base` is required whenever a line gives no
 `blob`. A statement has at least one line after the header.
+
+With a manifest (DESIGN.md §12.2): a named `record` must exist (else
+`unknown_record`); `entry` without `record` is allowed only when the
+manifest has exactly one record, and refers to it (else `invalid`, or
+`unknown_record` for a manifest without records); a named `entry` must be
+a JSON path, checked as SQLite reads one (`$`, then steps `.key`,
+`."quoted key"`, `[N]`, `[#-N]`; else `invalid`), and must resolve in the
+actual record: name an element of it, a JSON `null` included (else
+`entry_unresolved`). A line without either links to the manifest as a
+whole. The manifest's own Blob is not linked to anything by naming it:
+only lines link, and a line may name the manifest's file like any other
+file. `replaces` may name a statement of another kind, such as a bundle
+without a manifest superseded by one that names its file list.
 
 #### Naming a file by path
 
@@ -1412,7 +1431,7 @@ unknown.
 
 | Field | Type | |
 | --- | --- | --- |
-| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan, files}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. `files` are the current files that hold the line's Blob where the bundle occurs: at the line's `path` under the statement's `base` and under every base of `checks`, but for a base whose latest check is `dismissed`, those whose content evidence is that Blob, verified or plausible (`modified` included, as in [Blobs](#get-apiblobs)); root-relative, by base. |
+| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, value, value_omitted, verified_in_scan, observed_in_scan, files}`. `path` is a bundle's path of the file (null outside a bundle); `record`, `entry`, `value`, and `value_omitted` are as in [Link](#link); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. `files` are the current files that hold the line's Blob where the bundle occurs: at the line's `path` under the statement's `base` and under every base of `checks`, but for a base whose latest check is `dismissed`, those whose content evidence is that Blob, verified or plausible (`modified` included, as in [Blobs](#get-apiblobs)); root-relative, by base. |
 
 #### `POST /api/link-statements/{id}/withdraw`
 
