@@ -13,15 +13,35 @@ export function Badge({ status, issue }: { status: Status; issue?: boolean }) {
   );
 }
 
-/** Relative time that stays current; the absolute time is in the tooltip. */
+/** What `Ago`s listen to: one timer for all of them, every 30 s. */
+const tickers = new Set<() => void>();
+let ticker: number | undefined;
+
+function onTick(f: () => void): () => void {
+  tickers.add(f);
+  if (ticker === undefined) ticker = window.setInterval(() => tickers.forEach((t) => t()), 30_000);
+  return () => {
+    tickers.delete(f);
+    if (tickers.size === 0) {
+      window.clearInterval(ticker);
+      ticker = undefined;
+    }
+  };
+}
+
+/**
+ * Relative time that stays current; the absolute time is in the tooltip.
+ * A table of thousands of rows has as many: they share one timer, and one
+ * renders again only when its text changes.
+ */
 export function Ago({ ms }: { ms: number | null | undefined }) {
-  const [, setNow] = useState(0);
+  const [text, setText] = useState(() => ago(ms));
   useEffect(() => {
-    const t = setInterval(() => setNow((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  }, []);
+    setText(ago(ms));
+    return onTick(() => setText(ago(ms)));
+  }, [ms]);
   if (ms == null) return <span className="muted">—</span>;
-  return <span title={fmtTime(ms)}>{ago(ms)}</span>;
+  return <span title={fmtTime(ms)}>{text}</span>;
 }
 
 export function BlobLink({ id, full }: { id: string | null | undefined; full?: boolean }) {

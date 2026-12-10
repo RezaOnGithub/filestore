@@ -1538,11 +1538,20 @@ field was added.
 * **Navigation state** lives in the URL hash, so reloads and back/forward
   work.
 * **Polling.** The status, polled every 1.5 s (0.4 s during a scan), is
-  a context of its own (`useStatus`), read only by the header, the busy
-  bar, and the views that show it; what other views share (`useApp`)
-  changes only when the data version, the running scan, the latest
-  publication, or the navigation does, so a poll that changed nothing
-  does not render them again. `useApi` refetches when its inputs change or when
+  a context of its own (`useStatus`), read by small components only: the
+  root path, the status area, the busy bar, the banners, the toasts, and
+  the settings page. The frame that holds the views (`Shell`) reads none
+  of it, and what the views share (`useApp`) changes only when the data
+  version, the running scan, the latest publication, or the navigation
+  does, so a poll that changed nothing renders no view, and a progress
+  poll during a scan renders the busy bar alone; a view renders again
+  when a scan starts or ends. (A first split left `Shell` reading the
+  status for the root path and the toasts, so every poll still rendered
+  the whole visible view: 1.8 s of script in 10 s idle in Browse with
+  2,100 entries, and the page frozen with 9,000; after it, 0.03 s and
+  0.7 s, the latter one minute's update of 9,000 relative times.) All
+  relative times share one timer, and one renders again only when its
+  text changes. `useApi` refetches when its inputs change or when
   `data_version` changes while no scan is running. It gives only data
   fetched for its current inputs: while the request for new inputs
   loads, a view shows that it is loading, not what it had for the

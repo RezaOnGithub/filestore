@@ -35,51 +35,28 @@ const TABS: [Tab, string][] = [
   ["settings", "Settings"],
 ];
 
+/**
+ * The frame and the view. It reads no status: what shows the status (the
+ * root, the banners, the busy bar, the toasts) is a component of its own,
+ * so that a status poll renders those and not the view, whose tables can
+ * hold thousands of rows.
+ */
 function Shell() {
-  const { nav, go, unauthorized } = useApp();
-  const { status, toasts } = useStatus();
-  const sugg = useApi(() => api.suggestions(), []);
-  const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
-  const semCount = (sugg.data?.length ?? 0) - scanCount;
-  const statements = useApi(() => api.statements(false), []);
-  const damaged = damagedBundles(statements.data).length;
+  const { nav, unauthorized } = useApp();
   if (unauthorized) return <Unauthorized />;
   return (
     <div className="app">
       <header>
         <span className="logo">Filestore</span>
-        <span className="root mono" title={`catalog: ${status?.info?.catalog ?? ""}`}>
-          {status?.info?.root ?? "…"}
-        </span>
+        <RootPath />
         <StatusArea />
       </header>
       <BusyBar />
       <RootBanner />
-      {status && status.recovered > 0 && (
-        <div className="banner info">
-          {status.recovered} scan(s) were interrupted by a previous process exit and are recorded as abandoned; their partial evidence is history only.
-        </div>
-      )}
-      <nav className="tabs">
-        {TABS.map(([t, label]) => (
-          <button key={t} className={nav.tab === t ? "tab active" : "tab"} onClick={() => go({ tab: t })}>
-            {label}
-            {t === "suggestions" && scanCount > 0 && <span className="count">{scanCount}</span>}
-            {t === "suggestions" && semCount > 0 && (
-              <span className="count sem" title="semantic proposals">
-                {semCount}
-              </span>
-            )}
-            {t === "bundles" && damaged > 0 && (
-              <span className="count damaged" title="Bundles damaged where they were last checked">
-                {damaged} damaged
-              </span>
-            )}
-          </button>
-        ))}
-      </nav>
+      <RecoveredBanner />
+      <Tabs />
       <main>
-        {status === null && <div className="banner error">Cannot reach the Filestore server.</div>}
+        <Unreachable />
         {nav.tab === "browse" && <Browse />}
         {nav.tab === "suggestions" && <Suggestions />}
         {nav.tab === "scans" && <Scans />}
@@ -91,13 +68,74 @@ function Shell() {
         {nav.tab === "history" && <History />}
         {nav.tab === "settings" && <Settings />}
       </main>
-      <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind}`}>
-            {t.text}
-          </div>
-        ))}
-      </div>
+      <Toasts />
+    </div>
+  );
+}
+
+/** The tabs, with the counts of suggestions and damaged bundles. */
+function Tabs() {
+  const { nav, go } = useApp();
+  const sugg = useApi(() => api.suggestions(), []);
+  const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
+  const semCount = (sugg.data?.length ?? 0) - scanCount;
+  const statements = useApi(() => api.statements(false), []);
+  const damaged = damagedBundles(statements.data).length;
+  return (
+    <nav className="tabs">
+      {TABS.map(([t, label]) => (
+        <button key={t} className={nav.tab === t ? "tab active" : "tab"} onClick={() => go({ tab: t })}>
+          {label}
+          {t === "suggestions" && scanCount > 0 && <span className="count">{scanCount}</span>}
+          {t === "suggestions" && semCount > 0 && (
+            <span className="count sem" title="semantic proposals">
+              {semCount}
+            </span>
+          )}
+          {t === "bundles" && damaged > 0 && (
+            <span className="count damaged" title="Bundles damaged where they were last checked">
+              {damaged} damaged
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function RootPath() {
+  const { status } = useStatus();
+  return (
+    <span className="root mono" title={`catalog: ${status?.info?.catalog ?? ""}`}>
+      {status?.info?.root ?? "…"}
+    </span>
+  );
+}
+
+function RecoveredBanner() {
+  const { status } = useStatus();
+  if (!status || status.recovered === 0) return null;
+  return (
+    <div className="banner info">
+      {status.recovered} scan(s) were interrupted by a previous process exit and are recorded as abandoned; their partial evidence is history only.
+    </div>
+  );
+}
+
+function Unreachable() {
+  const { status } = useStatus();
+  return status === null ? <div className="banner error">Cannot reach the Filestore server.</div> : null;
+}
+
+function Toasts() {
+  const { toasts } = useStatus();
+  return (
+    <div className="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.kind}`}>
+          {t.text}
+        </div>
+      ))}
     </div>
   );
 }
