@@ -394,3 +394,54 @@ fn a_bundle_check_suggestion_is_accepted_through_the_api() {
     assert_eq!(v["bundle_check"]["state"], "intact");
     assert!(!srv.get_json("/api/suggestions").as_array().unwrap().iter().any(|s| s["advisor"] == "bundle-checks"), "the check is current");
 }
+
+#[test]
+fn a_check_is_dismissed_and_restored_through_the_api() {
+    let s = scratch();
+    let srv = Server::start(&s);
+    scan(&srv, json!({"operation": "verify", "targets": [{"path": "", "kind": "dir"}]}));
+    let id = declare(&srv)["id"].as_str().unwrap().to_owned();
+    // Checked at the root by mistake: a.txt and b.txt are missing there.
+    let wrong = scan(&srv, json!({"operation": "check", "targets": [{"path": "", "kind": "dir"}], "bundle": id}));
+    assert_eq!(srv.get_json(&format!("/api/scans/{wrong}"))["bundle_check"]["state"], "damaged");
+    let post = |path: &str, body: Value| srv.authed("POST", path).json(&body).send();
+    let dismiss = format!("/api/link-statements/{id}/dismiss");
+    let undo = format!("/api/link-statements/{id}/undo-dismiss");
+
+    let r = post(&dismiss, json!({"base": "", "scan": wrong, "request_id": "d-1"}));
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let op = r.json()["op"].as_str().unwrap().to_owned();
+    assert!(op.starts_with("op_"));
+    // A retry returns the recorded result; the ID with another payload is refused.
+    assert_eq!(post(&dismiss, json!({"base": "", "scan": wrong, "request_id": "d-1"})).json(), json!({"op": op}));
+    post(&dismiss, json!({"base": "docs", "scan": wrong, "request_id": "d-1"})).assert_error(StatusCode::CONFLICT);
+    // Again with no request ID: nothing changes.
+    assert_eq!(post(&dismiss, json!({"base": "", "scan": wrong})).json(), json!({"op": null}));
+    let checks = srv.get_json(&format!("/api/link-statements/{id}"))["checks"].clone();
+    assert_eq!((checks[0]["base"].as_str(), checks[0]["dismissed"].as_bool()), (Some(""), Some(true)), "{checks}");
+    assert_eq!(srv.get_json(&format!("/api/scans/{wrong}"))["bundle_check"]["dismissed"], true);
+    assert_eq!(srv.get_json(&format!("/api/bundle-checks/{wrong}"))["state"], "damaged", "the check itself stays");
+
+    let r = post(&undo, json!({"base": "", "request_id": "u-1"}));
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.json()["op"].as_str().unwrap().starts_with("op_"));
+    assert_eq!(post(&undo, json!({"base": ""})).json(), json!({"op": null}), "nothing left to undo");
+    assert_eq!(srv.get_json(&format!("/api/link-statements/{id}"))["checks"][0]["dismissed"], false);
+    let history = srv.get_json("/api/history");
+    let kinds: Vec<&str> = history.as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["undo_bundle_check_dismissal", "dismiss_bundle_check", "submit_link_statement"]);
+    assert_eq!(history[1]["summary"], format!("Dismissed the check of bundle {id} at the root (scan #{wrong})"));
+    assert_eq!(
+        history[1]["changes"],
+        json!([{"entity": {"bundle": id, "base": ""}, "before": null, "after": {"scan": wrong}}])
+    );
+
+    // Errors, in the error shape.
+    post(&dismiss, json!({"base": "", "scan": wrong + 1})).assert_error(StatusCode::CONFLICT);
+    post(&dismiss, json!({"base": "docs", "scan": wrong})).assert_error(StatusCode::NOT_FOUND);
+    post("/api/link-statements/stmt_nope/dismiss", json!({"base": "", "scan": wrong})).assert_error(StatusCode::NOT_FOUND);
+    post(&dismiss, json!({"base": ""})).assert_error(StatusCode::BAD_REQUEST);
+    post(&dismiss, json!({"base": "../x", "scan": wrong})).assert_error(StatusCode::BAD_REQUEST);
+    srv.request("POST", &dismiss).json(&json!({"base": "", "scan": wrong})).send().assert_error(StatusCode::UNAUTHORIZED);
+    srv.authed("GET", &undo).send().assert_error(StatusCode::METHOD_NOT_ALLOWED);
+}

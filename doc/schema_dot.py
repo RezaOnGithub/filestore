@@ -59,6 +59,7 @@ GROUPS = [
         ("thumbnail_overrides", "one per Blob · whose thumbnail is shown instead"),
         ("link_statements", "accepted statements · immutable but withdrawn_at · superseded at most once"),
         ("manifest_links", "one link per line · immutable · relative_path = a bundle's layout"),
+        ("bundle_dismissals", "one per bundle and base · names the check not to show · undo deletes"),
     ]),
 ]
 

@@ -24,7 +24,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::report::{self, Expected, ReportCounts};
 use crate::scan::{Operation, Target, TargetKind};
@@ -147,6 +147,9 @@ pub struct CheckSummary {
     /// changed what the catalog holds about one of the bundle's paths under
     /// the base, so the check may be out of date (`newer_evidence`).
     pub newer_evidence: bool,
+    /// A user dismissed this check: views do not show the bundle at the
+    /// base while it is the latest there (`dismiss_check`).
+    pub dismissed: bool,
 }
 
 /// A check with its report.
@@ -188,6 +191,7 @@ fn check_row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
                 state: r.get(5)?,
                 counts,
                 newer_evidence: false,
+                dismissed: false,
             },
             report: Value::Null,
         },
@@ -293,7 +297,114 @@ pub(crate) fn unresolved_paths(conn: &Connection, scan_id: i64) -> Result<Vec<(S
 fn complete(conn: &Connection, s: Stored) -> Result<CheckDetail> {
     let mut d = s.detail;
     d.summary.newer_evidence = newer_evidence(conn, s.statement, &s.base, d.summary.publication_seq)?;
+    d.summary.dismissed = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM bundle_dismissals WHERE statement_id = ?1 AND base = ?2 AND scan_id = ?3)",
+        )?
+        .query_row(params![s.statement, s.base, d.summary.scan], |r| r.get(0))?;
     Ok(d)
+}
+
+// ----- dismissals ----------------------------------------------------------
+
+/// The base in words, for a summary.
+fn shown(base: &[u8]) -> String {
+    if base.is_empty() { "the root".into() } else { pathenc::encode(base) }
+}
+
+/// Dismiss bundle `id`'s check at `base` (the text form), which must be
+/// its latest there and be scan `scan`'s: while it is the latest check
+/// there, views do not show the bundle at the base (it is not damaged
+/// there, nor marked, nor proposed). A semantic operation,
+/// `dismiss_bundle_check`; the check itself is untouched, and a later check
+/// at the base is not covered. Returns the operation, or `None` when that
+/// check was dismissed already.
+pub fn dismiss_check(conn: &Connection, id: &str, base: &str, scan: i64) -> Result<Option<String>> {
+    let tx = crate::catalog::atomic(conn)?;
+    let (row, statement) = crate::links::statement(&tx, id)?;
+    if !statement.bundle {
+        return Err(Error::Invalid(format!("{id} is not a bundle")));
+    }
+    if statement.status != "current" {
+        return Err(Error::Conflict(format!("{id} is {}; only a current bundle's check is dismissed", statement.status)));
+    }
+    let base = pathenc::decode_relative(base)?;
+    let latest = latest_check_at(&tx, row, &base)?
+        .ok_or_else(|| Error::NotFound(format!("check of {id} at {:?}", pathenc::encode(&base))))?;
+    if latest.scan != scan {
+        return Err(Error::Conflict(format!(
+            "the latest check of {id} at {} is scan #{}, not #{scan}; review it before dismissing it",
+            shown(&base),
+            latest.scan
+        )));
+    }
+    let before: Option<i64> = tx
+        .query_row(
+            "SELECT scan_id FROM bundle_dismissals WHERE statement_id = ?1 AND base = ?2",
+            params![row, base],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if before == Some(scan) {
+        return Ok(None);
+    }
+    let (op_row, op) = crate::semantic::record_op_row(
+        &tx,
+        "dismiss_bundle_check",
+        &format!("Dismissed the check of bundle {id} at {} (scan #{scan})", shown(&base)),
+        json!([{
+            "entity": {"bundle": id, "base": pathenc::encode(&base)},
+            "before": before.map(|s| json!({"scan": s})),
+            "after": {"scan": scan},
+        }]),
+        None,
+    )?;
+    tx.execute(
+        "INSERT INTO bundle_dismissals (statement_id, base, scan_id, semantic_op_id, dismissed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (statement_id, base) DO UPDATE SET scan_id = excluded.scan_id,
+             semantic_op_id = excluded.semantic_op_id, dismissed_at = excluded.dismissed_at",
+        params![row, base, scan, op_row, crate::ids::now_ms()],
+    )?;
+    tx.commit()?;
+    Ok(Some(op))
+}
+
+/// Undo the dismissal of bundle `id`'s check at `base`: views show the
+/// bundle there again. A semantic operation,
+/// `undo_bundle_check_dismissal`. Returns the operation, or `None` when
+/// there was no dismissal to undo.
+pub fn undo_dismissal(conn: &Connection, id: &str, base: &str) -> Result<Option<String>> {
+    let tx = crate::catalog::atomic(conn)?;
+    let (row, statement) = crate::links::statement(&tx, id)?;
+    if !statement.bundle {
+        return Err(Error::Invalid(format!("{id} is not a bundle")));
+    }
+    let base = pathenc::decode_relative(base)?;
+    let before: Option<i64> = tx
+        .query_row(
+            "SELECT scan_id FROM bundle_dismissals WHERE statement_id = ?1 AND base = ?2",
+            params![row, base],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(scan) = before else {
+        return Ok(None);
+    };
+    let (_, op) = crate::semantic::record_op_row(
+        &tx,
+        "undo_bundle_check_dismissal",
+        &format!("Undid the dismissal of the check of bundle {id} at {} (scan #{scan})", shown(&base)),
+        json!([{
+            "entity": {"bundle": id, "base": pathenc::encode(&base)},
+            "before": {"scan": scan},
+            "after": null,
+        }]),
+        None,
+    )?;
+    tx.execute("DELETE FROM bundle_dismissals WHERE statement_id = ?1 AND base = ?2", params![row, base])?;
+    tx.commit()?;
+    Ok(Some(op))
 }
 
 /// The latest check of a bundle (a statement row ID) at each base where it

@@ -182,11 +182,14 @@ reports are not cut.
 
 ### Request IDs and retries
 
-Five mutations accept an optional `request_id` (any non-empty string; a
+Seven mutations accept an optional `request_id` (any non-empty string; a
 UUID is a good choice): `POST /api/scans`,
 `POST /api/suggestions/{id}/accept`, `POST /api/lineages`,
-`POST /api/lineages/{id}/revisions`, and `POST /api/link-statements`,
-which takes it as a query parameter because its body is the statement.
+`POST /api/lineages/{id}/revisions`,
+`POST /api/link-statements/{id}/dismiss`,
+`POST /api/link-statements/{id}/undo-dismiss`, and
+`POST /api/link-statements`, which takes it as a query parameter because
+its body is the statement.
 The first successful request records its result together with the
 operation, atomically. Then:
 
@@ -199,7 +202,8 @@ operation, atomically. Then:
 * An empty `request_id` counts as none. Records are kept forever.
 
 The payload compared is what the request asks for: the body without
-`request_id`, plus the ID in the path for `/accept` and `/revisions`; for
+`request_id`, plus the ID in the path for `/accept`, `/revisions`,
+`/dismiss`, and `/undo-dismiss`; for
 `POST /api/lineages`, `modifications` is not compared; for
 `POST /api/link-statements`, the body's text, byte for byte. Other
 mutations take no `request_id`; they are idempotent or protected by unique
@@ -497,6 +501,7 @@ A bundle's state at a base directory, as one scan found it (see
 | `checked_at` | integer \| null | When the scan finished. |
 | `state` | string | A [bundle state](#bundle-states). |
 | `counts` | object | Integers: `expected`, `verified_match`, `sample_match`, `changed`, `missing`, `unresolved` (the expected paths by [outcome](#report-outcomes)), and `added`. |
+| `dismissed` | boolean | A user [dismissed](#post-apilink-statementsiddismiss) this check: the bundle is not to be shown at `base` while this is its latest check there. |
 | `newer_evidence` | boolean | Computed when the check is read, never stored: true when a publication after `publication_seq` changed what the catalog holds about one of the bundle's paths under `base`, in any epoch: a file's occurrence there began or ended, or its type, size, or timestamps, its [status](#entry-statuses) or Blob, the Blobs ruled out there, or its `issue` changed. A later scan that sees the same files with the same metadata and reaches the same conclusions does not set it, whatever kind of scan it is (a Verify of an unchanged tree, another bundle's check of a shared file). The check may then be out of date; this does not say what changed, and the change may be metadata only (a touch, a `chmod`). It does not count paths the bundle does not list, such as an added file, nor a read or listing whose location could not be confirmed at the path. A newer bundle check at the base is the remedy, and its own `newer_evidence` starts false. |
 
 ## Enumerations
@@ -646,7 +651,8 @@ holds it).
 `create_lineage`, `add_revision`, `update_revision`, `remove_revision`,
 `rename_lineage`, `remove_lineage`, `set_thumbnail_override`,
 `clear_thumbnail_override`, `adopt_root_identity`,
-`submit_link_statement`, `withdraw_link_statement`.
+`submit_link_statement`, `withdraw_link_statement`,
+`dismiss_bundle_check`, `undo_bundle_check_dismissal`.
 
 ### Extractors
 
@@ -749,6 +755,8 @@ of:
 | [`GET /api/link-statements`](#get-apilink-statements) | Link statements |
 | [`GET /api/link-statements/{id}`](#get-apilink-statementsid) | One statement with its lines and checks |
 | [`POST /api/link-statements/{id}/withdraw`](#post-apilink-statementsidwithdraw) | Withdraw a statement |
+| [`POST /api/link-statements/{id}/dismiss`](#post-apilink-statementsiddismiss) | Dismiss a bundle's check at a base |
+| [`POST /api/link-statements/{id}/undo-dismiss`](#post-apilink-statementsidundo-dismiss) | Show a dismissed base again |
 | [`GET /api/bundle-checks/{scan}`](#get-apibundle-checksscan) | One bundle check with its report |
 | [`GET /api/history`](#get-apihistory) | Semantic operation log |
 | [`POST /api/root/adopt`](#post-apirootadopt) | Adopt a changed root identity |
@@ -828,7 +836,7 @@ recorded nothing at that path.
 | `events` | object[] | Evidence about this path, newest first: `{at, order, scan, operation, published, outcome, kind, summary, ok}`. `kind` is `observation`, `listing`, or `read`; `scan` the scan ID; `order` the event order within it; `published` whether that scan was published; `outcome` its outcome (null while it runs); `summary` a sentence; `ok` whether the evidence is good (null for a comparison without a baseline). |
 | `same_inode` | object[] | Other paths with the same inode and kind in the active epoch, "not proof" of identity: `{path, status, present, ended_at}`, `status` being the content state (`verified`, `plausible`, `changed`, `unidentified`) or `gone`. |
 | `revisions` | RevisionRef[] | Revisions of the current Blob, when `current.status` is `verified`. |
-| `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null when there is none, in particular when the link applies only because the bundle was declared there and was never checked there: no state is claimed then. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"). |
+| `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null when there is none, in particular when the link applies only because the bundle was declared there and was never checked there: no state is claimed then. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"), unless its latest check there is [dismissed](#post-apilink-statementsiddismiss). |
 
 #### `GET /api/search`
 
@@ -1317,7 +1325,7 @@ unknown.
 
 | Field | Type | |
 | --- | --- | --- |
-| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan, files}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. `files` are the current files that hold the line's Blob where the bundle occurs: at the line's `path` under the statement's `base` and under every base of `checks`, those whose content evidence is that Blob, verified or plausible (`modified` included, as in [Blobs](#get-apiblobs)); root-relative, by base. |
+| `lines` | object[] | Its links in line order: `{ordinal, blob, path, role, record, entry, verified_in_scan, observed_in_scan, files}`. `path` is a bundle's path of the file (null outside a bundle); for a line resolved from a path, `verified_in_scan` is the scan whose read verified its Blob and `observed_in_scan` the scan whose observation showed the file unchanged, both null for a line that named its Blob. `files` are the current files that hold the line's Blob where the bundle occurs: at the line's `path` under the statement's `base` and under every base of `checks`, but for a base whose latest check is `dismissed`, those whose content evidence is that Blob, verified or plausible (`modified` included, as in [Blobs](#get-apiblobs)); root-relative, by base. |
 
 #### `POST /api/link-statements/{id}/withdraw`
 
@@ -1327,6 +1335,49 @@ stays stored. A `withdraw_link_statement` operation, with the change
 Withdrawing it again changes nothing and logs nothing. Response: `{}`.
 404 if unknown; 409 for a superseded statement (withdraw the one that
 replaced it).
+
+#### `POST /api/link-statements/{id}/dismiss`
+
+Body: `{"base": string, "scan": integer, "request_id": string}`, with
+`request_id` optional ([retries](#request-ids-and-retries)). Dismisses
+the bundle's check at `base` by scan `scan`, which must be its latest
+check there: say that the bundle is not to be shown at that base, for a
+check made at the wrong directory, or at a directory the bundle left. In
+views only, while that check is the latest at `base`:
+
+* the check's `dismissed` is true, in the statement's `checks`, in
+  [`GET /api/scans/{id}`](#get-apiscansid), and in
+  [`GET /api/bundle-checks/{scan}`](#get-apibundle-checksscan);
+* the [location view](#get-apilocation) does not mark the bundle's links
+  as applying at files under `base`, and a statement line's `files` leave
+  that base out;
+* the `bundle-checks` [advisor](#advisors) proposes nothing at `base`;
+* the web UI does not show the bundle at `base` unless asked, nor count
+  it as damaged there.
+
+The check and its report are untouched; `filestore rebuild` recomputes
+them as before. A later check at `base` is not covered: checking the
+bundle there again shows it there again. Response: `{"op": "op_…"}`, or
+`{"op": null}` when that check was dismissed already, which changes and
+logs nothing. A semantic operation, `dismiss_bundle_check` in the
+[history](#get-apihistory), with the change
+`{"entity": {"bundle": id, "base": base}, "before": null | {"scan": N}, "after": {"scan": scan}}`,
+`before` naming an earlier check that was dismissed at that base. 404 for
+an unknown statement or a base without a check of the bundle; 400 for a
+statement that is not a bundle or a `base` that is not a
+[path](#paths); 409 for a bundle that is not current, or when the latest
+check at `base` is another scan than `scan` (review it first).
+
+#### `POST /api/link-statements/{id}/undo-dismiss`
+
+Body: `{"base": string, "request_id": string}`, `request_id` optional.
+Undoes the dismissal at `base`: views show the bundle there again.
+Response: `{"op": "op_…"}`, or `{"op": null}` when there was no
+dismissal at `base`, which changes and logs nothing. A semantic
+operation, `undo_bundle_check_dismissal`, with the change
+`{"entity": {"bundle": id, "base": base}, "before": {"scan": N}, "after": null}`.
+404 for an unknown statement; 400 for a statement that is not a bundle or
+an invalid `base`.
 
 ### Checking a bundle
 

@@ -977,9 +977,16 @@ pub fn detail(conn: &Connection, id: &str) -> Result<StatementDetail> {
         .collect::<rusqlite::Result<_>>()?;
     statement.checks = crate::bundles::latest_checks(conn, row)?;
     // The files that hold each line's Blob where the bundle occurs: at the
-    // line's path under its declared base and every base it was checked at.
-    let mut bases: Vec<Vec<u8>> = statement.checks.iter().map(|c| pathenc::decode_relative(&c.base)).collect::<Result<_>>()?;
-    if let Some(b) = &statement.base {
+    // line's path under its declared base and every base it was checked at,
+    // but for one whose latest check was dismissed.
+    let dismissed: Vec<&str> = statement.checks.iter().filter(|c| c.dismissed).map(|c| c.base.as_str()).collect();
+    let mut bases: Vec<Vec<u8>> = statement
+        .checks
+        .iter()
+        .filter(|c| !c.dismissed)
+        .map(|c| pathenc::decode_relative(&c.base))
+        .collect::<Result<_>>()?;
+    if let Some(b) = statement.base.as_deref().filter(|b| !dismissed.contains(b)) {
         bases.push(pathenc::decode_relative(b)?);
     }
     bases.sort();
@@ -1106,6 +1113,11 @@ pub fn links_at(conn: &Connection, path: &[u8], blob: i64) -> Result<Vec<Located
         };
         if let Some(base) = p.path.as_deref().and_then(|rel| base_of(path, rel)) {
             let check = crate::bundles::latest_check_at(conn, p.statement, &base)?;
+            // A dismissed check: the user asked not to show the bundle here.
+            if check.as_ref().is_some_and(|c| c.dismissed) {
+                out.push(located);
+                continue;
+            }
             if check.is_some() || p.base.as_deref() == Some(base.as_slice()) {
                 located.applies = true;
                 located.bundle_base = Some(pathenc::encode(&base));

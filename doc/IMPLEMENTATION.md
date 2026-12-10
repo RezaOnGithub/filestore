@@ -719,7 +719,8 @@ with a different payload is rejected (409). A failed first attempt records
 nothing.
 
 Only scan submission, suggestion acceptance, Lineage creation, adding a
-revision, and link statement submission go through the ledger. Tag
+revision, link statement submission, and the dismissal of a bundle's
+check and its undoing go through the ledger. Tag
 operations are naturally idempotent or protected by uniqueness, and
 renames are idempotent; so is withdrawing a statement. A statement's
 request ID is a query parameter, since its JSON Lines body is the
@@ -796,6 +797,14 @@ ID suffices.
   for a replacement, the superseded one (`{"status": "current"}` to
   `{"status": "superseded", "superseded_by": …}`); and
   `withdraw_link_statement` (`current` to `withdrawn`).
+* **Dismissing a bundle's check at a base** (1.17) is a semantic record,
+  at most one row per bundle and base in `bundle_dismissals`, naming the
+  check (its scan) it dismisses: `dismiss_bundle_check` (before null, or
+  the scan of a check dismissed there earlier; after the scan) and
+  `undo_bundle_check_dismissal` (before the scan, after null), which
+  deletes the row, like clearing a thumbnail override. Dismissing the
+  same check again, or undoing when nothing is dismissed, changes and
+  logs nothing.
 * **Assignment conflicts.** The proposal wants different selections from
   one hierarchy across Blob, Lineage, and revision scopes shown as
   conflicting contextual assignments. The prototype shows each scope's
@@ -979,6 +988,20 @@ ID suffices.
   Re-deriving it at query time from evidence rows instead would mean
   re-running the content rules of 1.9 per path. A schema change: an
   older catalog needs a fresh one.
+* **Dismissing a check.** A check made at the wrong directory (the
+  parent of the real base, picked by mistake) is `damaged`, and so is
+  one at a directory the bundle left and that was emptied; nothing in the
+  evidence will change that, so the bundle would show as damaged for
+  ever. A user can dismiss the check at that base (1.13): while it is the
+  latest check there, the views do not show the bundle at the base. The
+  check's `dismissed` is set, the location view does not mark the
+  bundle's links as applying under that base, a line's `files` leave it
+  out, the advisor proposes nothing there, and the UI hides the base
+  unless asked and does not count it as damaged. The check and its report
+  are untouched: `bundle_checks` stays a rebuildable view of evidence, and
+  the dismissal names its scan, which a rebuild keeps. A later check at
+  the base is not covered, so checking there again shows it again.
+  Schema change: `bundle_dismissals`; an older catalog needs a fresh one.
 * **Where a bundle occurs.** §12.2 marks the links of "a bundle that
   occurs at the file's Location" without saying when a bundle occurs at a
   directory. The location view marks a bundle's link when the file sits

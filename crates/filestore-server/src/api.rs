@@ -225,6 +225,8 @@ fn routes(h: Handle) -> Router {
         )
         .route("/link-statements/{id}", get(statement))
         .route("/link-statements/{id}/withdraw", post(withdraw_statement))
+        .route("/link-statements/{id}/dismiss", post(dismiss_check))
+        .route("/link-statements/{id}/undo-dismiss", post(undo_dismissal))
         .route("/bundle-checks/{scan}", get(bundle_check))
         .route("/history", get(history))
         .route("/root/adopt", post(adopt_root))
@@ -683,6 +685,51 @@ async fn withdraw_statement(State(h): State<Handle>, ApiPath(id): ApiPath<String
             links::withdraw(&w.cat.conn, &id)?;
             w.changed();
             Ok(json!({}))
+        })
+        .await?)
+}
+
+#[derive(Deserialize)]
+struct DismissBody {
+    base: String,
+    scan: i64,
+    request_id: Option<String>,
+}
+
+/// Dismiss a bundle's latest check at a base, through the ledger.
+async fn dismiss_check(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<DismissBody>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            let payload = json!({"statement": id, "base": b.base, "scan": b.scan});
+            let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "dismiss_bundle_check", &payload, |cat| {
+                Ok(json!({"op": bundles::dismiss_check(&cat.conn, &id, &b.base, b.scan)?}))
+            })?;
+            if fresh {
+                w.changed();
+            }
+            Ok(v)
+        })
+        .await?)
+}
+
+#[derive(Deserialize)]
+struct UndoDismissalBody {
+    base: String,
+    request_id: Option<String>,
+}
+
+/// Undo the dismissal of a bundle's check at a base, through the ledger.
+async fn undo_dismissal(State(h): State<Handle>, ApiPath(id): ApiPath<String>, ApiJson(b): ApiJson<UndoDismissalBody>) -> ApiResult {
+    ok(h
+        .call(move |w| {
+            let payload = json!({"statement": id, "base": b.base});
+            let (v, fresh) = ledger::run(&w.cat, b.request_id.as_deref(), "undo_bundle_check_dismissal", &payload, |cat| {
+                Ok(json!({"op": bundles::undo_dismissal(&cat.conn, &id, &b.base)?}))
+            })?;
+            if fresh {
+                w.changed();
+            }
+            Ok(v)
         })
         .await?)
 }

@@ -532,3 +532,99 @@ fn a_statement_lists_its_checks_and_the_files_that_hold_its_blobs() {
     assert_eq!(links::list(&e.cat.conn, true).unwrap()[0].checks.len(), 1);
     e.assert_rebuild_matches();
 }
+
+fn last_op(e: &Env) -> (String, Value) {
+    e.cat
+        .conn
+        .query_row("SELECT kind, changes FROM semantic_ops ORDER BY id DESC LIMIT 1", [], |r| {
+            Ok((r.get::<_, String>(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap()))
+        })
+        .unwrap()
+}
+
+fn bundle_proposals_at(e: &Env, base: &str) -> usize {
+    filestore::advise::suggestions(&e.cat)
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.advisor == "bundle-checks")
+        .filter(|s| matches!(&s.action, filestore::advise::Action::Scan { targets, .. } if targets[0].path == base))
+        .count()
+}
+
+#[test]
+fn a_check_at_the_wrong_directory_can_be_dismissed() {
+    let e = env();
+    e.write("archive/ia/crab/a.txt", b"alpha");
+    e.write("archive/ia/crab/b.txt", b"bravo");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let stmt = declare(&e, "archive/ia/crab", &["a.txt", "b.txt"]);
+    let row = statement_row(&e, &stmt);
+    // Checked at the parent by mistake: every path missing there.
+    let (wrong, c) = check(&e, Operation::Check, &stmt, "archive/ia");
+    assert_eq!(state(&c), "damaged");
+    let (right, _) = check(&e, Operation::Verify, &stmt, "archive/ia/crab");
+    let at = |e: &Env| -> Vec<(String, String, bool)> {
+        bundles::latest_checks(&e.cat.conn, row).unwrap().into_iter().map(|c| (c.base, c.state, c.dismissed)).collect()
+    };
+    assert_eq!(at(&e), vec![("archive/ia".into(), "damaged".into(), false), ("archive/ia/crab".into(), "intact".into(), false)]);
+
+    // Only the latest check at a base, of a current bundle, is dismissed.
+    let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", right.scan_id).unwrap_err();
+    assert!(matches!(&err, Error::Conflict(m) if m.contains(&format!("is scan #{}", wrong.scan_id))), "{err}");
+    let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive", wrong.scan_id).unwrap_err();
+    assert!(matches!(err, Error::NotFound(_)), "{err}");
+    let ops = e.count("SELECT count(*) FROM semantic_ops");
+    assert!(bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", wrong.scan_id).unwrap().is_some());
+    assert_eq!(at(&e)[0], ("archive/ia".into(), "damaged".into(), true), "the check stays, marked dismissed");
+    let (kind, changes) = last_op(&e);
+    assert_eq!(kind, "dismiss_bundle_check");
+    assert_eq!(
+        changes,
+        json!([{"entity": {"bundle": stmt, "base": "archive/ia"}, "before": null, "after": {"scan": wrong.scan_id}}])
+    );
+    // Again: nothing changes, nothing is logged.
+    assert!(bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", wrong.scan_id).unwrap().is_none());
+    assert_eq!(e.count("SELECT count(*) FROM semantic_ops"), ops + 1);
+    // The stored check and its report are untouched, and a rebuild gives
+    // the same projection with the dismissal in place.
+    let detail = bundles::check_detail(&e.cat.conn, wrong.scan_id).unwrap();
+    assert_eq!((detail.summary.state.as_str(), detail.summary.dismissed), ("damaged", true));
+    e.assert_rebuild_matches();
+    assert!(at(&e)[0].2, "still dismissed after a rebuild");
+
+    // A file at a bundle path there: the bundle does not occur there for the
+    // file's view, and nothing is proposed there.
+    e.write("archive/ia/a.txt", b"alpha");
+    e.scan(Operation::Verify, vec![dir("archive/ia", Some(0))]);
+    assert_eq!(bundle_proposals_at(&e, "archive/ia"), 0, "dismissed: nothing proposed there");
+    let marks = |e: &Env| -> Vec<(bool, Option<String>)> {
+        filestore::query::location_detail(&e.cat, "archive/ia/a.txt")
+            .unwrap()
+            .links
+            .into_iter()
+            .map(|l| (l.applies, l.bundle_base))
+            .collect()
+    };
+    assert_eq!(marks(&e), vec![(false, None)]);
+
+    // Checked there again: the new check is not covered, the base shows.
+    let (again, c) = check(&e, Operation::Check, &stmt, "archive/ia");
+    assert_eq!((state(&c), c.summary.dismissed), ("damaged", false));
+    assert_eq!(at(&e)[0], ("archive/ia".into(), "damaged".into(), false));
+    assert_eq!(marks(&e), vec![(true, Some("archive/ia".into()))]);
+    // Dismissed again, then undone: shown again.
+    assert!(bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", again.scan_id).unwrap().is_some());
+    let (_, changes) = last_op(&e);
+    assert_eq!(changes[0]["before"], json!({"scan": wrong.scan_id}));
+    assert!(bundles::undo_dismissal(&e.cat.conn, &stmt, "archive/ia").unwrap().is_some());
+    let (kind, changes) = last_op(&e);
+    assert_eq!(kind, "undo_bundle_check_dismissal");
+    assert_eq!(changes, json!([{"entity": {"bundle": stmt, "base": "archive/ia"}, "before": {"scan": again.scan_id}, "after": null}]));
+    assert!(!at(&e)[0].2);
+    assert!(bundles::undo_dismissal(&e.cat.conn, &stmt, "archive/ia").unwrap().is_none(), "nothing to undo");
+    // Only a current bundle's check is dismissed.
+    links::withdraw(&e.cat.conn, &stmt).unwrap();
+    let err = bundles::dismiss_check(&e.cat.conn, &stmt, "archive/ia", again.scan_id).unwrap_err();
+    assert!(matches!(err, Error::Conflict(_)), "{err}");
+    e.assert_rebuild_matches();
+}

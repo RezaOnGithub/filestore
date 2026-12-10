@@ -80,8 +80,9 @@ scenarios.
    records its provenance atomically with the resulting scan request or
    semantic operation.
 9. **Semantic changes are logged.** Every mutation of tags, Lineages,
-   revisions, thumbnail overrides, or link statements writes a
-   `semantic_ops` row with before/after values in the same atomic section.
+   revisions, thumbnail overrides, link statements, or bundle check
+   dismissals writes a `semantic_ops` row with before/after values in the
+   same atomic section.
    Revisions' content identity is immutable; identities are tombstoned,
    never deleted. Link statements are immutable except for withdrawal.
 10. **The scanner never modifies the managed tree** and never follows

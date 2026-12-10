@@ -5,7 +5,7 @@
 --   metadata   derived_metadata (extractor output), extractor_failures
 --   projection occurrences, bundle_checks (rebuildable from published plumbing)
 --   semantic   tags, lineages, revisions, thumbnail_overrides, semantic_ops,
---              link_statements, manifest_links
+--              link_statements, manifest_links, bundle_dismissals
 --   app        action_provenance, command_ledger, meta
 --
 -- Evidence rows are immutable and can be added only while their scan is
@@ -574,6 +574,20 @@ CREATE TRIGGER manifest_links_immutable BEFORE UPDATE ON manifest_links
 BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
 CREATE TRIGGER manifest_links_no_delete BEFORE DELETE ON manifest_links
 BEGIN SELECT RAISE(ABORT, 'links are retained'); END;
+
+-- A user's dismissal of a bundle's check at a base (IMPLEMENTATION.md
+-- 1.17): while the check it names is the bundle's latest there, views do
+-- not show the bundle at that base. At most one row per bundle and base;
+-- undoing deletes it, and the operation log keeps both. The check itself,
+-- a rebuildable view, is untouched: the row names its scan.
+CREATE TABLE bundle_dismissals (
+    statement_id   INTEGER NOT NULL REFERENCES link_statements(id),
+    base           BLOB NOT NULL,     -- root-relative
+    scan_id        INTEGER NOT NULL REFERENCES scans(id),
+    semantic_op_id INTEGER NOT NULL REFERENCES semantic_ops(id),
+    dismissed_at   INTEGER NOT NULL,
+    PRIMARY KEY (statement_id, base)
+) STRICT;
 
 -- Idempotent command acceptance: a retried request returns the original result.
 CREATE TABLE command_ledger (

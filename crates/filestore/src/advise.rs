@@ -826,6 +826,10 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
         }
         let short = &id[..id.len().min(13)];
         for (base, check) in bases {
+            // The user dismissed the check here: nothing is proposed.
+            if check.is_some_and(|c| c.dismissed) {
+                continue;
+            }
             let shown = pathenc::encode(&base);
             let at = format!("/{shown}");
             let target = vec![Target {
