@@ -1636,6 +1636,23 @@ whose 100,000 paths name no file was rejected in 4.8 s, of which reading
 and checking the lines took about 0.3 s; through the API it took 5.5 s
 and answered 136 KB (the first 1,000 failures and the count, 1.17).
 
+Manifests, release build, on the development machine: a Verify that
+renders a JSON Lines file of 100,000 records (10.3 MB) as a manifest took
+0.66 s, against 9 ms for the same Verify without the manifest; a second
+one, which renders the records again and finds them the same, 0.20 s.
+Through the API, a page of 100 records took 16 ms (25 ms at offset
+99,900), a filter on a path that must exist 47 ms, on a path equal to a
+value 0.16 s, and a substring 0.10 s, each over all 100,000 records. A
+statement of 50,000 lines, each naming one of those records and an entry
+in it, was accepted in 1.4 s, and its detail, with the value each line
+names, took 0.8 s. Entries of one large record cost more: SQLite finds
+an array's Nth element by walking the array, so a statement of 50,000
+lines naming `$.files[N].name` in a `json` document of 50,000 files
+(2 MB, one record) took 4.9 s to accept and its detail 8 s, growing with
+the square of the number. One record per file, as `jsonl` and the
+example converter make, avoids that. A converter's run costs about a
+second (uv, Python, pydantic) once its environment is cached.
+
 A bundle of 30,000 files, the whole of a tree of 30,000 small files in
 300 directories, release build on the same machine: the list of
 statements, which computes `newer_evidence` (1.17) for its one check by

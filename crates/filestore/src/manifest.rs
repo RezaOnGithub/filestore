@@ -790,13 +790,15 @@ pub fn lookup(conn: &Connection, manifest: i64, ordinal: i64, paths: &[&str], va
     // A container whose stored form is this large is not rendered at all:
     // its text would be larger than the limit anyway.
     let guard = 2 * VALUE_LIMIT as i64;
+    // Each path's type is looked up once: finding an array's Nth element
+    // walks the array, so every lookup counts.
     let mut stmt = conn.prepare_cached(
-        "SELECT e.key, json_type(?1, e.value) IS NOT NULL,
-                CASE WHEN NOT ?3 OR json_type(?1, e.value) IS NULL THEN NULL
-                     WHEN json_type(?1, e.value) IN ('object', 'array') AND length(jsonb_extract(?1, e.value)) > ?4
-                     THEN NULL
-                     ELSE ?1 -> e.value END
-         FROM json_each(?2) e",
+        "WITH t AS MATERIALIZED (SELECT e.key AS k, e.value AS p, json_type(?1, e.value) AS ty FROM json_each(?2) e)
+         SELECT k, ty IS NOT NULL,
+                CASE WHEN NOT ?3 OR ty IS NULL THEN NULL
+                     WHEN ty IN ('object', 'array') AND length(jsonb_extract(?1, p)) > ?4 THEN NULL
+                     ELSE ?1 -> p END
+         FROM t",
     )?;
     let mut out: Vec<Named> = paths.iter().map(|_| Named { exists: false, value: None, omitted: false }).collect();
     let rows = stmt.query_map(params![record, serde_json::to_string(paths)?, values, guard], |r| {
