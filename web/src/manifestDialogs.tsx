@@ -523,7 +523,9 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
         <p className="note">Give the JSON path at which each record names its file.</p>
       ) : !ready ? (
         byRecord && values.error ? null : (
-          <Loading what={byRecord && values.total != null ? `the records (${values.values.length.toLocaleString()} of ${values.total.toLocaleString()})` : `the files below ${displayPath(base)}`} />
+          <Loading
+            what={byRecord && !values.done && values.total != null ? `the records (${values.values.length.toLocaleString()} of ${values.total.toLocaleString()})` : `the files below ${displayPath(base)}`}
+          />
         )
       ) : !byRecord ? (
         <>
