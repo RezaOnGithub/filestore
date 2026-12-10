@@ -797,7 +797,7 @@ of:
 | [`GET /api/manifests/{id}/records`](#get-apimanifestsidrecords) | A manifest's records, a page at a time, filtered |
 | [`GET /api/files`](#get-apifiles) | The files below a directory, and whether each would resolve |
 | [`POST /api/link-statements`](#post-apilink-statements) | Submit a link statement |
-| [`GET /api/link-statements`](#get-apilink-statements) | Link statements |
+| [`GET /api/link-statements`](#get-apilink-statements) | Link statements, or those that name a manifest |
 | [`GET /api/link-statements/{id}`](#get-apilink-statementsid) | One statement with its lines and checks |
 | [`POST /api/link-statements/{id}/withdraw`](#post-apilink-statementsidwithdraw) | Withdraw a statement |
 | [`POST /api/link-statements/{id}/dismiss`](#post-apilink-statementsiddismiss) | Dismiss a bundle's check at a base |
@@ -1534,9 +1534,11 @@ or `: `. 415 for another content type, 413 for a larger body.
 
 #### `GET /api/link-statements`
 
-Query: `history` (optional, `true` or `false`, default `false`).
-Response: the current [statements](#statement), or with `history=true`
-every statement, newest first.
+Query: `history` (optional, `true` or `false`, default `false`) and
+`manifest` (optional, a [manifest](#manifests) ID). Response: the
+current [statements](#statement), or with `history=true` every
+statement, newest first; with `manifest`, only those that name it. 404
+for an unknown manifest.
 
 #### `GET /api/link-statements/{id}`
 

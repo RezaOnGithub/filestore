@@ -999,11 +999,22 @@ const CURRENT: &str = "s.withdrawn_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)";
 
 /// Current statements, or with `history` every statement, newest first,
-/// each with its latest check at each base.
-pub fn list(conn: &Connection, history: bool) -> Result<Vec<StatementView>> {
+/// each with its latest check at each base; with `manifest` (a public ID),
+/// only those that name that manifest, which must exist.
+pub fn list(conn: &Connection, history: bool, manifest: Option<&str>) -> Result<Vec<StatementView>> {
     let cond = if history { "1" } else { CURRENT };
-    let mut stmt = conn.prepare(&format!("{STATEMENT_SELECT} WHERE {cond} ORDER BY s.id DESC"))?;
-    let rows: Vec<(i64, StatementView)> = stmt.query_map([], statement_row)?.collect::<rusqlite::Result<_>>()?;
+    let manifest: Option<i64> = match manifest {
+        None => None,
+        Some(m) => Some(
+            conn.query_row("SELECT id FROM manifests WHERE public_id = ?1", [m], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| Error::NotFound(m.to_string()))?,
+        ),
+    };
+    let mut stmt = conn.prepare(&format!(
+        "{STATEMENT_SELECT} WHERE {cond} AND (?1 IS NULL OR s.manifest_id = ?1) ORDER BY s.id DESC"
+    ))?;
+    let rows: Vec<(i64, StatementView)> = stmt.query_map([manifest], statement_row)?.collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
         .map(|(row, mut v)| {
             v.checks = crate::bundles::latest_checks(conn, row)?;

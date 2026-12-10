@@ -127,6 +127,24 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert!(srv.authed("GET", &format!("/api/blobs/{blob}")).send().body.contains("\"value\":123456789012345678901234567890"));
     let a = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")));
     assert_eq!((&a["links"][0]["manifest"], &a["links"][0]["entry"], &a["links"][0]["value"]), (&json!(mid), &json!("$.name"), &json!("a.txt")));
+
+    // The statements that name the manifest: not a bundle without one.
+    let bundle = format!(
+        "{}\n{}\n",
+        json!({"filestore_links": 1, "submitter": {"name": "api-test", "version": "1", "configuration": "default"}, "base": "docs", "bundle": true}),
+        json!({"path": "a.txt"})
+    );
+    let r = srv.authed("POST", "/api/link-statements").header("content-type", "application/jsonl").body(&bundle).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(srv.get_json("/api/link-statements").as_array().unwrap().len(), 2);
+    let naming = srv.get_json(&format!("/api/link-statements?manifest={mid}"));
+    let ids: Vec<&str> = naming.as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [stmt.as_str()]);
+    assert_eq!(naming[0]["manifest"], json!(mid));
+    srv.authed("POST", &format!("/api/link-statements/{stmt}/withdraw")).send();
+    assert_eq!(srv.get_json(&format!("/api/link-statements?manifest={mid}")), json!([]));
+    assert_eq!(srv.get_json(&format!("/api/link-statements?manifest={mid}&history=true"))[0]["status"], "withdrawn");
+    srv.authed("GET", "/api/link-statements?manifest=manifest_nope").send().assert_error(StatusCode::NOT_FOUND);
 }
 
 const SCRIPT: &str = "# /// script\n# dependencies = []\n# ///\nprint('{}')\n";

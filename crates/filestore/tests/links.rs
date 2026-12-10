@@ -125,7 +125,7 @@ fn a_bundle_is_declared_from_a_verified_directory() {
     assert_eq!(ops[0].changes[0]["entity"], a.id.as_str());
     assert_eq!(ops[0].changes[0]["before"], Value::Null);
     assert_eq!(ops[0].changes[0]["after"]["links"], 3);
-    assert_eq!(links::list(&e.cat.conn, false).unwrap().len(), 1);
+    assert_eq!(links::list(&e.cat.conn, false, None).unwrap().len(), 1);
     let id = semantic::blob_id(&e.cat.conn, &ba).unwrap();
     let l = links::links_of_blob(&e.cat.conn, id).unwrap();
     assert_eq!((l.len(), l[0].statement.as_str(), l[0].path.as_deref()), (1, a.id.as_str(), Some("a.txt")));
@@ -383,9 +383,9 @@ fn replacement_supersedes_once_and_withdrawal_ends_a_statement() {
     assert!(ops[0].summary.contains(&format!("replacing {}", first.id)), "{}", ops[0].summary);
     let old = links::detail(&e.cat.conn, &first.id).unwrap().statement;
     assert_eq!((old.status.as_str(), old.replaced_by.as_deref()), ("superseded", Some(second.id.as_str())));
-    let current: Vec<String> = links::list(&e.cat.conn, false).unwrap().into_iter().map(|s| s.id).collect();
+    let current: Vec<String> = links::list(&e.cat.conn, false, None).unwrap().into_iter().map(|s| s.id).collect();
     assert_eq!(current, vec![second.id.clone()]);
-    assert_eq!(links::list(&e.cat.conn, true).unwrap().len(), 2, "both stay stored");
+    assert_eq!(links::list(&e.cat.conn, true, None).unwrap().len(), 2, "both stay stored");
     let ba = semantic::blob_id(&e.cat.conn, &blob(&e, "d/a.txt")).unwrap();
     let l = links::links_of_blob(&e.cat.conn, ba).unwrap();
     assert_eq!((l.len(), l[0].statement.as_str()), (1, second.id.as_str()), "only current links");
@@ -404,7 +404,7 @@ fn replacement_supersedes_once_and_withdrawal_ends_a_statement() {
     links::withdraw(&e.cat.conn, &second.id).unwrap();
     assert_eq!(semantic::history(&e.cat.conn, 10).unwrap().len(), n, "withdrawing again logs nothing");
     assert_eq!(links::detail(&e.cat.conn, &second.id).unwrap().statement.status, "withdrawn");
-    assert!(links::list(&e.cat.conn, false).unwrap().is_empty());
+    assert!(links::list(&e.cat.conn, false, None).unwrap().is_empty());
     assert!(links::links_of_blob(&e.cat.conn, ba).unwrap().is_empty());
     // A withdrawn statement cannot be replaced.
     let f = reject(&e, &jsonl(&[bundle_header("d", json!({"replaces": second.id})), json!({"path": "a.txt"})]));
@@ -453,7 +453,7 @@ fn two_unrelated_statements_linking_one_blob_both_stay_current() {
     let l = links::links_of_blob(&e.cat.conn, ba).unwrap();
     let got: Vec<(&str, Option<&str>)> = l.iter().map(|l| (l.statement.as_str(), l.path.as_deref())).collect();
     assert_eq!(got, vec![(one.id.as_str(), Some("a.txt")), (two.id.as_str(), Some("copy.txt"))]);
-    assert_eq!(links::list(&e.cat.conn, false).unwrap().len(), 2);
+    assert_eq!(links::list(&e.cat.conn, false, None).unwrap().len(), 2);
 }
 
 #[test]

@@ -651,13 +651,15 @@ async fn remove_revision(State(h): State<Handle>, ApiPath(id): ApiPath<String>) 
 }
 
 #[derive(Deserialize)]
-struct HistoryQuery {
+struct StatementsQuery {
     #[serde(default)]
     history: bool,
+    /// Only the statements that name this manifest.
+    manifest: Option<String>,
 }
 
-async fn statements(State(h): State<Handle>, ApiQuery(q): ApiQuery<HistoryQuery>) -> ApiResult {
-    ok(h.call(move |w| links::list(&w.cat.conn, q.history)).await?)
+async fn statements(State(h): State<Handle>, ApiQuery(q): ApiQuery<StatementsQuery>) -> ApiResult {
+    ok(h.call(move |w| links::list(&w.cat.conn, q.history, q.manifest.as_deref())).await?)
 }
 
 async fn statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> Result<Json<links::StatementDetail>, ApiError> {
