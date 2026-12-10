@@ -659,7 +659,8 @@ holds it).
 `rename_lineage`, `remove_lineage`, `set_thumbnail_override`,
 `clear_thumbnail_override`, `adopt_root_identity`,
 `submit_link_statement`, `withdraw_link_statement`,
-`dismiss_bundle_check`, `undo_bundle_check_dismissal`.
+`dismiss_bundle_check`, `undo_bundle_check_dismissal`,
+`register_converter`.
 
 ### Extractors
 

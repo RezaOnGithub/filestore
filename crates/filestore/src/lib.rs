@@ -8,6 +8,7 @@ pub mod advise;
 pub mod artifacts;
 pub mod bundles;
 pub mod catalog;
+pub mod converter;
 pub mod error;
 pub mod extract;
 pub mod fsx;
