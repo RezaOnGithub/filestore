@@ -179,7 +179,7 @@ Lists are cut at a fixed length. Only a manifest's
 | `GET /api/history` | 500 | newest first |
 | `GET /api/files` | 100,000 files, or `limit` (`truncated` says so); 1,000 directories (`incomplete_total` counts all) | by path (bytewise) |
 | `GET /api/manifests` | 2,000 | newest first |
-| `GET /api/manifests/{id}/records` | a page of `limit` (at most 1,000; `total` counts all that match) | by ordinal |
+| `GET /api/manifests/{id}/records` | a page of `limit` (at most 1,000; `total` counts all that match); 100 links per record and to the manifest as a whole (`links_total`, `links_to_manifest_total`) | by ordinal; links by statement and line |
 | Suggestions | 200 evidence items each (`evidence_total` counts all) | |
 
 Link statements, their lines and links, and bundle checks and their
@@ -1358,7 +1358,24 @@ Query, all optional: `offset` (records to skip, default 0), `limit`
 | `manifest` | string | `manifest_…` |
 | `total` | integer | Records that pass the filters. |
 | `offset`, `limit` | integer | As used. |
-| `records` | object[] | By ordinal: `{ordinal, data}`, `data` the record's JSON as stored, its numbers and key order included. |
+| `records` | object[] | By ordinal: `{ordinal, data, links, links_total}`, `data` the record's JSON as stored, its numbers and key order included; `links` the first 100 current links that name the record, by statement and line, as [record links](#record-links), and `links_total` all of them. A link names a record when its line gives that `record`, or, in a manifest of one record, gives `entry` alone. |
+| `links_to_manifest` | object[] | The first 100 current links to the manifest as a whole (lines with neither `record` nor `entry`), by statement and line, as [record links](#record-links); the same on every page. |
+| `links_to_manifest_total` | integer | All of them. |
+
+So one request gives a page of records with the files linked to each,
+as a manifest's view shows them.
+
+##### Record links
+
+| Field | Type | |
+| --- | --- | --- |
+| `statement` | string | Its statement, `stmt_…` |
+| `bundle` | boolean | The statement declares a bundle. |
+| `ordinal` | integer | Its line among the statement's links, from 0. |
+| `blob` | string | The linked Blob. |
+| `path` | string \| null | In a bundle, the file's path in the bundle; null otherwise. |
+| `entry`, `role` | string \| null | The line's `entry` and `role`. |
+| `paths` | string[] | Current paths where the Blob is verified or plausible, sorted. |
 
 400 for a `path` that is not a JSON path (checked as SQLite reads one,
 also beyond a step that finds nothing), an `equals` that is not JSON or

@@ -361,3 +361,78 @@ fn a_response_inlines_values_up_to_its_byte_limit() {
     let fit = manifest::VALUE_BYTES_PER_RESPONSE / 4000;
     assert_eq!(inlined(&shown), (fit, 100 - fit));
 }
+
+/// The paths of each link a record view lists, by statement line.
+fn linked_paths(links: &[links::RecordLink]) -> Vec<(i64, Vec<String>)> {
+    links.iter().map(|l| (l.ordinal, l.paths.clone())).collect()
+}
+
+#[test]
+fn a_page_of_records_gives_the_links_that_name_each_record() {
+    let e = env();
+    let m = listed(&e);
+    let all = manifest::RecordQuery::default();
+    let page = manifest::records(&e.cat.conn, &m, &all).unwrap();
+    assert!(page.records.iter().all(|r| r.links.is_empty() && r.links_total == 0));
+    assert!(page.links_to_manifest.is_empty());
+    let a = accept(
+        &e,
+        &[
+            header(&m, json!({"base": "item"})),
+            json!({"path": "a.bin", "record": 0, "role": "data"}),
+            json!({"path": "b.bin", "record": 1, "entry": "$.name"}),
+            json!({"path": "files.jsonl"}),
+        ],
+    );
+    // A bundle that names the manifest links b.bin to record 0 as well.
+    let bundle = accept(&e, &[header(&m, json!({"base": "item", "bundle": true})), json!({"path": "b.bin", "record": 0})]);
+    let page = manifest::records(&e.cat.conn, &m, &all).unwrap();
+    let r0 = &page.records[0];
+    assert_eq!(linked_paths(&r0.links), [(0, vec!["item/a.bin".to_string()]), (0, vec!["item/b.bin".to_string()])]);
+    assert_eq!((r0.links[0].statement.as_str(), r0.links[0].role.as_deref(), r0.links[0].bundle), (a.id.as_str(), Some("data"), false));
+    assert_eq!((r0.links[1].statement.as_str(), r0.links[1].path.as_deref(), r0.links[1].bundle), (bundle.id.as_str(), Some("b.bin"), true));
+    assert_eq!(r0.links[0].blob, blob_of(&e, "item/a.bin"));
+    assert_eq!(r0.links_total, 2);
+    let r1 = &page.records[1];
+    assert_eq!((r1.links.len(), r1.links[0].entry.as_deref(), r1.links[0].ordinal), (1, Some("$.name"), 1));
+    assert!(page.records[2].links.is_empty(), "nothing names the third record");
+    // The line to the manifest as a whole names no record.
+    assert_eq!(linked_paths(&page.links_to_manifest), [(2, vec!["item/files.jsonl".to_string()])]);
+    assert_eq!(page.links_to_manifest_total, 1);
+    // A filtered page gives the links of the records on it.
+    let q = manifest::RecordQuery { path: Some("$.name".into()), equals: Some("\"b.bin\"".into()), ..Default::default() };
+    let page = manifest::records(&e.cat.conn, &m, &q).unwrap();
+    assert_eq!((page.records.len(), page.records[0].ordinal, page.records[0].links_total), (1, 1, 1));
+    // Only current statements count.
+    links::withdraw(&e.cat.conn, &a.id).unwrap();
+    let page = manifest::records(&e.cat.conn, &m, &all).unwrap();
+    assert_eq!(page.records[0].links.iter().map(|l| l.statement.clone()).collect::<Vec<_>>(), [bundle.id.clone()]);
+    assert!(page.records[1].links.is_empty() && page.links_to_manifest.is_empty());
+}
+
+#[test]
+fn an_entry_without_a_record_names_the_only_record_in_its_view() {
+    let e = env();
+    let m = sidecar(&e);
+    accept(&e, &[header(&m, json!({"base": "v"})), json!({"path": "x.mp4", "entry": "$.formats[0]"})]);
+    let page = manifest::records(&e.cat.conn, &m, &manifest::RecordQuery::default()).unwrap();
+    assert_eq!(linked_paths(&page.records[0].links), [(0, vec!["v/x.mp4".to_string()])]);
+    assert!(page.links_to_manifest.is_empty());
+}
+
+#[test]
+fn a_record_view_lists_its_first_hundred_links_and_counts_them_all() {
+    let e = env();
+    let m = listed(&e);
+    let blob = blob_of(&e, "item/a.bin");
+    let n = links::RECORD_LINKS_LIMIT + 3;
+    let mut lines = vec![header(&m, json!({}))];
+    lines.extend((0..n).map(|i| json!({"blob": blob, "record": 2, "role": format!("r{i}")})));
+    lines.extend((0..n).map(|i| json!({"blob": blob, "role": format!("w{i}")})));
+    accept(&e, &lines);
+    let page = manifest::records(&e.cat.conn, &m, &manifest::RecordQuery::default()).unwrap();
+    let r2 = &page.records[2];
+    assert_eq!((r2.links.len(), r2.links_total), (links::RECORD_LINKS_LIMIT, n));
+    assert_eq!(r2.links[0].role.as_deref(), Some("r0"));
+    assert_eq!((page.links_to_manifest.len(), page.links_to_manifest_total), (links::RECORD_LINKS_LIMIT, n));
+}

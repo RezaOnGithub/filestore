@@ -696,11 +696,17 @@ pub struct RecordQuery {
     pub contains: Option<String>,
 }
 
-/// One record, its JSON as stored, numbers and key order included.
+/// One record, its JSON as stored, numbers and key order included, with
+/// the current links that name it.
 #[derive(Serialize, Debug)]
 pub struct RecordView {
     pub ordinal: i64,
     pub data: Box<RawValue>,
+    /// The first `links::RECORD_LINKS_LIMIT` current links that name the
+    /// record, by statement and line.
+    pub links: Vec<crate::links::RecordLink>,
+    /// All of them.
+    pub links_total: usize,
 }
 
 /// A page of the records that match a query, by ordinal.
@@ -712,6 +718,10 @@ pub struct RecordsPage {
     pub offset: i64,
     pub limit: i64,
     pub records: Vec<RecordView>,
+    /// The first current links to the manifest as a whole, naming no
+    /// record, and how many there are: the same on every page.
+    pub links_to_manifest: Vec<crate::links::RecordLink>,
+    pub links_to_manifest_total: usize,
 }
 
 /// The records of manifest `id` that match `q`, a page of them.
@@ -751,16 +761,24 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
     let rows: Vec<(i64, String)> = stmt
         .query_map(params![row, q.path, q.equals, contains, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let ordinals: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    let mut linked = crate::links::record_links(conn, row, &ordinals)?;
     let records = rows
         .into_iter()
-        .map(|(ordinal, text)| Ok(RecordView { ordinal, data: RawValue::from_string(text)? }))
+        .map(|(ordinal, text)| {
+            let (links, links_total) = linked.remove(&ordinal).unwrap_or_default();
+            Ok(RecordView { ordinal, data: RawValue::from_string(text)?, links, links_total })
+        })
         .collect::<Result<_>>()?;
+    let (links_to_manifest, links_to_manifest_total) = crate::links::whole_links(conn, row)?;
     Ok(RecordsPage {
         manifest: id.to_string(),
         total,
         offset,
         limit,
         records,
+        links_to_manifest,
+        links_to_manifest_total,
     })
 }
 

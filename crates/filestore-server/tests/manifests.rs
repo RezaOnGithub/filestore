@@ -66,9 +66,9 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert!(r.body.contains("\"big\":123456789012345678901234567890"), "{}", r.body);
     let page = r.json();
     assert_eq!((&page["manifest"], &page["total"], &page["offset"], &page["limit"]), (&json!(mid), &json!(3), &json!(0), &json!(2)));
-    assert_eq!(page["records"][1], json!({"ordinal": 1, "data": {"name": "b.txt", "size": 6}}));
+    assert_eq!(page["records"][1], json!({"ordinal": 1, "data": {"name": "b.txt", "size": 6}, "links": [], "links_total": 0}));
     let next = srv.get_json(&format!("/api/manifests/{mid}/records?offset=2&limit=2"));
-    assert_eq!(next["records"], json!([{"ordinal": 2, "data": {"name": "c.txt", "tags": ["x"]}}]));
+    assert_eq!(next["records"], json!([{"ordinal": 2, "data": {"name": "c.txt", "tags": ["x"]}, "links": [], "links_total": 0}]));
     // Filters.
     let ordinals = |query: &str| -> Value {
         let p = srv.get_json(&format!("/api/manifests/{mid}/records?{query}"));
@@ -127,6 +127,21 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert!(srv.authed("GET", &format!("/api/blobs/{blob}")).send().body.contains("\"value\":123456789012345678901234567890"));
     let a = srv.get_json(&format!("/api/location?path={}", q("docs/a.txt")));
     assert_eq!((&a["links"][0]["manifest"], &a["links"][0]["entry"], &a["links"][0]["value"]), (&json!(mid), &json!("$.name"), &json!("a.txt")));
+
+    // A page of records gives the links that name each record, with the
+    // files that hold their Blobs, from one request.
+    let page = srv.get_json(&format!("/api/manifests/{mid}/records"));
+    let b_blob = b.json()["current"]["blob"].clone();
+    assert_eq!(
+        page["records"][0]["links"],
+        json!([
+            {"statement": stmt, "bundle": false, "ordinal": 0, "blob": a["current"]["blob"], "path": null, "entry": "$.name", "role": null, "paths": ["docs/a.txt"]},
+            {"statement": stmt, "bundle": false, "ordinal": 2, "blob": b_blob, "path": null, "entry": "$.big", "role": null, "paths": ["docs/b.txt"]}
+        ])
+    );
+    assert_eq!((&page["records"][0]["links_total"], &page["records"][1]["links_total"], &page["records"][2]["links_total"]), (&json!(2), &json!(1), &json!(0)));
+    assert_eq!(page["records"][1]["links"][0]["ordinal"], 1);
+    assert_eq!((&page["links_to_manifest"], &page["links_to_manifest_total"]), (&json!([]), &json!(0)));
 
     // The statements that name the manifest: not a bundle without one.
     let bundle = format!(

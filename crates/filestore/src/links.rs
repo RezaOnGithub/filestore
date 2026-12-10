@@ -1196,6 +1196,100 @@ pub fn links_of_blob(conn: &Connection, blob: i64) -> Result<Vec<LinkView>> {
     Ok(current_links(conn, blob)?.into_iter().map(|p| p.view).collect())
 }
 
+/// A current link to a manifest's record, or to the manifest as a whole,
+/// with the files that hold its Blob: what a manifest's view shows.
+#[derive(Serialize, Clone, Debug)]
+pub struct RecordLink {
+    pub statement: String,
+    pub bundle: bool,
+    /// Its line among the statement's links, from 0.
+    pub ordinal: i64,
+    pub blob: String,
+    /// In a bundle, the file's path in the bundle.
+    pub path: Option<String>,
+    pub entry: Option<String>,
+    pub role: Option<String>,
+    /// Current paths where its Blob is verified or plausible.
+    pub paths: Vec<String>,
+}
+
+/// Links listed per record, and to a manifest as a whole, at most.
+pub const RECORD_LINKS_LIMIT: usize = 100;
+
+/// Links found, at most `RECORD_LINKS_LIMIT` of them, and how many there are.
+pub type SomeLinks = (Vec<RecordLink>, usize);
+
+/// The current links of manifest row `manifest` that name one of the
+/// records `ordinals`, by record: a line with that `record`, or, in a
+/// manifest's only record, a line with `entry` alone. Each record gets its
+/// first links by statement and line, and their count.
+pub fn record_links(conn: &Connection, manifest: i64, ordinals: &[i64]) -> Result<HashMap<i64, SomeLinks>> {
+    let mut out: HashMap<i64, SomeLinks> = HashMap::new();
+    if ordinals.is_empty() {
+        return Ok(out);
+    }
+    let wanted = serde_json::to_string(ordinals)?;
+    let rows = linked(
+        conn,
+        "(k.record_ordinal IN (SELECT value FROM json_each(?2))
+          OR (k.record_ordinal IS NULL AND k.entry_path IS NOT NULL AND 0 IN (SELECT value FROM json_each(?2))))",
+        &[&manifest, &wanted],
+    )?;
+    for (record, blob, mut link) in rows {
+        let (list, total) = out.entry(record).or_default();
+        *total += 1;
+        if list.len() < RECORD_LINKS_LIMIT {
+            link.paths = crate::semantic::current_paths(conn, blob)?;
+            list.push(link);
+        }
+    }
+    Ok(out)
+}
+
+/// The current links of manifest row `manifest` to the manifest as a
+/// whole (neither `record` nor `entry`): the first by statement and line,
+/// and their count.
+pub fn whole_links(conn: &Connection, manifest: i64) -> Result<SomeLinks> {
+    let rows = linked(conn, "k.record_ordinal IS NULL AND k.entry_path IS NULL", &[&manifest])?;
+    let total = rows.len();
+    let mut list = Vec::new();
+    for (_, blob, mut link) in rows.into_iter().take(RECORD_LINKS_LIMIT) {
+        link.paths = crate::semantic::current_paths(conn, blob)?;
+        list.push(link);
+    }
+    Ok((list, total))
+}
+
+/// The current links of the manifest row `?1` that pass `cond`, each with
+/// the record it names (0 for none) and its Blob's row, by statement and
+/// line, without their paths.
+fn linked(conn: &Connection, cond: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<(i64, i64, RecordLink)>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT coalesce(k.record_ordinal, 0), k.blob_id, s.public_id, s.is_bundle, k.ordinal, b.public_id,
+                k.relative_path, k.entry_path, k.role
+         FROM link_statements s JOIN manifest_links k ON k.statement_id = s.id JOIN blobs b ON b.id = k.blob_id
+         WHERE s.manifest_id = ?1 AND {CURRENT} AND {cond}
+         ORDER BY s.id, k.ordinal"
+    ))?;
+    let rows = stmt.query_map(args, |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            RecordLink {
+                statement: r.get(2)?,
+                bundle: r.get(3)?,
+                ordinal: r.get(4)?,
+                blob: r.get(5)?,
+                path: r.get::<_, Option<Vec<u8>>>(6)?.map(|p| pathenc::encode(&p)),
+                entry: r.get(7)?,
+                role: r.get(8)?,
+                paths: Vec::new(),
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// A current link of the Blob a file holds, as the file's view shows it.
 #[derive(Serialize, Clone, Debug)]
 pub struct LocatedLink {
