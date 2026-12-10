@@ -3,7 +3,12 @@
 //! exclusive access: queries submitted meanwhile wait behind it.
 //!
 //! Only `Shared` is touched from other threads: scan progress, cancellation
-//! flags, and a snapshot of catalog info. None of it reads the database.
+//! flags, the stop flag, and a snapshot of catalog info. None of it reads
+//! the database.
+//!
+//! Once the server is stopping (`Handle::stop`), the worker starts nothing
+//! new: a job not yet begun is refused, and a scan not yet begun stays
+//! queued in the catalog, which the next start runs.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,7 +39,14 @@ pub struct Shared {
     pub status: Mutex<Status>,
     pub cancel_running: AtomicBool,
     pub cancel_queued: Mutex<HashSet<i64>>,
+    /// The server is stopping: nothing new starts, and a running scan is
+    /// cancelled.
+    pub stopping: AtomicBool,
 }
+
+/// What a job that the worker had not begun when the server began to stop
+/// answers.
+const STOPPING: &str = "the server is stopping; nothing was done, so send the request again once it has restarted";
 
 pub struct Worker {
     pub cat: Catalog,
@@ -86,7 +98,11 @@ impl Handle {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.jobs
             .send(Box::new(move |w: &mut Worker| {
-                let _ = tx.send(f(w));
+                // Begun after the stop: refused, with nothing done, so a
+                // retry after the restart, with the same request ID or
+                // not, is the first time it runs.
+                let r = if w.shared.stopping.load(Ordering::SeqCst) { Err(Error::Conflict(STOPPING.into())) } else { f(w) };
+                let _ = tx.send(r);
             }))
             .map_err(|_| Error::Conflict("the worker has stopped".into()))?;
         rx.await
@@ -95,6 +111,14 @@ impl Handle {
 
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap().clone()
+    }
+
+    /// Begin to stop: from now on the worker starts no job and no scan, and
+    /// the scan running now, if any, is cancelled. Returns its ID.
+    pub fn stop(&self) -> Option<i64> {
+        self.shared.stopping.store(true, Ordering::SeqCst);
+        self.shared.cancel_running.store(true, Ordering::SeqCst);
+        self.status().busy.map(|p| p.scan_id)
     }
 
     /// Request cancellation of a running or queued scan. Does not touch the
@@ -121,7 +145,7 @@ impl Hooks for WorkerHooks<'_> {
     }
 
     fn cancelled(&self) -> bool {
-        self.0.cancel_running.load(Ordering::SeqCst)
+        self.0.cancel_running.load(Ordering::SeqCst) || self.0.stopping.load(Ordering::SeqCst)
     }
 }
 
@@ -155,6 +179,10 @@ impl Worker {
     }
 
     fn run_scan(&mut self, id: i64) {
+        if self.shared.stopping.load(Ordering::SeqCst) {
+            // It stays queued in the catalog; the next start runs it.
+            return;
+        }
         self.shared.status.lock().unwrap().queued.retain(|q| *q != id);
         if self.shared.cancel_queued.lock().unwrap().remove(&id) {
             if let Err(e) = scan::cancel_queued(&self.cat.conn, id) {

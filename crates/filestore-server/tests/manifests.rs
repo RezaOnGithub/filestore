@@ -465,3 +465,85 @@ fn a_sidecar_suggestion_is_accepted_through_the_api() {
     let msg = srv.authed("POST", &format!("/api/suggestions/{id}/accept")).send().assert_error(StatusCode::CONFLICT);
     assert!(msg.contains("no longer offered"), "{msg}");
 }
+
+/// A converter that writes, to the file its configuration's `tag` names
+/// in `dir`, its process ID and that of a `sleep` it starts, ignoring
+/// SIGTERM, and then sleeps.
+fn tagged_sleeper(dir: &std::path::Path) -> String {
+    format!(
+        "# /// script\n# dependencies = []\n# ///\nimport json, os, signal, subprocess, sys, time\n\
+         signal.signal(signal.SIGTERM, signal.SIG_IGN)\nkid = subprocess.Popen([\"sleep\", \"600\"]).pid\n\
+         path = os.path.join({dir:?}, json.loads(sys.argv[1])[\"tag\"])\n\
+         with open(path + '.tmp', 'w') as f:\n    f.write(f'{{os.getpid()}} {{kid}}')\nos.replace(path + '.tmp', path)\ntime.sleep(600)\n",
+        dir = dir.display().to_string(),
+    )
+}
+
+#[test]
+fn a_stopping_server_starts_no_scan_that_was_waiting() {
+    if !std::process::Command::new("uv").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: `uv` is not installed");
+        return;
+    }
+    let s = common::scratch_named("uv-stop-waiting");
+    let tmp = tempfile::Builder::new().prefix("stopw").tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.local/test-tmp")).unwrap();
+    let srv = Server::start(&s);
+    let r = srv.authed("POST", "/api/converters").json(&json!({"name": "sleeper", "version": "1", "script": tagged_sleeper(tmp.path())})).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let verify = |path: &str, tag: &str, rid: &str| {
+        json!({"operation": "verify", "request_id": rid, "targets": [{"path": path, "kind": "file",
+               "manifests": [{"converter": "sleeper", "version": "1", "config": {"tag": tag}}]}]})
+    };
+    // Scan A runs its converter; the request for scan B waits behind it.
+    srv.authed("POST", "/api/scans").json(&verify("c.txt", "a", "scan-a")).send();
+    let a = pids_in(&tmp.path().join("a"));
+    let (answer, took) = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            let r = srv.authed("POST", "/api/scans").json(&verify("docs/a.txt", "b", "scan-b")).send();
+            (r.status, r.body)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        // SAFETY: a plain system call on the server's process ID.
+        unsafe {
+            libc::kill(srv.pid() as libc::pid_t, libc::SIGTERM);
+        }
+        (waiting.join(), started)
+    });
+    let exited = srv.terminate(std::time::Duration::from_secs(30));
+    assert!(exited.is_some(), "the server did not stop");
+    assert!(took.elapsed() < std::time::Duration::from_secs(10), "the server took {:?} to stop", took.elapsed());
+    // The waiting request was refused (or its connection dropped), and B's
+    // converter never started.
+    if let Ok((status, body)) = &answer {
+        assert_eq!(*status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("the server is stopping"), "{body}");
+    }
+    for pid in &a {
+        assert!(ends(*pid), "{pid} of scan A outlived the server");
+    }
+    assert!(!tmp.path().join("b").exists(), "scan B's converter started");
+
+    // After a restart: scan A was cancelled, nothing was abandoned, and no
+    // scan B was recorded; sending B again, with the same request ID, makes
+    // it once.
+    let srv = Server::start(&s);
+    let scans = srv.get_json("/api/scans");
+    let outcomes: Vec<(String, String)> = scans
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| (x["targets"][0]["path"].as_str().unwrap().to_owned(), x["outcome"].as_str().unwrap_or("").to_owned()))
+        .collect();
+    assert_eq!(outcomes, [("c.txt".to_owned(), "finished_with_gaps".to_owned())]);
+    let first = srv.authed("POST", "/api/scans").json(&verify("docs/a.txt", "b", "scan-b")).send().json();
+    let b = pids_in(&tmp.path().join("b"));
+    assert_eq!(srv.authed("POST", &format!("/api/scans/{}/cancel", first["id"])).send().json()["cancelled"], "running");
+    srv.wait_idle();
+    for pid in b {
+        assert!(ends(pid), "{pid} of scan B outlived its cancellation");
+    }
+    let again = srv.authed("POST", "/api/scans").json(&verify("docs/a.txt", "b", "scan-b")).send().json();
+    assert_eq!(first, again, "a retry with the same request ID returns the scan it made");
+    assert_eq!(srv.get_json("/api/scans").as_array().unwrap().len(), 2);
+}

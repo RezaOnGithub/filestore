@@ -408,17 +408,19 @@ fn serve(catalog: PathBuf, root: Option<PathBuf>, listen: SocketAddr, web: Optio
     })
 }
 
-/// On Ctrl-C or SIGTERM: cancel a running scan and wait briefly for it to
-/// finalize, so completed work is published rather than left for recovery
-/// as abandoned.
+/// On Ctrl-C or SIGTERM: start nothing more, cancel a running scan, and
+/// wait briefly for it to finalize, so completed work is published rather
+/// than left for recovery as abandoned. From the stop on, the worker
+/// refuses every request it has not begun, and a queued scan stays queued
+/// for the next start.
 async fn shutdown(h: &worker::Handle) {
-    let running = h.status().busy.map(|p| p.scan_id);
-    if let Some(id) = running {
+    if let Some(id) = h.stop() {
         eprintln!("cancelling scan #{id} before exit…");
-        h.cancel(id);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while h.status().busy.is_some() && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+    }
+    // Also a scan that began as the stop came is waited for: it sees the
+    // stop as a cancellation.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.status().busy.is_some() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

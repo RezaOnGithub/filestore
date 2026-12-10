@@ -512,9 +512,9 @@ own Blob is now compared by size when the file is over 1 MiB.
     exceeds a cap, or the scan is cancelled (`tool::Limits::cancelled`,
     looked at about every 100 ms), the group gets `SIGTERM`, then
     `SIGKILL` once the program has exited or after a grace period of 1 s.
-    So a cancelled scan, and a server stopping (which cancels its scan),
-    wait at most about a second for a running program, not for its
-    deadline. When the program exits normally, the rest of its group is
+    So a cancelled scan, and a server stopping (which cancels its scan
+    and starts no other, 2.1), wait at most about a second for a running
+    program, not for its deadline. When the program exits normally, the rest of its group is
     killed, so nothing it started in the background survives it.
   * The program gets `PR_SET_PDEATHSIG`: if the scanner dies (a crash, a
     `kill -9` of the CLI), the program is killed too rather than left
@@ -1222,10 +1222,10 @@ below are where they left room.
   Now the interpreter is the scanner's own child, in a process group of
   its own (1.10), and so:
   * when the scanner dies, however it dies, the interpreter is killed;
-  * at the deadline, when the scan is cancelled (a server stopping
-    cancels its scan), and when the interpreter exits, its whole group,
-    what the converter started included, gets `SIGTERM` and then
-    `SIGKILL`;
+  * at the deadline and when the scan is cancelled (a server stopping
+    cancels its scan, and starts no other, 2.1), its whole group, what
+    the converter started included, gets `SIGTERM` and then `SIGKILL`;
+    when the interpreter exits, the rest of its group gets `SIGKILL`;
   * what still is not covered: programs the converter starts itself
     outlive a scanner that crashes or is killed, because the death signal
     does not pass to them and nothing is left to kill the group (the same
@@ -1331,10 +1331,10 @@ whose environment is cached, and the built-in extractors.
 | Situation | Behavior | Impact |
 | --- | --- | --- |
 | User cancels a running scan | The scanner stops before the next attempt. It records a `cancelled` gap and publishes what it completed as `finished_with_gaps`. | Long Verify runs can be stopped without losing finished work. Cancellation waits for the **current file's read** to finish: a single 100 GiB file cannot be interrupted mid-read. A program an extractor or converter is running for it is stopped within about a second (1.10). |
-| Server receives Ctrl-C or SIGTERM | The running scan is cancelled; the server waits up to 30 s for it to finalize, then exits. | A clean stop publishes partial work. If the current file takes longer than 30 s, the process exits and the next start records the scan as *abandoned*. A running extractor or converter does not hold the stop up. |
+| Server receives Ctrl-C or SIGTERM | From then on the worker begins nothing: a request it has not begun gets 409 ("the server is stopping"), with nothing done, and a queued scan stays queued. The running scan is cancelled; the server waits up to 30 s for it to finalize, then exits. | A clean stop publishes partial work. If the current file's read takes longer than 30 s, the process exits and the next start records the scan as *abandoned*. A running extractor or converter does not hold the stop up, and no scan that was waiting starts. A request refused this way recorded nothing, so a retry after the restart, with its `request_id` or not, makes one scan. |
 | A worker job panics | The panic is caught; any open batch is rolled back; a running scan is closed as `failed` (unpublished); the worker continues. | One bad file cannot take the server down or leave a scan `running` forever. |
 | Requests submitted while a scan runs | The HTTP request waits until the worker reaches it (after the running scan), then the new scan runs. | Queuing several scans from the UI works, but each request appears to hang until the previous scan finishes. |
-| Queued scans at shutdown | Kept and re-enqueued at the next start. | A restart does not lose requested work. |
+| Queued scans at shutdown | Kept, not started, and re-enqueued at the next start. | A restart does not lose requested work. |
 | Root replaced or unmounted *during* a scan | Detected before publishing (root re-opened and compared); the scan fails unpublished. Admitted Blobs stay (§9.3). | Matches §9.2. A replace-and-restore within one scan (ABA) is not detected. |
 
 ### 2.2 Filesystem behavior
