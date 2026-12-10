@@ -19,6 +19,11 @@ const SUBMITTER = {
   configuration: "declare a directory: every current file below base, by path",
 };
 
+/** Whether a listing issue is one no scan gets past: access denied. */
+function denied(issue: string | null): boolean {
+  return !!issue && /\b(EACCES|EPERM)\b/.test(issue);
+}
+
 /** Failing lines shown at most; the rest are counted. */
 const SHOWN = 300;
 
@@ -45,9 +50,10 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
   const d = files.data;
   const unlisted = d?.incomplete.filter((x) => x.status !== "boundary") ?? [];
   const boundaries = d?.incomplete.filter((x) => x.status === "boundary") ?? [];
-  // A Verify lists a directory that was never listed or changed since; not
-  // one whose listing failed, until what made it fail is fixed.
-  const listable = unlisted.filter((x) => !x.issue);
+  // A Verify lists a directory that was never listed, changed since, or
+  // whose listing failed in passing (unstable, incomplete); not one whose
+  // access is denied, until that is fixed.
+  const listable = unlisted.filter((x) => !denied(x.issue));
   // Until the list of statements is in, whether a bundle is declared here
   // already is unknown: declaring waits for it.
   const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0 || !statements.data;
@@ -152,15 +158,18 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
                 {unlisted.slice(0, 10).map((x) => (
                   <li key={x.path} className="small">
                     {x.path === "" ? "the directory itself" : x.path} ({x.status}
-                    {x.issue ? `; its listing failed: ${x.issue}` : ""})
+                    {x.issue && denied(x.issue) ? `; access to it was denied: ${x.issue}` : x.issue ? `; its last listing failed: ${x.issue}` : ""})
                   </li>
                 ))}
                 {unlisted.length > 10 && <li className="small muted">…</li>}
               </ul>
-              {listable.length > 0 ? (
-                <p className="small">A Verify of the directory lists them, so that their files can be part of the bundle.</p>
-              ) : (
-                <p className="small">A scan will not list them until what made their listing fail is fixed, for example their permissions.</p>
+              {listable.length > 0 && (
+                <p className="small">
+                  A Verify of the directory lists {listable.length === unlisted.length ? "them" : "those not denied"}, so that their files can be part of the bundle.
+                </p>
+              )}
+              {listable.length < unlisted.length && (
+                <p className="small">A scan will not list a directory whose access is denied until its permissions allow it.</p>
               )}
             </div>
           )}
