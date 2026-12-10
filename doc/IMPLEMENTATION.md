@@ -1681,7 +1681,11 @@ field was added.
   `jsonl`, or a registered converter (by name, the newest version first)
   and, for a converter, a configuration: JSON object text, checked in the
   browser before it is sent. It submits one Verify with a file target per
-  file, naming the rendering, and opens the scan. The scan's view lists
+  file, naming the rendering, and opens the scan. A selection too large
+  for one request (the server takes 2 MiB of JSON, about 10,000 long
+  names) is refused in the dialog, which says how many such files one
+  request takes; it is not split into several scans behind the user's
+  back. The scan's view lists
   the renderings asked for, the manifests made, and each rendering that
   made none with its diagnostic, the converter's last lines of standard
   error in monospace. A scan that made nothing and failed nothing says

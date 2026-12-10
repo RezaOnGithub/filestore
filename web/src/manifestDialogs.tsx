@@ -4,12 +4,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { ApiError, api } from "./api";
+import { ApiError, BODY_LIMIT, api, bodySize, treatBody } from "./api";
 import { BundlesHere, DirPicker, IncompleteDirs, RejectedLines, UnresolvedFiles, incompleteOf, submitter, useBundlesAt } from "./bundleDialogs";
 import { PathPicker } from "./dialogs";
 import { useApi, useApp } from "./state";
 import type { Entry, FilesBelow, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
-import { baseName, byNameNewestFirst, displayPath, jsonText, parentPath, plural, shortId } from "./util";
+import { baseName, byNameNewestFirst, displayPath, fmtBytes, jsonText, parentPath, plural, shortId } from "./util";
 import { ErrorBox, Loading, Modal, PathLink, usePending } from "./widgets";
 
 // ----- treat as manifest ------------------------------------------------------
@@ -40,16 +40,21 @@ export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onC
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const isConverter = choice.startsWith("converter:");
-  const parsed = isConverter ? parseConfig(configText) : { config: {} };
+  const parsed = useMemo(() => (isConverter ? parseConfig(configText) : { config: {} }), [isConverter, configText]);
   const what = paths.length === 1 ? displayPath(paths[0]) : plural(paths.length, "file");
+  const req: ManifestRequest = useMemo(() => {
+    if (!isConverter) return { extractor: choice.slice("builtin:".length) as "json" | "jsonl" };
+    const key = choice.slice("converter:".length);
+    const i = key.indexOf("/");
+    return { converter: key.slice(0, i), version: key.slice(i + 1), config: parsed.config };
+  }, [choice, isConverter, parsed.config]);
+  // One request must fit the server's limit: a selection of thousands of
+  // long names may not. Refused here rather than split.
+  const size = useMemo(() => bodySize(treatBody(paths, req)), [paths, req]);
+  const fits = Math.max(1, Math.floor((paths.length * BODY_LIMIT * 0.95) / size));
+  const tooLarge = size > BODY_LIMIT;
   const submit = async () => {
-    if (parsed.error) return;
-    let req: ManifestRequest;
-    if (isConverter) {
-      const key = choice.slice("converter:".length);
-      const i = key.indexOf("/");
-      req = { converter: key.slice(0, i), version: key.slice(i + 1), config: parsed.config };
-    } else req = { extractor: choice.slice("builtin:".length) as "json" | "jsonl" };
+    if (parsed.error || tooLarge) return;
     setPending(true);
     setError(null);
     try {
@@ -116,10 +121,16 @@ export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onC
           )}
         </div>
       </div>
+      {tooLarge && (
+        <div className="error-box">
+          These {paths.length.toLocaleString()} files make a request of {fmtBytes(size)}, and the server takes {fmtBytes(BODY_LIMIT)} in one: about {fits.toLocaleString()} files with names
+          this long. Select fewer, and treat the rest in another request.
+        </div>
+      )}
       <ErrorBox error={error} />
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={pending || !!parsed.error} onClick={submit}>
+        <button className="primary" disabled={pending || !!parsed.error || tooLarge} onClick={submit}>
           Verify and render
         </button>
       </div>

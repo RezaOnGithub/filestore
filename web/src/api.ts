@@ -209,6 +209,23 @@ const q = (params: Record<string, string | number | boolean | undefined>) =>
 
 const rid = () => crypto.randomUUID();
 
+/** The largest JSON body the server takes (Axum's default), but for converters and statements. */
+export const BODY_LIMIT = 2 << 20;
+
+/** The body of a Verify that renders each of `paths` as a manifest. */
+export function treatBody(paths: string[], manifest: ManifestRequest) {
+  return {
+    operation: "verify",
+    targets: paths.map((path) => ({ path, kind: "file", manifests: [manifest] })),
+    request_id: rid(),
+  };
+}
+
+/** The size in bytes of a value as a JSON body. */
+export function bodySize(body: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(body)).length;
+}
+
 export const api = {
   status: () => request<ServerStatus>("GET", "/api/status"),
   tree: (path: string) => request<TreeNode[]>("GET", `/api/tree?${q({ path })}`),
@@ -299,12 +316,7 @@ export const api = {
     request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/undo-dismiss`, { base, request_id: rid() }),
   bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
   /** Verify files, each rendered as a manifest the way `manifest` says. */
-  treatAsManifests: (paths: string[], manifest: ManifestRequest) =>
-    request<{ id: number; public_id: string }>("POST", "/api/scans", {
-      operation: "verify",
-      targets: paths.map((path) => ({ path, kind: "file", manifests: [manifest] })),
-      request_id: rid(),
-    }),
+  treatAsManifests: (paths: string[], manifest: ManifestRequest) => request<{ id: number; public_id: string }>("POST", "/api/scans", treatBody(paths, manifest)),
   converters: () => request<Converter[]>("GET", "/api/converters"),
   converter: (name: string, version: string) =>
     request<ConverterDetail>("GET", `/api/converters/${encodeURIComponent(name)}/${encodeURIComponent(version)}`),
