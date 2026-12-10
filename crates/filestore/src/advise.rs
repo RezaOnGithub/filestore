@@ -1538,8 +1538,9 @@ impl<'a> Names<'a> {
 
 /// Sidecar manifests to link to the file beside them that they describe:
 /// one suggestion per directory, for every manifest of one record held by
-/// a verified file there whose name describes exactly one other verified
-/// file there that is no manifest itself, and that a path line names now,
+/// a verified file there whose name describes exactly one other current
+/// regular file there that is no manifest itself, whatever its evidence,
+/// when that file is verified and a path line names it now,
 /// unless a current statement about the manifest links that file's Blob
 /// already. IMPLEMENTATION.md 1.11 gives the rules.
 fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
@@ -1565,9 +1566,10 @@ fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
            AND NOT EXISTS (SELECT 1 FROM link_statements n WHERE n.replaces_statement_id = s.id)",
     )?;
     let linked: HashSet<(i64, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    // Verified files, by directory.
+    // Every current regular file, by directory: a sidecar is ambiguous
+    // when two of them match it by name, whatever their evidence.
     let mut by_dir: BTreeMap<Vec<u8>, Vec<i64>> = BTreeMap::new();
-    for id in ctx.files_where(|c| file_status(&c.content, c.modified_any) == "verified" && c.issue.is_none() && c.blob.is_some()) {
+    for id in ctx.files_where(|_| true) {
         let c = &ctx.current[&id];
         if let Some(dir) = c.parent.and_then(|p| ctx.current.get(&p)) {
             by_dir.entry(dir.path.clone()).or_default().push(id);
@@ -1580,9 +1582,22 @@ fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
         let mut evidence = Vec::new();
         let mut seen: HashSet<(String, String)> = HashSet::new();
         let names: Vec<&[u8]> = files.iter().map(|f| pathenc::file_name(&ctx.current[f].path)).collect();
+        let verified: Vec<bool> = files
+            .iter()
+            .map(|f| {
+                let c = &ctx.current[f];
+                file_status(&c.content, c.modified_any) == "verified" && c.issue.is_none() && c.blob.is_some()
+            })
+            .collect();
+        // A verified file whose content is a manifest is a sidecar, never
+        // the file a sidecar describes.
+        let is_manifest = |f: usize| verified[f] && ctx.current[&files[f]].blob.is_some_and(|b| manifests.contains_key(&b));
         let mut index = Names::new(&names);
         for (mi, m) in files.iter().enumerate() {
             let mc = &ctx.current[m];
+            if !verified[mi] {
+                continue;
+            }
             let Some(of_m) = mc.blob.and_then(|b| manifests.get(&b)) else { continue };
             if !of_m.iter().any(|x| x.2 == 1) {
                 continue;
@@ -1592,9 +1607,13 @@ fn sidecar_links(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
             let described: Vec<usize> = index
                 .described(stem)
                 .into_iter()
-                .filter(|&f| f != mi && !ctx.current[&files[f]].blob.is_some_and(|b| manifests.contains_key(&b)))
+                .filter(|&f| f != mi && !is_manifest(f))
                 .collect();
+            // Exactly one file matches, and it is verified.
             let [f] = described.as_slice() else { continue };
+            if !verified[*f] {
+                continue;
+            }
             let fc = &ctx.current[&files[*f]];
             let f_blob = fc.blob.expect("a verified file has a Blob");
             if !links::resolves(conn, epoch, &fc.path)? {

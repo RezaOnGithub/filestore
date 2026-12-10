@@ -737,21 +737,29 @@ proposes linking a manifest to the file beside it that it describes,
 under rules the coordinator set:
 
 * **Candidates.** A manifest M whose Blob is held by a current, verified
-  file at `dir/m` (verified, and no failed last read), and a current,
-  verified regular file `dir/f` in the same directory, `f` ≠ `m`, where
+  file at `dir/m` (verified, and no failed last read), and a current
+  regular file `dir/f` in the same directory, whatever its evidence,
+  `f` ≠ `m`, where
   `f`'s name without its last extension, or `f`'s whole name, equals
   `m`'s name without its last extension or is a prefix of it that ends
   at a dot: `x.json`, `x.info.json`, and `x.mp4.json` each describe
   `x.mp4`; `x.json` does not describe `xy.mp4`. Names compare as bytes,
   case and all. Two readings of the rules: `m` must have an extension
   (the part after its last dot, which is not its first byte), and a
-  file whose Blob has any manifest is "itself a manifest" and so never
-  the described file: of two sidecars of one stem, `x.json` and
-  `x.info.json`, each describes `x.mp4` once both are manifests, and
+  verified file whose Blob has any manifest is "itself a manifest" and
+  so never the described file: of two sidecars of one stem, `x.json`
+  and `x.info.json`, each describes `x.mp4` once both are manifests, and
   while `x.json` is no manifest, `x.info.json` describes two files and
-  nothing is proposed.
+  nothing is proposed. **Ambiguity counts every current regular file**
+  (a decision after the review): `z.json` beside `z.mp4`, verified, and
+  `z.mkv`, only listed or unidentified, describes two files, and nothing
+  is proposed; so does a sidecar beside a file whose content was a
+  manifest and may have been modified since, which could be anything.
+  The earlier rule, counting verified files only, proposed `z.json →
+  z.mp4`, and verifying `z.mkv` later withdrew the proposal but not a
+  link already accepted.
 * **Only where the answer is unambiguous and new.** Exactly one `f`
-  qualifies for `m`; a `path` line naming `f` resolves now (the rules of
+  qualifies for `m`, and it is verified; a `path` line naming `f` resolves now (the rules of
   1.17, so that what is proposed is what a statement accepts); and no
   current statement naming M links `f`'s Blob already, with any line
   (a record, an entry, or the manifest as a whole). Only a manifest of

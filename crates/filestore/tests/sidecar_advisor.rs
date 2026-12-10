@@ -298,3 +298,26 @@ fn evidence_is_capped_and_counted() {
     assert_eq!(accepted.len(), n);
     assert!(proposed(&e).is_empty());
 }
+
+#[test]
+fn ambiguity_counts_every_current_file_whatever_its_evidence() {
+    let e = env();
+    verify_with_sidecars(&e, "z", &[("z.mp4", b"video z"), ("z.json", RECORD)], &["z.json"]);
+    assert_eq!(proposed(&e), [triple("z", "z.json", "z.mp4")]);
+    // z.mkv appears and is only listed: z.json describes two files now, so
+    // nothing is proposed, before as after z.mkv is verified.
+    e.write("z/z.mkv", b"another video");
+    e.scan(Operation::Inventory, vec![dir("z", None)]);
+    assert_eq!(e.state("z/z.mkv").unwrap().content, "unidentified");
+    assert!(proposed(&e).is_empty(), "{:?}", proposed(&e));
+    e.verify(vec![file("z/z.mkv")]);
+    assert!(proposed(&e).is_empty(), "{:?}", proposed(&e));
+    // A file whose content was a manifest, now possibly modified, may be
+    // anything: it counts too.
+    verify_with_sidecars(&e, "w", &[("w.mp4", b"video w"), ("w.info.json", RECORD), ("w.json", b"{\"n\": 1}")], &["w.info.json", "w.json"]);
+    assert_eq!(proposed(&e).iter().filter(|p| p.0 == "w").count(), 2, "{:?}", proposed(&e));
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    e.write("w/w.json", b"{\"n\": 2}");
+    e.scan(Operation::Inventory, vec![dir("w", None)]);
+    assert!(proposed(&e).iter().all(|p| p.0 != "w"), "w.info.json describes w.mp4 and w.json: {:?}", proposed(&e));
+}
