@@ -603,8 +603,7 @@ impl Projector<'_> {
                                 issue_read_id = NULL, ruled_out = NULL,
                                 changed_seq = CASE WHEN content != 'verified' OR content_blob_id IS NOT ?2
                                                         OR ev_size IS NOT ?5 OR ev_mtime_ns IS NOT ?6
-                                                        OR ev_ctime_ns IS NOT ?7 OR ruled_out IS NOT NULL
-                                                        OR issue IS NOT NULL
+                                                        OR ev_ctime_ns IS NOT ?7 OR issue IS NOT NULL
                                                    THEN ?8 ELSE changed_seq END
                          WHERE id = ?1",
                     )?
@@ -620,7 +619,7 @@ impl Projector<'_> {
                     .compared_blob_id
                     .is_some_and(|b| occ.ruled_out.contains(&b) || occ.verified_blob_id.is_some_and(|v| v != b));
                 if mismatch && let Some(b) = r.compared_blob_id {
-                    self.rule_out(occ_id, &occ.ruled_out, b)?;
+                    self.rule_out(occ_id, &occ.ruled_out, occ.verified_blob_id, b)?;
                 }
                 let record_only = match occ.content.as_str() {
                     // A contradiction stands until a full read (§7.3): only
@@ -671,16 +670,25 @@ impl Projector<'_> {
     /// ruled out at this occurrence since its last full read, which empties
     /// them. None of them is sampled again (`scan::Run::comparison`), and a
     /// match with one would change nothing.
-    fn rule_out(&self, occ_id: i64, before: &[i64], blob: i64) -> Result<()> {
+    ///
+    /// What the occurrence holds changes (`changed_seq`) only when `blob`
+    /// was not ruled out already: a Blob other than the one the last full
+    /// read recognized (`verified`) was, by that read, so storing it is
+    /// bookkeeping.
+    fn rule_out(&self, occ_id: i64, before: &[i64], verified: Option<i64>, blob: i64) -> Result<()> {
         if before.contains(&blob) {
             return Ok(());
         }
         let mut all = before.to_vec();
         all.push(blob);
         all.sort_unstable();
+        let newly = !verified.is_some_and(|v| v != blob);
         self.conn
-            .prepare_cached("UPDATE occurrences SET ruled_out = ?2, changed_seq = ?3 WHERE id = ?1")?
-            .execute(params![occ_id, serde_json::to_string(&all)?, self.seq])?;
+            .prepare_cached(
+                "UPDATE occurrences SET ruled_out = ?2, changed_seq = CASE WHEN ?4 THEN ?3 ELSE changed_seq END
+                 WHERE id = ?1",
+            )?
+            .execute(params![occ_id, serde_json::to_string(&all)?, self.seq, newly])?;
         Ok(())
     }
 

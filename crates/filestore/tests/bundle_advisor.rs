@@ -550,3 +550,71 @@ fn an_unresolved_check_of_a_base_that_was_opened_still_proposes_a_verify() {
     assert_eq!(state, "unresolved");
     assert_eq!(proposed(&e), vec![(Operation::Verify, "c".into(), stmt)]);
 }
+
+/// c/a.txt edited to another size after `old` was declared, verified as
+/// what it is now; `old` checked there: damaged.
+fn damaged_by_an_edit(e: &Env) -> String {
+    e.write("c/a.txt", b"alpha");
+    e.write("c/b.txt", b"bravo");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let old = declare_paths(e, "c", &["a.txt", "b.txt"]);
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    e.write("c/a.txt", b"alpha, edited");
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    assert_eq!(check(e, Operation::Check, &old, "c"), "damaged");
+    old
+}
+
+#[test]
+fn a_damaged_bundle_is_not_proposed_again_after_a_verify_of_an_unchanged_tree() {
+    let e = env();
+    let old = damaged_by_an_edit(&e);
+    assert_eq!(settle(&e), 0);
+    // The Verify reads a.txt again, as what it was; the Blob the check
+    // ruled out there was ruled out already by the last full read.
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    assert!(proposed(&e).is_empty(), "{:?}", proposed(&e));
+    assert!(!newer_at(&e, &old, "c"));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn bundles_at_one_base_that_expect_different_content_converge() {
+    let e = env();
+    let old = damaged_by_an_edit(&e);
+    let new = declare_paths(&e, "c", &["a.txt", "b.txt"]);
+    assert_eq!(check(&e, Operation::Check, &new, "c"), "intact");
+    assert_eq!(check(&e, Operation::Check, &old, "c"), "damaged");
+    // `old`'s Blob for a.txt was ruled out there by the last full read:
+    // the size mismatch that rules it out again changes nothing.
+    assert!(!newer_at(&e, &new, "c"));
+    assert_eq!(settle(&e), 0);
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    assert!(proposed(&e).is_empty(), "{:?}", proposed(&e));
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn bundles_that_expect_different_content_in_a_large_file_converge() {
+    // The file is over 1 MiB, so a Check samples it rather than read it.
+    let e = env();
+    e.write("x/a.txt", b"alpha");
+    e.write("x/big.bin", &big(7, BIG));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let one = declare_paths(&e, "x", &["a.txt", "big.bin"]);
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    e.write("x/big.bin", &big(8, BIG + 100));
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    let two = declare_paths(&e, "x", &["a.txt", "big.bin"]);
+    assert_eq!(check(&e, Operation::Check, &two, "x"), "plausibly_intact");
+    assert_eq!(check(&e, Operation::Check, &one, "x"), "damaged");
+    assert!(!newer_at(&e, &two, "x"), "ruling out what the last full read ruled out is no change");
+    assert_eq!(settle(&e), 0);
+    for _ in 0..2 {
+        e.scan(Operation::Verify, vec![dir("", None)]);
+        e.scan(Operation::Check, vec![dir("", None)]);
+        assert!(proposed(&e).is_empty(), "{:?}", proposed(&e));
+        assert!(!newer_at(&e, &one, "x") && !newer_at(&e, &two, "x"));
+    }
+    e.assert_rebuild_matches();
+}

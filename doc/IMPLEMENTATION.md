@@ -1007,7 +1007,12 @@ ID suffices.
   its kind, size, or timestamps, its content state (verified, plausible,
   changed, unidentified) or Blob, the metadata of the read behind that
   content evidence (which decides *modified?*), the Blobs ruled out there,
-  or its issue changed. Observing the file again with the same metadata
+  or its issue changed. The Blobs ruled out are the effective set: every
+  Blob but the one the last full read recognized, with any a comparison
+  ruled out since; not the stored list (`occurrences.ruled_out`), so
+  storing a Blob that the last full read already ruled out, or emptying
+  the list in a full read that recognizes the same Blob again, is no
+  change. Observing the file again with the same metadata
   and reaching the same conclusion is no change, whatever the scan; so is
   recording another comparison (`check_result`), which otherwise would
   let overlapping bundles that expect different Blobs at one path set
