@@ -204,6 +204,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             kind: if is_dir { TargetKind::Dir } else { TargetKind::File },
             depth: if is_dir { depth } else { None },
             compare_blob: None,
+            manifests: Vec::new(),
         });
     }
     if targets.is_empty() {
@@ -212,6 +213,7 @@ fn cli_scan(catalog: &Path, operation: &str, paths: &[PathBuf], depth: Option<u3
             kind: TargetKind::Dir,
             depth,
             compare_blob: None,
+            manifests: Vec::new(),
         });
     }
     let r = scan::submit(&cat.conn, &ScanRequest { operation, targets, extractors, bundle: None }, None)?;

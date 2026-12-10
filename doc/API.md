@@ -238,7 +238,9 @@ by public Blob IDs. Sampling-policy names such as
 hex digits in an artifact's name, which hash the extractor's version and
 settings. The catalog also keeps a BLAKE3 hash of each artifact, to notice
 when a re-run would produce a different one; it is a fingerprint of the
-content, like the thumbnail itself, and no response contains it.
+content, like the thumbnail itself, and no response contains it. Nor does
+any response contain the hash it keeps of each [manifest](#manifests)'s
+records, for the same purpose.
 
 ## Common objects
 
@@ -255,12 +257,15 @@ A scan target, in requests and responses.
 | `kind` | `"dir"` \| `"file"` | Required. `"dir"` for the root. |
 | `depth` | integer ≥ 0 \| null | `"dir"` only; optional. Descendant-directory levels to enter: `0` lists the directory and handles its own files; absent or `null` is unlimited. Omitted in responses when unlimited. A `"file"` target with a depth is rejected. |
 | `compare_blob` | string \| null | `"file"` targets of a `check` or `verify` only; optional. A Blob ID to compare the file with instead of the usual one; see below. Omitted in responses when absent. |
+| `manifests` | object[] | `"file"` targets of a `verify` only; optional. Renderings that make the file a [manifest](#manifests): each `{"extractor": "json" \| "jsonl"}` or `{"converter": name, "version": version, "config": object}`. Omitted in responses when empty. |
 
 The server normalizes targets: it re-encodes paths, drops duplicates and
 targets covered by another target, and sorts them. A file target with
-`compare_blob` is kept even when a directory target covers it, and a
-plain target for the same file merges into it. Scan views show the
-normalized list.
+`compare_blob` or `manifests` is kept even when a directory target covers
+it, and a plain target for the same file merges into it; two targets for
+one file ask for the renderings of both. Scan views show the normalized
+list, each rendering with its `config` (`{}` when absent), sorted, each
+once.
 
 **Comparing with a named Blob** (DESIGN.md §6.1). Usually a `check`
 compares a file with the content last verified at its path. `compare_blob`
@@ -407,7 +412,7 @@ why. Otherwise, a scan that failed on an integrity error included, it is:
 
 | Field | Type | |
 | --- | --- | --- |
-| `counts` | object | Integers: `dirs_listed`, `listing_failures`, `listing_retries`, `entries`, `files_verified` (full reads that recognized content), `blobs_new`, `blobs_recognized`, `sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline`, `unreadable`, `unstable`, `not_regular`, `integrity_errors`, `location_unconfirmed`, `read_retries`, `bytes_read`, `boundaries`, `symlinks`, `other_types`, `extractor_runs` (runs of requested extractors such as `thumbnail`; content that already has a result for the extractor is skipped and not counted), `extractor_failures` (of those, the ones that produced nothing; each has a diagnostic). |
+| `counts` | object | Integers: `dirs_listed`, `listing_failures`, `listing_retries`, `entries`, `files_verified` (full reads that recognized content), `blobs_new`, `blobs_recognized`, `sample_match`, `sample_mismatch`, `size_mismatch`, `no_baseline`, `unreadable`, `unstable`, `not_regular`, `integrity_errors`, `location_unconfirmed`, `read_retries`, `bytes_read`, `boundaries`, `symlinks`, `other_types`, `extractor_runs` (runs of requested extractors such as `thumbnail` and of converters; content that already has a result for the extractor is skipped and not counted), `extractor_failures` (of those, and of the renderings by `json` and `jsonl`, the ones that produced nothing; each has a diagnostic), `manifests` (manifests stored: renderings of content that had none under that identity). |
 | `gaps` | integer | Number of gaps. |
 | `gaps_by_code` | object | [Gap code](#gap-codes) → count. |
 | `targets` | object[] | Per requested target: its `path`, `kind`, `depth` (omitted when unlimited), `status` (a [target status](#target-statuses)), and `reason` (omitted unless the target failed or was not started). |
@@ -430,7 +435,7 @@ A scan request and its execution (`GET /api/scans`).
 | `started_at`, `finished_at` | integer \| null | |
 | `publication_seq` | integer \| null | Set when the scan was published (`succeeded` or `finished_with_gaps`). |
 | `summary` | object \| null | The [scan summary](#scan-summary). |
-| `policy` | object \| null | Set when it started: `retry_limit` (integer), `sampling` (policy name or null for Inventory), `extractors` (null for Inventory), `boundaries` (a sentence). `extractors` lists the extractors that ran on the scan's full reads, the default ones and those the request named, as `{name, version, config}`: the identity under which their results are stored, `config` being canonical JSON text. |
+| `policy` | object \| null | Set when it started: `retry_limit` (integer), `sampling` (policy name or null for Inventory), `extractors` (null for Inventory), `manifests`, `boundaries` (a sentence). `extractors` lists the extractors that ran on the scan's full reads, the default ones and those the request named, as `{name, version, config}`: the identity under which their results are stored, `config` being canonical JSON text. `manifests` lists the renderings its targets ask for, each once, as the identity of the [manifests](#manifests) they make: `{kind, name, version, config}`. |
 | `error` | string \| null | Why it failed, was cancelled before it started, or was abandoned. |
 | `scanner_version` | string \| null | |
 | `advisor` | string \| null | The advisor whose accepted suggestion requested the scan. |
@@ -599,10 +604,12 @@ root replaced or on another filesystem when it starts also sets
 Severity `info`, `warning`, or `error`. Codes: every gap code and fatal
 code, plus `listing_retry`, `read_retry`, `entry_metadata_failed`,
 `baseline_conflict`, `extractor_output_conflict` (a re-run produced a
-different result; the first is kept), and, as warnings for an extractor
-that produced nothing for a file, `extractor_tool_missing` (a program it
-needs is not installed), `extractor_timeout` (killed at the deadline), and
-`extractor_failed`. None of these is a gap: the file's content result
+different result, or rendered other records as a manifest; the first is
+kept), and, as warnings for an extractor that produced nothing for a file,
+`extractor_tool_missing` (a program it needs is not installed),
+`extractor_timeout` (killed at the deadline), and `extractor_failed`. A
+rendering that made no [manifest](#manifests) says so: `jsonl: no manifest:
+line 2 is blank`. None of these is a gap: the file's content result
 stands.
 
 ### Advisors
@@ -671,6 +678,9 @@ the full reads of a `verify` request that names them in `extractors`:
   thumbnail under the same identity is skipped. A missing tool, a failure,
   or a run longer than 30 s gives a [diagnostic](#diagnostics) and no
   result.
+
+`json` and `jsonl` are not named in `extractors`: they render a file as a
+[manifest](#manifests), which a file target asks for in `manifests`.
 
 ### Cancellation results
 
@@ -977,7 +987,12 @@ needs no request, runs on its full reads), that name an unknown or a
 default extractor or one extractor twice, or whose settings the extractor
 refuses. 400 also for a [`compare_blob`](#target) on a directory target
 or in an `inventory`, or two different ones for one file; 404 for one that
-names an unknown Blob. For `bundle`: 400 in an `inventory`, without
+names an unknown Blob. 400 for [`manifests`](#target) on a directory
+target or in a `check` or `inventory`, and for a rendering that names
+neither or both of `extractor` and `converter`, a built-in extractor other
+than `json` and `jsonl`, a built-in with a `version` or a `config` other
+than `{}`, a converter without `version`, or a `config` that is not an
+object; 404 for a converter not registered under that name and version. For `bundle`: 400 in an `inventory`, without
 exactly one target that is a directory of unlimited depth, or for a
 statement that is not a bundle; 404 for an unknown statement; 409 for one
 that is superseded or withdrawn. A target that does not exist is not an
@@ -1160,6 +1175,40 @@ Response: `{}`. 400 for a removed revision.
 #### `DELETE /api/revisions/{id}`
 
 Removes the revision. Response: `{}`. 404 if unknown or already removed.
+
+### Manifests
+
+A manifest (DESIGN.md §12.1) is a Blob whose content an extractor has
+rendered as JSON records, kept in the catalog one row per record. The file
+itself is plain and stays where it is: making it a manifest adds no file
+to the tree and changes nothing in it. A file becomes a manifest only
+because a `verify` request asks for it, in a file target's
+[`manifests`](#target); that request is the record of the decision, also
+when rendering fails. Two built-in extractors render files that are JSON
+already:
+
+* `json`: the file is one JSON document, one record;
+* `jsonl`: JSON Lines, one record per line.
+
+A record is any JSON value, parsed strictly (no comments, trailing commas,
+`NaN`, …). JSON Lines must be UTF-8 with every line one JSON value, which
+JSON whitespace may surround (a `\r` before the `\n` is allowed); only the
+final line terminator is optional. A blank line, a byte-order mark,
+anything after a value on its line, or bytes that are not UTF-8 fail the
+whole file. An empty file is a JSON Lines manifest without records, and
+not a JSON document. A file over 64 MiB is not rendered.
+
+The records come from the full read that recognized the file's Blob and
+are stored with its content result, whether or not the file's location
+could be confirmed and whether or not the scan is published. A rendering
+that fails stores nothing: the file stays an ordinary Blob, and a
+[diagnostic](#diagnostics) says why. There is one manifest per Blob and
+identity (`kind` `builtin` and the extractor's name, version, and
+configuration): rendering the same content again stores nothing new, and
+records that differ from the stored ones are an
+`extractor_output_conflict` that keeps the first. Identical bytes found
+elsewhere have the same manifest. `filestore rebuild` leaves manifests
+alone: they are evidence, like a Blob's metadata.
 
 ### Link statements
 

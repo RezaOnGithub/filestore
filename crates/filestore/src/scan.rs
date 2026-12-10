@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::extract::{self, ArtifactOut, ExtractorRequest, MakeStream, SeekError, SeekingExtractor, Selected, Settings, StreamExtractor};
 use crate::fsx::{self, Kind, Meta};
 use crate::ids::{new_public_id, now_ms};
+use crate::manifest::{self, ManifestRequest, Rendered};
 use crate::pathenc;
 use crate::sample::{self, Plan, SamplePolicy, TokenHasher};
 use crate::{Catalog, Error, Result, artifacts, catalog, project};
@@ -89,6 +90,11 @@ pub struct Target {
     /// §6.1). It selects what to test and asserts nothing about the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare_blob: Option<String>,
+    /// File targets of a Verify only: renderings that make the file a
+    /// manifest (DESIGN.md §12.1), wherever the scan reaches it. The
+    /// request is the durable record of that decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manifests: Vec<ManifestRequest>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -111,8 +117,9 @@ pub struct ScanRef {
 }
 
 /// Validate, deduplicate, and drop targets covered by other targets. A file
-/// target that names a comparison Blob is kept even when a directory target
-/// covers it: the comparison applies wherever the scan reaches the file.
+/// target that names a comparison Blob or manifests is kept even when a
+/// directory target covers it: they apply wherever the scan reaches the
+/// file.
 pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
     let mut decoded: Vec<(Vec<u8>, Target)> = Vec::new();
     for t in targets {
@@ -127,6 +134,9 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
             TargetKind::Dir if t.compare_blob.is_some() => {
                 return Err(Error::Invalid("only a file target can name a comparison Blob".into()));
             }
+            TargetKind::Dir if !t.manifests.is_empty() => {
+                return Err(Error::Invalid("only a file target can be rendered as a manifest".into()));
+            }
             _ => {}
         }
         decoded.push((
@@ -136,28 +146,34 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
                 kind: t.kind,
                 depth: t.depth,
                 compare_blob: t.compare_blob.clone(),
+                manifests: manifest::normalize(&t.manifests)?,
             },
         ));
     }
     decoded.sort_by(|a, b| a.0.cmp(&b.0));
     decoded.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     // A file named twice is one target: the one that names a comparison
-    // Blob stands for both, and two different Blobs conflict.
+    // Blob stands for both, and two different Blobs conflict. It renders
+    // the manifests that either asks for.
     let mut merged: Vec<(Vec<u8>, Target)> = Vec::with_capacity(decoded.len());
     for (path, t) in decoded {
         let earlier = merged.iter_mut().find(|(p, u)| t.kind == TargetKind::File && u.kind == TargetKind::File && *p == path);
         match earlier {
             None => merged.push((path, t)),
-            Some((_, u)) => match (&u.compare_blob, &t.compare_blob) {
-                (Some(a), Some(b)) if a != b => {
-                    return Err(Error::Invalid(format!(
-                        "{} is named twice, with the comparison Blobs {a} and {b}",
-                        pathenc::display(&path)
-                    )));
+            Some((_, u)) => {
+                match (&u.compare_blob, &t.compare_blob) {
+                    (Some(a), Some(b)) if a != b => {
+                        return Err(Error::Invalid(format!(
+                            "{} is named twice, with the comparison Blobs {a} and {b}",
+                            pathenc::display(&path)
+                        )));
+                    }
+                    (None, Some(_)) => u.compare_blob = t.compare_blob,
+                    _ => {}
                 }
-                (None, Some(_)) => u.compare_blob = t.compare_blob,
-                _ => {}
-            },
+                let both = [u.manifests.as_slice(), t.manifests.as_slice()].concat();
+                u.manifests = manifest::normalize(&both)?;
+            }
         }
     }
     let decoded = merged;
@@ -195,7 +211,7 @@ pub fn normalize_targets(targets: &[Target]) -> Result<Vec<Target>> {
     };
     Ok(decoded
         .iter()
-        .filter(|(p, t)| t.compare_blob.is_some() || !covered(p, t))
+        .filter(|(p, t)| t.compare_blob.is_some() || !t.manifests.is_empty() || !covered(p, t))
         .map(|(_, t)| t.clone())
         .collect())
 }
@@ -213,7 +229,18 @@ pub fn submit(conn: &Connection, req: &ScanRequest, provenance_id: Option<i64>) 
             req.operation.as_str()
         )));
     }
+    if req.operation != Operation::Verify && req.targets.iter().any(|t| !t.manifests.is_empty()) {
+        // DESIGN.md §12.1: a Verify request marks a file as a manifest; the
+        // records come from its full read, and Check runs no extractor.
+        return Err(Error::Invalid(format!(
+            "a {} request cannot render manifests; only a verify request may",
+            req.operation.as_str()
+        )));
+    }
     let targets = normalize_targets(&req.targets)?;
+    for m in targets.iter().flat_map(|t| &t.manifests) {
+        manifest::rendering(conn, m)?;
+    }
     for blob in targets.iter().filter_map(|t| t.compare_blob.as_deref()) {
         if req.operation == Operation::Inventory {
             return Err(Error::Invalid(
@@ -326,6 +353,9 @@ struct Counts {
     /// because its result exists is not counted.
     extractor_runs: u64,
     extractor_failures: u64,
+    /// Manifests stored: renderings of content that had none under their
+    /// identity.
+    manifests: u64,
 }
 
 #[derive(Serialize)]
@@ -371,6 +401,10 @@ struct Stream {
     outputs: Vec<Output>,
     /// Seeking extractors that ran and produced nothing.
     failures: Vec<Failure>,
+    /// Renderings of the file as a manifest (`Run::renderings` indices),
+    /// and those that produced nothing, with why.
+    manifests: Vec<(usize, Rendered)>,
+    manifest_failures: Vec<(usize, SeekError)>,
 }
 
 /// A seeking extractor's run that produced nothing, under its identity.
@@ -460,6 +494,10 @@ struct Run<'a> {
     /// Root-relative path → the Blob the request names for comparing the
     /// file there (`Target::compare_blob`).
     requested: HashMap<Vec<u8>, i64>,
+    /// The manifest renderings the request asks for, and by root-relative
+    /// path the files they render (`Target::manifests`).
+    renderings: Vec<manifest::Rendering>,
+    rendered_at: HashMap<Vec<u8>, Vec<usize>>,
 }
 
 /// The extractors that run on this scan's full reads: the default ones,
@@ -518,6 +556,7 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
     let selected: Vec<Selected> = serde_json::from_str(&selected_json)?;
     let policy = SamplePolicy::default();
     let policy_id = ensure_policy(conn, &policy)?;
+    let renderings = manifest::renderings(conn, &targets);
     let extractors = if op == Operation::Inventory {
         Ok(Extractors::default())
     } else {
@@ -529,6 +568,10 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         "extractors": match &extractors {
             Ok(x) if op != Operation::Inventory => x.identities(),
             _ => Value::Null,
+        },
+        "manifests": match &renderings {
+            Ok((r, _)) => r.iter().map(manifest::Rendering::identity).collect(),
+            Err(_) => Value::Null,
         },
         "boundaries": "symlinks not followed; mounts not crossed",
     });
@@ -547,6 +590,10 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
     let requested = match requested_comparisons(conn, &targets, bundle) {
         Ok(r) => r,
         Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested comparisons: {e}")),
+    };
+    let (renderings, rendered_at) = match renderings {
+        Ok(r) => r,
+        Err(e) => return fail_scan(conn, scan_id, "scanner_error", &format!("cannot resolve the requested manifests: {e}")),
     };
     let mut progress = Progress {
         scan_id,
@@ -644,6 +691,8 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
         catalog_dir: cat.dir().to_path_buf(),
         settings: cat.extraction.clone(),
         requested,
+        renderings,
+        rendered_at,
     };
     let executed = run.execute(&targets, &root_meta).and_then(|r| {
         run.commit_batch()?;
@@ -1605,7 +1654,7 @@ impl Run<'_> {
         if meta.size >= LARGE_READ {
             self.commit_batch()?;
         }
-        let s = self.stream(file, meta)?;
+        let s = self.stream(file, meta, rel)?;
         let lc = self.location_check(rel, meta);
         self.batch()?;
         let stable = s.error.is_none() && s.after.is_some_and(|a| a.stable_against(meta)) && s.bytes == meta.size;
@@ -1623,8 +1672,13 @@ impl Run<'_> {
         Ok(content)
     }
 
-    fn stream(&mut self, file: &mut File, meta: &Meta) -> Result<Stream> {
+    fn stream(&mut self, file: &mut File, meta: &Meta, rel: &[u8]) -> Result<Stream> {
         let mut hasher = blake3::Hasher::new();
+        // The renderings that make this file a manifest; the built-in ones
+        // keep the bytes as they are read.
+        let wanted = self.rendered_at.get(rel).cloned().unwrap_or_default();
+        let builtin = wanted.iter().any(|&i| self.renderings[i].kind == manifest::Kind::Builtin);
+        let mut buffer = builtin.then(|| manifest::Buffer::new(self.settings.manifest_limit));
         let mut token = match self.policy.plan(meta.size) {
             Plan::Full => None,
             Plan::Blocks(b) => Some(TokenHasher::new(&self.policy, meta.size, b)),
@@ -1646,6 +1700,9 @@ impl Run<'_> {
                     for e in extractors.iter_mut() {
                         e.feed(chunk);
                     }
+                    if let Some(b) = buffer.as_mut() {
+                        b.feed(chunk);
+                    }
                     offset += n as u64;
                     self.counts.bytes_read += n as u64;
                     self.report(false);
@@ -1665,6 +1722,7 @@ impl Run<'_> {
         let digest = *hasher.finalize().as_bytes();
         let mut outputs = Vec::new();
         let mut failures = Vec::new();
+        let (mut manifests, mut manifest_failures) = (Vec::new(), Vec::new());
         if error.is_none() {
             for e in extractors.iter_mut() {
                 if let Some(payload) = e.finish() {
@@ -1677,9 +1735,23 @@ impl Run<'_> {
                     });
                 }
             }
-            // Seeking extractors run here, on the same handle, before the
-            // final handle comparison, so that it covers their time (§3.4).
             if offset == meta.size {
+                // The built-in renderings, from the bytes read.
+                for &i in &wanted {
+                    let r = &self.renderings[i];
+                    let Some(b) = buffer.as_ref().filter(|_| r.kind == manifest::Kind::Builtin) else { continue };
+                    let rendered = b.bytes().and_then(|bytes| match r.name.as_str() {
+                        manifest::JSON => manifest::render_json(self.conn, bytes),
+                        _ => manifest::render_jsonl(self.conn, bytes),
+                    });
+                    match rendered {
+                        Ok(out) => manifests.push((i, out)),
+                        Err(m) => manifest_failures.push((i, SeekError::Failed(m))),
+                    }
+                }
+                // Seeking extractors run here, on the same handle, before
+                // the final handle comparison, so that it covers their time
+                // (§3.4).
                 self.seek(file, meta.size, &digest, &mut outputs, &mut failures)?;
             }
         }
@@ -1692,6 +1764,8 @@ impl Run<'_> {
             after,
             outputs,
             failures,
+            manifests,
+            manifest_failures,
         })
     }
 
@@ -1899,6 +1973,39 @@ impl Run<'_> {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )?
                 .execute(params![blob_id, name, f.version, f.config, code, self.scan_id, read_id, now_ms()])?;
+        }
+        // Manifests: one per Blob and identity, each with all of its
+        // records, in this savepoint with the content result (§9.3, §12.1).
+        for (i, rendered) in &s.manifests {
+            let r = &self.renderings[*i];
+            match manifest::admit(self.conn, blob_id, self.scan_id, read_id, r, rendered)? {
+                manifest::Admitted::New(_) => self.counts.manifests += 1,
+                manifest::Admitted::Same => {}
+                manifest::Admitted::Conflict(other_scan) => {
+                    let msg = format!(
+                        "{} rendered other records than in scan #{other_scan}; keeping the earlier manifest",
+                        r.label()
+                    );
+                    self.diag(Some(loc), "warning", "extractor_output_conflict", &msg)?;
+                }
+            }
+        }
+        for (i, error) in &s.manifest_failures {
+            let r = self.renderings[*i].clone();
+            self.counts.extractor_failures += 1;
+            let (code, why) = match error {
+                SeekError::Missing(tool) => ("extractor_tool_missing", format!("{tool} is not installed")),
+                SeekError::Timeout(tool) => ("extractor_timeout", format!("{tool} did not finish in time and was killed")),
+                SeekError::Failed(m) => ("extractor_failed", m.clone()),
+            };
+            self.diag(Some(loc), "warning", code, &format!("{}: no manifest: {why}", r.label()))?;
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO extractor_failures (blob_id, extractor, version, config, converter_id, code, scan_id,
+                                                     read_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )?
+                .execute(params![blob_id, r.name, r.version, r.config, r.converter, code, self.scan_id, read_id, now_ms()])?;
         }
         Ok((Content::FullRecognition, None, Some(blob_id)))
     }

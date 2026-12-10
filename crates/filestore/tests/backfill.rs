@@ -80,8 +80,8 @@ fn only_verified_files_of_formats_the_extractor_handles_are_proposed() {
     assert_eq!(files, vec!["more/b.png", "more/c.png", "pics/a.png"]);
     // A directory whose every file is proposed is one target; the others
     // are named file by file.
-    let dir_target = Target { path: "more".into(), kind: TargetKind::Dir, depth: Some(0), compare_blob: None };
-    let file_target = Target { path: "pics/a.png".into(), kind: TargetKind::File, depth: None, compare_blob: None };
+    let dir_target = Target { path: "more".into(), kind: TargetKind::Dir, depth: Some(0), compare_blob: None, manifests: Vec::new() };
+    let file_target = Target { path: "pics/a.png".into(), kind: TargetKind::File, depth: None, compare_blob: None, manifests: Vec::new() };
     assert_eq!(targets.len(), 2, "{targets:?}");
     assert!(targets.iter().any(|t| t.path == dir_target.path && t.kind == dir_target.kind && t.depth == Some(0)), "{targets:?}");
     assert!(targets.iter().any(|t| t.path == file_target.path && t.kind == file_target.kind), "{targets:?}");

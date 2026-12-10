@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use filestore::Catalog;
 use filestore::extract::ExtractorRequest;
+use filestore::manifest::ManifestRequest;
 use filestore::project;
 use filestore::scan::{self, Hooks, NoHooks, Operation, RunOutcome, ScanRequest, Target, TargetKind};
 use rusqlite::OptionalExtension;
@@ -32,16 +33,31 @@ pub fn env() -> Env {
 }
 
 pub fn dir(path: &str, depth: Option<u32>) -> Target {
-    Target { path: path.into(), kind: TargetKind::Dir, depth, compare_blob: None }
+    Target { path: path.into(), kind: TargetKind::Dir, depth, compare_blob: None, manifests: Vec::new() }
 }
 
 pub fn file(path: &str) -> Target {
-    Target { path: path.into(), kind: TargetKind::File, depth: None, compare_blob: None }
+    Target { path: path.into(), kind: TargetKind::File, depth: None, compare_blob: None, manifests: Vec::new() }
 }
 
 /// A file target that names the Blob to compare the file with.
 pub fn file_vs(path: &str, blob: &str) -> Target {
     Target { compare_blob: Some(blob.into()), ..file(path) }
+}
+
+/// A file target that asks for the file to be rendered as manifests.
+pub fn file_as(path: &str, manifests: Vec<ManifestRequest>) -> Target {
+    Target { manifests, ..file(path) }
+}
+
+/// A request for the built-in extractor `name` (`json`, `jsonl`).
+pub fn builtin(name: &str) -> ManifestRequest {
+    ManifestRequest { extractor: Some(name.into()), converter: None, version: None, config: json!({}) }
+}
+
+/// A request for converter `name` version `version` with `config`.
+pub fn converter(name: &str, version: &str, config: serde_json::Value) -> ManifestRequest {
+    ManifestRequest { extractor: None, converter: Some(name.into()), version: Some(version.into()), config }
 }
 
 impl Env {
@@ -118,6 +134,59 @@ impl Env {
 
     pub fn count(&self, sql: &str) -> i64 {
         self.cat.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The manifests of the Blob verified at `path`, as
+    /// `(kind, name, version, config, records)`, by identity.
+    pub fn manifests_at(&self, path: &str) -> Vec<(String, String, String, String, i64)> {
+        let mut stmt = self
+            .cat
+            .conn
+            .prepare(
+                "SELECT m.kind, m.name, m.version, m.config, m.record_count FROM manifests m
+                 JOIN occurrences o ON o.verified_blob_id = m.blob_id JOIN locations l ON l.id = o.location_id
+                 WHERE l.path = ?1 AND o.ended_seq IS NULL AND o.epoch_id = (SELECT max(id) FROM epochs)
+                 ORDER BY m.kind, m.name, m.version, m.config",
+            )
+            .unwrap();
+        stmt.query_map([path.as_bytes()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// The records, as minified JSON text, of the manifest of the Blob
+    /// verified at `path` rendered by `name` of `kind`.
+    pub fn records_at(&self, path: &str, kind: &str, name: &str) -> Vec<String> {
+        let mut stmt = self
+            .cat
+            .conn
+            .prepare(
+                "SELECT json(r.data) FROM manifest_records r JOIN manifests m ON m.id = r.manifest_id
+                 JOIN occurrences o ON o.verified_blob_id = m.blob_id JOIN locations l ON l.id = o.location_id
+                 WHERE l.path = ?1 AND o.ended_seq IS NULL AND m.kind = ?2 AND m.name = ?3
+                   AND o.epoch_id = (SELECT max(id) FROM epochs)
+                 ORDER BY r.ordinal",
+            )
+            .unwrap();
+        stmt.query_map(rusqlite::params![path.as_bytes(), kind, name], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    /// `(severity, code, message)` of the diagnostics of scan `scan`.
+    pub fn diagnostics(&self, scan: i64) -> Vec<(String, String, String)> {
+        let mut stmt = self
+            .cat
+            .conn
+            .prepare("SELECT severity, code, message FROM diagnostics WHERE scan_id = ?1 ORDER BY id")
+            .unwrap();
+        stmt.query_map([scan], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    /// A Verify of `targets`; the scan is published.
+    pub fn verify(&self, targets: Vec<Target>) -> RunOutcome {
+        let out = self.scan(Operation::Verify, targets);
+        assert!(out.publication_seq.is_some(), "{out:?}");
+        out
     }
 
     pub fn assert_rebuild_matches(&self) {

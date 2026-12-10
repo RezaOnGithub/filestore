@@ -20,8 +20,16 @@
 //! (`Rendered::hash`), whitespace aside, so that a re-run can tell the same
 //! records from others without reading the stored ones back.
 
-use rusqlite::Connection;
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::ids::{new_public_id, now_ms};
+use crate::scan::{Target, TargetKind};
+use crate::{Error, Result, pathenc};
 
 /// The built-in extractors that render manifests, and their version.
 pub const JSON: &str = "json";
@@ -29,6 +37,266 @@ pub const JSONL: &str = "jsonl";
 pub const BUILTIN_VERSION: &str = "1";
 /// The most bytes a built-in rendering buffers, and a converter may print.
 pub const DEFAULT_LIMIT: usize = 64 << 20;
+
+// ----- requests and identities --------------------------------------------
+
+/// A rendering that a Verify request asks for on a file target (§12.1),
+/// which makes the file a manifest: a built-in extractor by name, or a
+/// registered converter by name and version, with its configuration. The
+/// two are separate namespaces (OPEN_QUESTIONS.md Q17), so a converter
+/// called `json` is named as a converter.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManifestRequest {
+    /// `json` or `jsonl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extractor: Option<String>,
+    /// A registered converter's name; `version` names its version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// A converter's configuration, a JSON object, `{}` when absent. The
+    /// built-in extractors take none.
+    #[serde(default = "empty_object")]
+    pub config: Value,
+}
+
+fn empty_object() -> Value {
+    json!({})
+}
+
+impl ManifestRequest {
+    /// Check the request's form; the converter is looked up when the scan
+    /// is submitted.
+    pub fn check(&self) -> Result<()> {
+        if !self.config.is_object() {
+            return Err(Error::Invalid("a manifest's `config` must be a JSON object".into()));
+        }
+        match (&self.extractor, &self.converter) {
+            (Some(x), None) => {
+                if x != JSON && x != JSONL {
+                    return Err(Error::Invalid(format!(
+                        "no built-in extractor {x:?} renders manifests: they are json and jsonl; \
+                         name a registered converter with `converter` and `version`"
+                    )));
+                }
+                if self.version.is_some() {
+                    return Err(Error::Invalid(format!("the built-in extractor {x} takes no `version`")));
+                }
+                if self.config.as_object().is_some_and(|m| !m.is_empty()) {
+                    return Err(Error::Invalid(format!("the built-in extractor {x} takes no configuration")));
+                }
+                Ok(())
+            }
+            (None, Some(c)) if self.version.is_none() => {
+                Err(Error::Invalid(format!("a converter is named with its version: `version` is missing for {c}")))
+            }
+            (None, Some(_)) => Ok(()),
+            _ => Err(Error::Invalid(
+                "a manifest request names either `extractor` (json or jsonl) or a `converter` with its `version`".into(),
+            )),
+        }
+    }
+
+    /// The canonical configuration: the object's JSON text, keys sorted.
+    pub fn config_text(&self) -> String {
+        self.config.to_string()
+    }
+
+    fn sort_key(&self) -> (Option<&str>, Option<&str>, Option<&str>, String) {
+        (
+            self.extractor.as_deref(),
+            self.converter.as_deref(),
+            self.version.as_deref(),
+            self.config_text(),
+        )
+    }
+}
+
+/// Requests sorted, each once.
+pub fn normalize(requests: &[ManifestRequest]) -> Result<Vec<ManifestRequest>> {
+    for r in requests {
+        r.check()?;
+    }
+    let mut out = requests.to_vec();
+    out.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    out.dedup();
+    Ok(out)
+}
+
+/// Which namespace a manifest's identity is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Builtin,
+    Converter,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Builtin => "builtin",
+            Kind::Converter => "converter",
+        }
+    }
+}
+
+/// What renders a manifest: an identity (kind, name, version, canonical
+/// configuration), and for a converter its row.
+#[derive(Clone, Debug)]
+pub struct Rendering {
+    pub kind: Kind,
+    pub name: String,
+    pub version: String,
+    pub config: String,
+    pub converter: Option<i64>,
+}
+
+impl Rendering {
+    /// How diagnostics name it.
+    pub fn label(&self) -> String {
+        match self.kind {
+            Kind::Builtin => self.name.clone(),
+            Kind::Converter => format!("converter {} {}", self.name, self.version),
+        }
+    }
+
+    /// As `scans.policy` records it.
+    pub fn identity(&self) -> Value {
+        json!({"kind": self.kind.as_str(), "name": self.name, "version": self.version, "config": self.config})
+    }
+}
+
+/// The row of converter `name` version `version`; not found otherwise.
+pub fn converter_row(conn: &Connection, name: &str, version: &str) -> Result<i64> {
+    conn.query_row(
+        "SELECT id FROM converters WHERE name = ?1 AND version = ?2",
+        params![name, version],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("converter {name} version {version} (register it first)")))
+}
+
+/// The rendering a request names.
+pub fn rendering(conn: &Connection, r: &ManifestRequest) -> Result<Rendering> {
+    r.check()?;
+    Ok(match (&r.extractor, &r.converter, &r.version) {
+        (Some(x), _, _) => Rendering {
+            kind: Kind::Builtin,
+            name: x.clone(),
+            version: BUILTIN_VERSION.into(),
+            config: r.config_text(),
+            converter: None,
+        },
+        (None, Some(name), Some(version)) => Rendering {
+            kind: Kind::Converter,
+            name: name.clone(),
+            version: version.clone(),
+            config: r.config_text(),
+            converter: Some(converter_row(conn, name, version)?),
+        },
+        _ => unreachable!("checked"),
+    })
+}
+
+/// Renderings, each once, and by root-relative path the indices of those
+/// that render the file there.
+pub type Renderings = (Vec<Rendering>, HashMap<Vec<u8>, Vec<usize>>);
+
+/// The renderings a scan's targets ask for, and the files they render:
+/// every file target that names some, wherever the scan reaches the file.
+pub fn renderings(conn: &Connection, targets: &[Target]) -> Result<Renderings> {
+    let mut all: Vec<Rendering> = Vec::new();
+    let mut at: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    for t in targets.iter().filter(|t| t.kind == TargetKind::File) {
+        for req in &t.manifests {
+            let r = rendering(conn, req)?;
+            let same = |o: &Rendering| (o.kind, &o.name, &o.version, &o.config) == (r.kind, &r.name, &r.version, &r.config);
+            let i = match all.iter().position(same) {
+                Some(i) => i,
+                None => {
+                    all.push(r);
+                    all.len() - 1
+                }
+            };
+            let list = at.entry(pathenc::decode_relative(&t.path)?).or_default();
+            if !list.contains(&i) {
+                list.push(i);
+            }
+        }
+    }
+    Ok((all, at))
+}
+
+// ----- admission -------------------------------------------------------------
+
+/// What admitting a rendering did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Admitted {
+    /// A new manifest, with this public ID.
+    New(String),
+    /// The Blob has this manifest already, with the same records.
+    Same,
+    /// The Blob has this manifest already, from this scan, with other
+    /// records: the earlier one stays (§4.2).
+    Conflict(i64),
+}
+
+/// Records inserted by one statement.
+const INSERT_BATCH: usize = 100;
+
+/// Admit a rendering of Blob `blob`'s bytes, read by `read` in scan
+/// `scan`: one manifest per Blob and identity, inserted with all of its
+/// records. Runs inside the read's savepoint, with the content result.
+pub fn admit(conn: &Connection, blob: i64, scan: i64, read: i64, r: &Rendering, out: &Rendered) -> Result<Admitted> {
+    let stored: Option<(Vec<u8>, i64)> = conn
+        .prepare_cached(
+            "SELECT records_hash, scan_id FROM manifests
+             WHERE blob_id = ?1 AND kind = ?2 AND name = ?3 AND version = ?4 AND config = ?5",
+        )?
+        .query_row(params![blob, r.kind.as_str(), r.name, r.version, r.config], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    match stored {
+        Some((hash, _)) if hash == out.hash => return Ok(Admitted::Same),
+        Some((_, other)) => return Ok(Admitted::Conflict(other)),
+        None => {}
+    }
+    let public = new_public_id("manifest");
+    conn.prepare_cached(
+        "INSERT INTO manifests (public_id, blob_id, kind, name, version, config, converter_id, record_count,
+                                records_hash, scan_id, read_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?
+    .execute(params![
+        public,
+        blob,
+        r.kind.as_str(),
+        r.name,
+        r.version,
+        r.config,
+        r.converter,
+        out.records.len() as i64,
+        out.hash.as_slice(),
+        scan,
+        read,
+        now_ms()
+    ])?;
+    let manifest = conn.last_insert_rowid();
+    for (n, chunk) in out.records.chunks(INSERT_BATCH).enumerate() {
+        let first = (n * INSERT_BATCH) as i64;
+        let ordinals: Vec<i64> = (first..first + chunk.len() as i64).collect();
+        let mut values: Vec<&dyn ToSql> = Vec::with_capacity(3 * chunk.len());
+        for (ordinal, data) in ordinals.iter().zip(chunk) {
+            values.extend([&manifest as &dyn ToSql, ordinal, data]);
+        }
+        let rows = vec!["(?, ?, ?)"; chunk.len()].join(", ");
+        conn.prepare_cached(&format!("INSERT INTO manifest_records (manifest_id, ordinal, data) VALUES {rows}"))?
+            .execute(values.as_slice())?;
+    }
+    Ok(Admitted::New(public))
+}
 
 /// The records rendered from one Blob's bytes, ready to admit.
 #[derive(Debug)]

@@ -85,6 +85,9 @@ pub struct Settings {
     /// Each program run gets a directory of its own in this one, as its
     /// working and temporary directory (`tool.rs`).
     pub scratch: PathBuf,
+    /// The most bytes a built-in manifest rendering (`json`, `jsonl`)
+    /// buffers; a larger file gives no manifest.
+    pub manifest_limit: usize,
     /// Skip a seeking extractor whose result for the Blob and identity
     /// exists (§4.2). Only tests turn this off: conflict detection, which
     /// keeps the first result when a re-run differs, is otherwise never
@@ -111,6 +114,7 @@ impl Settings {
             deadline: DEADLINE,
             grace: GRACE,
             scratch: catalog_dir.join(SCRATCH_DIR),
+            manifest_limit: crate::manifest::DEFAULT_LIMIT,
             skip_existing: true,
         }
     }

@@ -222,6 +222,7 @@ pub fn suggestions(cat: &Catalog) -> Result<Vec<Suggestion>> {
                     kind: TargetKind::Dir,
                     depth: None,
                     compare_blob: None,
+                    manifests: Vec::new(),
                 }],
             ),
             Vec::new(),
@@ -385,6 +386,7 @@ impl Ctx<'_> {
                     kind: TargetKind::Dir,
                     depth: Some(0),
                     compare_blob: None,
+                    manifests: Vec::new(),
                 });
             } else {
                 for f in members {
@@ -393,6 +395,7 @@ impl Ctx<'_> {
                         kind: TargetKind::File,
                         depth: None,
                         compare_blob: None,
+                        manifests: Vec::new(),
                     });
                 }
             }
@@ -569,6 +572,7 @@ fn listing_gaps(ctx: &Ctx, epoch: i64, exclude: &HashSet<i64>) -> Result<Vec<Sug
                 kind: TargetKind::Dir,
                 depth,
                 compare_blob: None,
+                manifests: Vec::new(),
             })
             .collect();
         let targets = scan::normalize_targets(&targets).unwrap_or(targets);
@@ -838,6 +842,7 @@ fn bundle_checks(ctx: &Ctx, epoch: i64) -> Result<Vec<Suggestion>> {
                 kind: TargetKind::Dir,
                 depth: None,
                 compare_blob: None,
+                manifests: Vec::new(),
             }];
             let since = check.map_or(declared_seq, |c| c.publication_seq);
             let newer = match check {
@@ -1012,6 +1017,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
                         kind: TargetKind::File,
                         depth: None,
                         compare_blob: None,
+                        manifests: Vec::new(),
                     })
                     .collect(),
             ),
@@ -1035,6 +1041,7 @@ fn possible_moves(ctx: &Ctx, epoch: i64) -> Result<(Vec<Suggestion>, HashSet<i64
                         kind: TargetKind::Dir,
                         depth: None,
                         compare_blob: None,
+                        manifests: Vec::new(),
                     })
                     .collect(),
             ),
