@@ -100,14 +100,14 @@ pub struct Thumbnail {
 /// Make the extractor for a canonical configuration. Asks each tool for its
 /// version, which becomes part of the extractor's identity: another build
 /// of a tool may scale or encode differently.
-pub fn make(config: &str, settings: &Settings) -> Box<dyn SeekingExtractor> {
+pub fn make(config: &str, settings: &Settings, cancelled: &dyn Fn() -> bool) -> Box<dyn SeekingExtractor> {
     let size = serde_json::from_str::<Value>(config).ok().and_then(|v| v["size"].as_u64()).unwrap_or(DEFAULT_SIZE);
     let version = format!(
         "{VERSION};magick={};pdftoppm={};ffmpeg={};ffprobe={}",
-        tool_version(&settings.magick, "-version", settings),
-        tool_version(&settings.pdftoppm, "-v", settings),
-        tool_version(&settings.ffmpeg, "-version", settings),
-        tool_version(&settings.ffprobe, "-version", settings),
+        tool_version(&settings.magick, "-version", settings, cancelled),
+        tool_version(&settings.pdftoppm, "-v", settings, cancelled),
+        tool_version(&settings.ffmpeg, "-version", settings, cancelled),
+        tool_version(&settings.ffprobe, "-version", settings, cancelled),
     );
     Box::new(Thumbnail {
         size,
@@ -118,11 +118,12 @@ pub fn make(config: &str, settings: &Settings) -> Box<dyn SeekingExtractor> {
 }
 
 /// A tool's version from what it prints when asked: `missing` when it is
-/// not installed, `unknown` when it cannot say.
-fn tool_version(program: &Path, arg: &str, settings: &Settings) -> String {
+/// not installed, `unknown` when it cannot say (or the scan was cancelled
+/// before it did).
+fn tool_version(program: &Path, arg: &str, settings: &Settings, cancelled: &dyn Fn() -> bool) -> String {
     let mut cmd = Command::new(program);
     cmd.arg(arg);
-    match tool::run(cmd, None, &settings.limits(Instant::now() + settings.deadline, 1 << 16)) {
+    match tool::run(cmd, None, &settings.limits(Instant::now() + settings.deadline, 1 << 16, cancelled)) {
         Err(ToolError::Missing) => "missing".into(),
         Err(_) => "unknown".into(),
         // pdftoppm prints its version on standard error.
@@ -165,7 +166,7 @@ impl SeekingExtractor for Thumbnail {
         applies(size, sniffed(streamed))
     }
 
-    fn run(&self, file: &File, streamed: &[(&str, &Value)], deadline: Instant) -> Result<SeekOutput, SeekError> {
+    fn run(&self, file: &File, streamed: &[(&str, &Value)], deadline: Instant, cancelled: &dyn Fn() -> bool) -> Result<SeekOutput, SeekError> {
         let s = self.size;
         let source = sniffed(streamed).and_then(source).ok_or(SeekError::Failed("no format to work from".into()))?;
         match source {
@@ -187,15 +188,15 @@ impl SeekingExtractor for Thumbnail {
                     "png:exclude-chunks=date,time",
                     "png:-",
                 ]);
-                self.png(cmd, "magick", file, deadline, "image")
+                self.png(cmd, "magick", file, deadline, cancelled, "image")
             }
             Source::Pdf => {
                 let mut cmd = Command::new(&self.settings.pdftoppm);
                 // Without an output prefix, pdftoppm writes to standard output.
                 cmd.args(["-png", "-singlefile", "-f", "1", "-scale-to", &s.to_string(), "/dev/fd/3"]);
-                self.png(cmd, "pdftoppm", file, deadline, "page")
+                self.png(cmd, "pdftoppm", file, deadline, cancelled, "page")
             }
-            Source::Media => self.media(file, deadline),
+            Source::Media => self.media(file, deadline, cancelled),
         }
     }
 }
@@ -203,7 +204,7 @@ impl SeekingExtractor for Thumbnail {
 impl Thumbnail {
     /// The cover image of a media file, or else a frame of its first video
     /// stream, or else nothing.
-    fn media(&self, file: &File, deadline: Instant) -> Result<SeekOutput, SeekError> {
+    fn media(&self, file: &File, deadline: Instant, cancelled: &dyn Fn() -> bool) -> Result<SeekOutput, SeekError> {
         let mut probe = Command::new(&self.settings.ffprobe);
         probe.args([
             "-v",
@@ -214,7 +215,7 @@ impl Thumbnail {
             "json",
             "/dev/fd/3",
         ]);
-        let listed = finish(tool::run(probe, Some(file), &self.settings.limits(deadline, 1 << 20)), "ffprobe")?;
+        let listed = finish(tool::run(probe, Some(file), &self.settings.limits(deadline, 1 << 20, cancelled)), "ffprobe")?;
         let streams: Value = serde_json::from_slice(&listed)
             .map_err(|e| SeekError::Failed(format!("ffprobe printed no stream list: {e}")))?;
         let streams = streams["streams"].as_array().cloned().unwrap_or_default();
@@ -246,12 +247,21 @@ impl Thumbnail {
         cmd.args(["-nostdin", "-v", "error", "-i", "/dev/fd/3", "-map", &format!("0:{index}"), "-vf", &filter])
             .args(["-frames:v", "1", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact"])
             .args(["-f", "image2pipe", "-c:v", "png", "-"]);
-        self.png(cmd, "ffmpeg", file, deadline, source)
+        self.png(cmd, "ffmpeg", file, deadline, cancelled, source)
     }
 
     /// Run a tool that writes one PNG to standard output, and check it.
-    fn png(&self, cmd: Command, tool: &str, file: &File, deadline: Instant, source: &str) -> Result<SeekOutput, SeekError> {
-        let bytes = finish(tool::run(cmd, Some(file), &self.settings.limits(deadline, MAX_PNG)), tool)?;
+    #[allow(clippy::too_many_arguments)]
+    fn png(
+        &self,
+        cmd: Command,
+        tool: &str,
+        file: &File,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+        source: &str,
+    ) -> Result<SeekOutput, SeekError> {
+        let bytes = finish(tool::run(cmd, Some(file), &self.settings.limits(deadline, MAX_PNG, cancelled)), tool)?;
         let Some((width, height)) = png_size(&bytes) else {
             return Err(SeekError::Failed(format!("{tool} did not write a PNG")));
         };
@@ -276,6 +286,7 @@ fn finish(r: Result<tool::Finished, ToolError>, tool: &str) -> Result<Vec<u8>, S
         Ok(f) => Err(SeekError::Failed(format!("{tool} failed: {}", f.failure()))),
         Err(ToolError::Missing) => Err(SeekError::Missing(tool.to_string())),
         Err(ToolError::Timeout) => Err(SeekError::Timeout(tool.to_string())),
+        Err(ToolError::Cancelled) => Err(SeekError::Cancelled(tool.to_string())),
         Err(ToolError::Failed(m)) => Err(SeekError::Failed(format!("{tool}: {m}"))),
     }
 }

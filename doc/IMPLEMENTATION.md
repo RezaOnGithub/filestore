@@ -483,8 +483,13 @@ own Blob is now compared by size when the file is over 1 MiB.
     detection is not reached for a seeking extractor in practice. It stays
     as a guard; tests reach it by turning off
     `extract::Settings::skip_existing`.
-  * Cancellation is still noticed only between files: a file's extractors
-    finish, or reach their deadline, first.
+  * A cancellation of the scan stops the program an extractor is running
+    (below) and starts no other for the file. The content result stands,
+    nothing of the stopped run is stored, a warning `extractor_cancelled`
+    says so, and no `extractor_failures` row is written: nothing failed,
+    and the backfill advisor must not take the content for one that
+    cannot be rendered. The scan then ends cancelled, also when that file
+    was its last.
   * Converters (1.18) are seeking extractors too, and run after the
     registry's, by the same rules. Their failures, and those of the
     built-in `json` and `jsonl` renderings, are `extractor_failures` rows
@@ -503,16 +508,20 @@ own Blob is now compared by size when the file is over 1 MiB.
     inside the catalog's privacy boundary and do not pile up after a
     killed run.
   * It runs in its own process group. When the extractor's deadline (30 s
-    for one file, all its programs together) passes, or its standard
-    output exceeds a cap, the group gets `SIGTERM`, then `SIGKILL` once
-    the program has exited or after a grace period of 1 s. When the
-    program exits normally, the rest of its group is killed, so nothing
-    it started in the background survives it.
+    for one file, all its programs together) passes, its standard output
+    exceeds a cap, or the scan is cancelled (`tool::Limits::cancelled`,
+    looked at about every 100 ms), the group gets `SIGTERM`, then
+    `SIGKILL` once the program has exited or after a grace period of 1 s.
+    So a cancelled scan, and a server stopping (which cancels its scan),
+    wait at most about a second for a running program, not for its
+    deadline. When the program exits normally, the rest of its group is
+    killed, so nothing it started in the background survives it.
   * The program gets `PR_SET_PDEATHSIG`: if the scanner dies (a crash, a
     `kill -9` of the CLI), the program is killed too rather than left
     running without a deadline. Programs it started itself do not inherit
-    that, so a shell script's children can still outlive a killed
-    scanner.
+    that, and nothing kills its group then, so what a tool or a converter
+    starts itself can outlive a killed scanner (a converter is itself the
+    scanner's child, 1.18).
 
   A program that does not exist is reported as missing. The tool paths,
   `uv`, the deadlines, the grace period, the scratch directory, the
@@ -1142,12 +1151,24 @@ below are where they left room.
      `VIRTUAL_ENV` and the environment's `bin` first on `PATH`.
 
   **Not `uv run`** (a departure from DESIGN.md §12.1's wording): `uv run`
-  starts Python as its own child, so the death signal of `tool::run`
-  reached uv but not the converter, which a killed scanner left running
-  without a deadline. The interpreter is now the scanner's own child, and
-  the death signal, the deadline, and the process-group kill reach it. A
-  script without a PEP 723 block fails at `uv sync` (§12.1 requires one).
-  Why the rest is so, with uv 0.13.10:
+  starts Python as a child of its own, and `PR_SET_PDEATHSIG` does not
+  pass to it, so a killed scanner took uv with it and left the converter
+  running under PID 1, with no deadline, holding the managed file; and
+  nothing stopped it when the scan was cancelled or the server stopped.
+  Now the interpreter is the scanner's own child, in a process group of
+  its own (1.10), and so:
+  * when the scanner dies, however it dies, the interpreter is killed;
+  * at the deadline, when the scan is cancelled (a server stopping
+    cancels its scan), and when the interpreter exits, its whole group,
+    what the converter started included, gets `SIGTERM` and then
+    `SIGKILL`;
+  * what still is not covered: programs the converter starts itself
+    outlive a scanner that crashes or is killed, because the death signal
+    does not pass to them and nothing is left to kill the group (the same
+    holds for the uv steps' own children).
+
+  A script without a PEP 723 block fails at `uv sync` (§12.1 requires
+  one). Why the rest is so, with uv 0.13.10:
   * uv keeps a script's environment under `~/.cache/uv/environments-v2/`
     by the script's path. Writing the text into each run's scratch
     directory, as the thumbnail tools' files are, made a new environment
@@ -1228,8 +1249,8 @@ whose environment is cached, and the built-in extractors.
 
 | Situation | Behavior | Impact |
 | --- | --- | --- |
-| User cancels a running scan | The scanner stops before the next attempt. It records a `cancelled` gap and publishes what it completed as `finished_with_gaps`. | Long Verify runs can be stopped without losing finished work. Cancellation waits for the **current file** to finish, its requested extractors included (at most their 30 s deadline): a single 100 GiB file cannot be interrupted mid-read. |
-| Server receives Ctrl-C or SIGTERM | The running scan is cancelled; the server waits up to 30 s for it to finalize, then exits. | A clean stop publishes partial work. If the current file takes longer than 30 s, the process exits and the next start records the scan as *abandoned*. |
+| User cancels a running scan | The scanner stops before the next attempt. It records a `cancelled` gap and publishes what it completed as `finished_with_gaps`. | Long Verify runs can be stopped without losing finished work. Cancellation waits for the **current file's read** to finish: a single 100 GiB file cannot be interrupted mid-read. A program an extractor or converter is running for it is stopped within about a second (1.10). |
+| Server receives Ctrl-C or SIGTERM | The running scan is cancelled; the server waits up to 30 s for it to finalize, then exits. | A clean stop publishes partial work. If the current file takes longer than 30 s, the process exits and the next start records the scan as *abandoned*. A running extractor or converter does not hold the stop up. |
 | A worker job panics | The panic is caught; any open batch is rolled back; a running scan is closed as `failed` (unpublished); the worker continues. | One bad file cannot take the server down or leave a scan `running` forever. |
 | Requests submitted while a scan runs | The HTTP request waits until the worker reaches it (after the running scan), then the new scan runs. | Queuing several scans from the UI works, but each request appears to hang until the previous scan finishes. |
 | Queued scans at shutdown | Kept and re-enqueued at the next start. | A restart does not lose requested work. |

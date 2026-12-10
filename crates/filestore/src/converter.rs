@@ -228,6 +228,7 @@ fn step(r: std::result::Result<tool::Finished, ToolError>, what: &str) -> std::r
         Err(ToolError::Missing) if what.starts_with("uv") => Err(SeekError::Missing("uv".into())),
         Err(ToolError::Missing) => Err(SeekError::Failed(format!("{what} does not exist"))),
         Err(ToolError::Timeout) => Err(SeekError::Timeout(what.into())),
+        Err(ToolError::Cancelled) => Err(SeekError::Cancelled(what.into())),
         Err(ToolError::Failed(m)) => Err(SeekError::Failed(format!("{what}: {m}"))),
     }
 }
@@ -254,8 +255,8 @@ fn environment_of(python: &Path) -> Option<&Path> {
 ///    and the managed file as its descriptor 3, never a path.
 ///
 /// The converter is thus a direct child, not a grandchild under `uv run`:
-/// the death signal, the deadline, and the process-group kill reach
-/// Python itself. `--no-config` keeps `uv` from reading `pyproject.toml`,
+/// the death signal, the deadline, the process-group kill, and a
+/// cancellation of the scan (`cancelled`) reach Python itself. `--no-config` keeps `uv` from reading `pyproject.toml`,
 /// `uv.toml`, or `.python-version` files, the user's included; the
 /// working directory is the scratch directory `tool::run` gives each
 /// program, under the catalog, never in the managed tree.
@@ -269,10 +270,11 @@ pub fn run(
     text: &str,
     config: &str,
     file: &File,
+    cancelled: &dyn Fn() -> bool,
 ) -> std::result::Result<Rendered, SeekError> {
     let path = script_file(catalog, name, version, text)
         .map_err(|e| SeekError::Failed(format!("cannot write its script into {}: {e}", catalog.join(SCRIPT_DIR).display())))?;
-    let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit);
+    let limits = settings.limits(Instant::now() + settings.converter_deadline, settings.manifest_limit, cancelled);
     let mut sync = Command::new(&settings.uv);
     sync.args(["sync", "--no-config", "--quiet", "--script"]).arg(&path);
     step(tool::run(sync, None, &limits), "uv sync")?;

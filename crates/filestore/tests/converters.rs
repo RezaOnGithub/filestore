@@ -572,3 +572,66 @@ fn the_deadline_stops_a_converter_and_what_it_started() {
     assert!(e.manifests_at("f.txt").is_empty());
     assert_eq!(e.state("f.txt").unwrap().content, "verified", "the content result stands");
 }
+
+// ----- a cancellation stops a running converter ----------------------------
+
+/// Cancels the scan once `0` exists.
+struct CancelWhen(std::path::PathBuf);
+
+impl filestore::scan::Hooks for CancelWhen {
+    fn cancelled(&self) -> bool {
+        self.0.exists()
+    }
+}
+
+#[test]
+fn a_cancelled_scan_stops_its_running_converter() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    e.cat.extraction.grace = std::time::Duration::from_millis(300);
+    let pids = uv.join("pids");
+    // It ignores SIGTERM, so the grace period passes; the scan is cancelled
+    // once it has written its process ID.
+    add(&e, "sleeper", &format!("trap '' TERM\necho $$ > '{}.tmp'\nmv '{}.tmp' '{}'\nsleep 30 & wait\n", pids.display(), pids.display(), pids.display()));
+    e.write("a.txt", b"bytes");
+    e.write("b.txt", b"more");
+    let started = std::time::Instant::now();
+    let out = e.scan_with(
+        filestore::scan::Operation::Verify,
+        vec![dir("", None), file_as("a.txt", vec![common::converter("sleeper", "1", json!({}))])],
+        &CancelWhen(pids.clone()),
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    let pid = pid_in(&pids)[0];
+    assert!(ends(pid), "the converter {pid} outlived the cancellation");
+    // The content result stands; no manifest, no failure; a diagnostic
+    // says why; the scan ends cancelled.
+    assert_eq!(e.state("a.txt").unwrap().content, "verified");
+    assert!(e.manifests_at("a.txt").is_empty());
+    assert_eq!(e.count("SELECT count(*) FROM extractor_failures"), 0);
+    assert_eq!(
+        diagnostic(&e, out.scan_id, "extractor_cancelled"),
+        "converter sleeper 1: no manifest: the converter was stopped: the scan was cancelled"
+    );
+    assert_eq!(out.summary["counts"]["extractor_failures"], 0);
+    assert_eq!(out.summary["cancelled"], true, "{:#}", out.summary);
+    assert_eq!(out.outcome, "finished_with_gaps");
+    assert!(e.state("b.txt").unwrap().content == "unidentified", "nothing more was read");
+    e.assert_rebuild_matches();
+}
+
+#[test]
+fn a_scan_cancelled_during_its_last_file_ends_cancelled() {
+    let mut e = env();
+    let uv = fake_uv(&mut e);
+    let pids = uv.join("pids");
+    add(&e, "sleeper", &format!("echo $$ > '{}.tmp'\nmv '{}.tmp' '{}'\nsleep 30\n", pids.display(), pids.display(), pids.display()));
+    e.write("a.txt", b"bytes");
+    let out = e.scan_with(
+        filestore::scan::Operation::Verify,
+        vec![file_as("a.txt", vec![common::converter("sleeper", "1", json!({}))])],
+        &CancelWhen(pids.clone()),
+    );
+    assert!(ends(pid_in(&pids)[0]));
+    assert_eq!((out.outcome.as_str(), &out.summary["cancelled"]), ("finished_with_gaps", &json!(true)));
+}

@@ -19,6 +19,9 @@
 //!   outlives it.
 //! * It gets `PR_SET_PDEATHSIG`, so a crashed or killed scanner leaves no
 //!   program running without a deadline.
+//! * It is stopped as at the deadline when the scan is cancelled
+//!   (`Limits::cancelled`, checked about every 100 ms), so a cancelled
+//!   scan, and a server shutting down, need not wait out a program.
 //!
 //! Synchronous, like the rest of the crate: one `poll` loop drains standard
 //! output and standard error, so a program that writes more than a pipe
@@ -37,6 +40,8 @@ use crate::ids::new_public_id;
 
 /// How much of standard error is kept for a diagnostic.
 const STDERR_TAIL: usize = 2048;
+/// How often a running program's run looks for a cancellation.
+const CANCEL_CHECK: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub struct Finished {
@@ -65,6 +70,8 @@ pub enum ToolError {
     Missing,
     /// It was still running at the deadline and was killed.
     Timeout,
+    /// The scan was cancelled: it was stopped, or not started.
+    Cancelled,
     /// It could not be started, or it wrote more than allowed.
     Failed(String),
 }
@@ -78,11 +85,17 @@ pub struct Limits<'a> {
     pub grace: Duration,
     /// Standard output beyond this many bytes stops the program.
     pub max_output: usize,
+    /// Whether the scan has been cancelled: the program is then stopped as
+    /// at the deadline.
+    pub cancelled: &'a dyn Fn() -> bool,
 }
 
 /// Run `cmd` to completion or until the deadline, with `file`, if any, as
 /// its descriptor 3, no standard input, and a scratch directory of its own.
 pub fn run(mut cmd: Command, file: Option<&File>, limits: &Limits) -> Result<Finished, ToolError> {
+    if (limits.cancelled)() {
+        return Err(ToolError::Cancelled);
+    }
     let dir = scratch_dir(limits.scratch)
         .map_err(|e| ToolError::Failed(format!("cannot make a scratch directory in {}: {e}", limits.scratch.display())))?;
     cmd.current_dir(&dir).env("TMPDIR", &dir).env("MAGICK_TEMPORARY_PATH", &dir);
@@ -140,7 +153,7 @@ fn run_in(mut cmd: Command, file: Option<&File>, limits: &Limits) -> Result<Fini
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ToolError::Missing),
         Err(e) => return Err(ToolError::Failed(format!("cannot start it: {e}"))),
     };
-    let (stdout, stderr) = match collect(&mut child, limits.deadline, limits.max_output) {
+    let (stdout, stderr) = match collect(&mut child, limits) {
         Ok(out) => out,
         Err(e) => {
             stop(&mut child, limits.grace);
@@ -151,6 +164,10 @@ fn run_in(mut cmd: Command, file: Option<&File>, limits: &Limits) -> Result<Fini
     loop {
         match exited(&child) {
             Ok(true) => break,
+            Ok(false) if (limits.cancelled)() => {
+                stop(&mut child, limits.grace);
+                return Err(ToolError::Cancelled);
+            }
             Ok(false) if Instant::now() < limits.deadline => std::thread::sleep(Duration::from_millis(2)),
             Ok(false) => {
                 stop(&mut child, limits.grace);
@@ -192,8 +209,10 @@ impl Pipe {
     }
 }
 
-/// Read standard output and standard error until both are closed.
-fn collect(child: &mut Child, deadline: Instant, max_output: usize) -> Result<(Vec<u8>, Vec<u8>), ToolError> {
+/// Read standard output and standard error until both are closed, the
+/// deadline passes, or the scan is cancelled.
+fn collect(child: &mut Child, limits: &Limits) -> Result<(Vec<u8>, Vec<u8>), ToolError> {
+    let (deadline, max_output) = (limits.deadline, limits.max_output);
     let mut pipes = [Pipe::new(child.stdout.take()), Pipe::new(child.stderr.take())];
     let mut buf = vec![0u8; 64 * 1024];
     while pipes.iter().any(|p| p.reader.is_some()) {
@@ -209,7 +228,10 @@ fn collect(child: &mut Child, deadline: Instant, max_output: usize) -> Result<(V
                 revents: 0,
             })
             .collect();
-        let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        if (limits.cancelled)() {
+            return Err(ToolError::Cancelled);
+        }
+        let timeout = remaining.min(CANCEL_CHECK).as_millis().clamp(1, i32::MAX as u128) as i32;
         // SAFETY: `fds` is a valid array of `fds.len()` pollfd structures.
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if n < 0 {
@@ -302,6 +324,7 @@ mod tests {
             deadline: Instant::now() + after,
             grace,
             max_output,
+            cancelled: &|| false,
         };
         let r = run(cmd, file, &limits);
         let left = fs::read_dir(&scratch).map(|d| d.count()).unwrap_or(0);
@@ -349,6 +372,7 @@ mod tests {
             deadline: Instant::now() + SOON,
             grace: GRACE,
             max_output: 4096,
+            cancelled: &|| false,
         };
         let script = "pwd; echo \"$TMPDIR\"; echo \"$MAGICK_TEMPORARY_PATH\"; echo x > here; echo y > \"$TMPDIR/cache\"";
         let r = run(sh(script), None, &limits).unwrap();
@@ -422,6 +446,7 @@ mod tests {
             deadline: Instant::now() + Duration::from_secs(60),
             grace: GRACE,
             max_output: 1024,
+            cancelled: &|| false,
         };
         let _ = run(sh(&script), None, &limits);
     }
@@ -468,6 +493,34 @@ mod tests {
         assert_eq!(r.unwrap_err(), ToolError::Timeout);
         assert_eq!(fs::read_to_string(&log).unwrap(), "stopping\n", "it got SIGTERM");
         assert!(started.elapsed() < Duration::from_secs(5), "it was not kept for the grace period");
+    }
+
+    #[test]
+    fn a_cancellation_stops_the_program_and_what_it_started() {
+        let tmp = crate::test_tmp();
+        let pidfile = tmp.path().join("pid");
+        let scratch = tmp.path().join("scratch");
+        let script = format!("trap '' TERM; sleep 30 & echo $! > {}; wait", pidfile.display());
+        let started = Instant::now();
+        let cancel_at = started + Duration::from_millis(300);
+        let cancelled = || Instant::now() >= cancel_at;
+        let limits = Limits {
+            scratch: &scratch,
+            deadline: started + Duration::from_secs(60),
+            grace: Duration::from_millis(300),
+            max_output: 1024,
+            cancelled: &cancelled,
+        };
+        assert_eq!(run(sh(&script), None, &limits).unwrap_err(), ToolError::Cancelled);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(3), "took {took:?}: not until the deadline");
+        assert!(ends(pid_in(&pidfile)), "the program's child survived the cancellation");
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+        // Once cancelled, nothing more starts.
+        let marker = tmp.path().join("ran");
+        let r = run(sh(&format!("touch {}", marker.display())), None, &limits);
+        assert_eq!(r.unwrap_err(), ToolError::Cancelled);
+        assert!(!marker.exists());
     }
 
     #[test]

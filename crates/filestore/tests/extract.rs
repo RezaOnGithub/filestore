@@ -311,6 +311,40 @@ fn a_tool_past_the_deadline_is_killed_and_the_content_stands() {
     e.assert_rebuild_matches();
 }
 
+/// Cancels the scan once `0` exists.
+struct CancelWhen(PathBuf);
+
+impl scan::Hooks for CancelWhen {
+    fn cancelled(&self) -> bool {
+        self.0.exists()
+    }
+}
+
+#[test]
+fn a_cancellation_stops_a_running_tool_and_records_no_failure() {
+    let mut e = env();
+    e.write("a.png", &image(1));
+    let tools = e._tmp.path().join("tools");
+    let pid = tools.join("pid");
+    fake_tools(&mut e, &format!("echo $$ > '{0}.tmp'; mv '{0}.tmp' '{0}'; sleep 30", pid.display()));
+    let req = ScanRequest { operation: Operation::Verify, targets: vec![file("a.png")], extractors: thumbnail(), bundle: None };
+    let id = scan::submit(&e.cat.conn, &req, None).unwrap().id;
+    let started = Instant::now();
+    let r = scan::run(&e.cat, id, &CancelWhen(pid.clone())).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+    let magick: u32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    assert!(!PathBuf::from(format!("/proc/{magick}")).exists() || {
+        std::thread::sleep(Duration::from_millis(200));
+        !PathBuf::from(format!("/proc/{magick}")).exists()
+    }, "magick {magick} survived");
+    assert_eq!(e.state("a.png").unwrap().content, "verified", "the content result stands");
+    assert_eq!(diagnostics(&e, "extractor_cancelled"), ["thumbnail: magick was stopped: the scan was cancelled"]);
+    assert!(thumbnails(&e).is_empty());
+    assert_eq!(e.count("SELECT count(*) FROM extractor_failures"), 0, "nothing failed");
+    assert_eq!((r.outcome.as_str(), &r.summary["cancelled"]), ("finished_with_gaps", &json!(true)), "{:#}", r.summary);
+    e.assert_rebuild_matches();
+}
+
 #[test]
 fn a_stopped_tool_leaves_no_files_behind() {
     let mut e = env();

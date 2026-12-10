@@ -48,6 +48,9 @@ pub enum SeekError {
     Missing(String),
     /// The named program did not finish by the deadline and was killed.
     Timeout(String),
+    /// The scan was cancelled while the named program ran, and it was
+    /// stopped. Nothing failed.
+    Cancelled(String),
     Failed(String),
 }
 
@@ -61,9 +64,16 @@ pub trait SeekingExtractor {
     /// Whether there is anything to do for this content, decided from the
     /// outputs of the streaming extractors of the same read (`sniff`).
     fn applies(&self, size: u64, streamed: &[(&str, &Value)]) -> bool;
-    /// Run against the open, fully read handle, by `deadline`. Must not
-    /// modify anything.
-    fn run(&self, file: &File, streamed: &[(&str, &Value)], deadline: Instant) -> std::result::Result<SeekOutput, SeekError>;
+    /// Run against the open, fully read handle, by `deadline`, and stop
+    /// when `cancelled` says the scan was cancelled (`tool::Limits`). Must
+    /// not modify anything.
+    fn run(
+        &self,
+        file: &File,
+        streamed: &[(&str, &Value)],
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<SeekOutput, SeekError>;
 }
 
 /// How seeking extractors run on this host. A scan takes them from the
@@ -130,21 +140,24 @@ impl Settings {
         }
     }
 
-    /// Limits for one program run that must end by `deadline`.
-    pub fn limits(&self, deadline: Instant, max_output: usize) -> tool::Limits<'_> {
+    /// Limits for one program run that must end by `deadline`, and stops
+    /// when `cancelled` says so.
+    pub fn limits<'a>(&'a self, deadline: Instant, max_output: usize, cancelled: &'a dyn Fn() -> bool) -> tool::Limits<'a> {
         tool::Limits {
             scratch: &self.scratch,
             deadline,
             grace: self.grace,
             max_output,
+            cancelled,
         }
     }
 }
 
 /// Makes a streaming extractor for a canonical configuration.
 pub type MakeStream = fn(&str) -> Box<dyn StreamExtractor>;
-/// Makes a seeking extractor for a canonical configuration.
-pub type MakeSeek = fn(&str, &Settings) -> Box<dyn SeekingExtractor>;
+/// Makes a seeking extractor for a canonical configuration; programs it
+/// runs meanwhile stop when the function says the scan was cancelled.
+pub type MakeSeek = fn(&str, &Settings, &dyn Fn() -> bool) -> Box<dyn SeekingExtractor>;
 
 /// How the scanner makes an extractor.
 #[derive(Clone, Copy)]

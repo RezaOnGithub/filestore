@@ -632,10 +632,12 @@ code, plus `listing_retry`, `read_retry`, `entry_metadata_failed`,
 different result, or rendered other records as a manifest; the first is
 kept), and, as warnings for an extractor that produced nothing for a file,
 `extractor_tool_missing` (a program it needs is not installed),
-`extractor_timeout` (killed at the deadline), and `extractor_failed`. A
-rendering that made no [manifest](#manifests) says so: `jsonl: no manifest:
-line 2 is blank`. None of these is a gap: the file's content result
-stands.
+`extractor_timeout` (killed at the deadline), `extractor_failed`, and
+`extractor_cancelled` (stopped because the scan was
+[cancelled](#post-apiscansidcancel); nothing failed, and the next scan
+that asks tries again). A rendering that made no [manifest](#manifests)
+says so: `jsonl: no manifest: line 2 is blank`. None of these is a gap:
+the file's content result stands.
 
 ### Advisors
 
@@ -1055,13 +1057,17 @@ as `cancelled` when its turn comes.
 `running` means that the request was recorded, not that the scan will
 stop. The scanner looks for a cancellation only between steps: before
 each target, each directory listing, each file of a listing, and each
-read attempt; the file being read is finished first. When it notices the
-cancellation, it stops, publishes what it finished as
-`finished_with_gaps`, sets `summary.cancelled`, and records a `cancelled`
-gap. A scan that reaches its end without passing such a point, for
-example when the request arrives while it reads its last file, finishes
-as if it had not been cancelled: possibly `succeeded`, with no
-`cancelled` gap.
+read attempt; the file being read is finished first. A program that an
+[extractor](#extractors) or a converter runs for that file is stopped
+within about a second (`extractor_cancelled` in the
+[diagnostics](#diagnostics)), and the file's content result is kept.
+When it notices the cancellation, it stops, publishes what it finished
+as `finished_with_gaps`, sets `summary.cancelled`, and records a
+`cancelled` gap. A scan that reaches its end without passing such a
+point, for example when the request arrives while it reads its last
+file, finishes as if it had not been cancelled: possibly `succeeded`,
+with no `cancelled` gap; but one whose running program was stopped ends
+cancelled.
 
 ### Suggestions
 

@@ -511,7 +511,7 @@ struct Extractors {
 }
 
 impl Extractors {
-    fn new(selected: &[Selected], settings: &Settings) -> Result<Extractors> {
+    fn new(selected: &[Selected], settings: &Settings, cancelled: &dyn Fn() -> bool) -> Result<Extractors> {
         let mut x = Extractors::default();
         let defaults = extract::registry().iter().filter(|e| e.default).map(|e| Ok((e, (e.canonical)(&json!({}))?)));
         let requested = selected.iter().map(|s| {
@@ -522,7 +522,7 @@ impl Extractors {
             let (e, config) = r.map_err(|m: String| Error::Invalid(m))?;
             match e.make {
                 extract::Make::Stream(make) => x.stream.push((make, config)),
-                extract::Make::Seek(make) => x.seek.push(make(&config, settings)),
+                extract::Make::Seek(make) => x.seek.push(make(&config, settings, cancelled)),
             }
         }
         Ok(x)
@@ -562,7 +562,7 @@ pub fn run(cat: &Catalog, scan_id: i64, hooks: &dyn Hooks) -> Result<RunOutcome>
     let extractors = if op == Operation::Inventory {
         Ok(Extractors::default())
     } else {
-        Extractors::new(&selected, &cat.extraction)
+        Extractors::new(&selected, &cat.extraction, &|| hooks.cancelled())
     };
     let policy_json = json!({
         "retry_limit": RETRY_LIMIT,
@@ -1806,10 +1806,16 @@ impl Run<'_> {
         }
         // An external program may take long: hold no write transaction.
         self.commit_batch()?;
+        // A cancellation stops a running program and starts no other.
+        let hooks = self.hooks;
+        let cancelled = || hooks.cancelled();
         for i in due {
+            if cancelled() {
+                break;
+            }
             let x = &self.extractors.seek[i];
             self.counts.extractor_runs += 1;
-            match x.run(file, &streamed, Instant::now() + self.settings.deadline) {
+            match x.run(file, &streamed, Instant::now() + self.settings.deadline, &cancelled) {
                 Ok(out) => outputs.push(Output {
                     name: x.name(),
                     version: x.version().to_string(),
@@ -1825,6 +1831,8 @@ impl Run<'_> {
                 }),
             }
         }
+        // The scan ends as cancelled, even when this was its last file.
+        self.cancelled |= cancelled();
         Ok(())
     }
 
@@ -1851,15 +1859,21 @@ impl Run<'_> {
         }
         // A converter may take long: hold no write transaction.
         self.commit_batch()?;
+        let hooks = self.hooks;
+        let cancelled = || hooks.cancelled();
         for i in due {
+            if cancelled() {
+                break;
+            }
             let r = &self.renderings[i];
             let script = &self.scripts[&r.converter.expect("a converter's rendering names it")];
             self.counts.extractor_runs += 1;
-            match converter::run(self.conn, &self.settings, &self.catalog_dir, &r.name, &r.version, script, &r.config, file) {
+            match converter::run(self.conn, &self.settings, &self.catalog_dir, &r.name, &r.version, script, &r.config, file, &cancelled) {
                 Ok(out) => manifests.push((i, out)),
                 Err(e) => failures.push((i, e)),
             }
         }
+        self.cancelled |= cancelled();
         Ok(())
     }
 
@@ -2003,6 +2017,10 @@ impl Run<'_> {
         // identity (advise.rs).
         for f in &s.failures {
             let name = f.name;
+            if let SeekError::Cancelled(tool) = &f.error {
+                self.cancelled_run(loc, &format!("{name}: {tool}"))?;
+                continue;
+            }
             self.counts.extractor_failures += 1;
             let (code, msg) = match &f.error {
                 SeekError::Missing(tool) => ("extractor_tool_missing", format!("{name}: {tool} is not installed")),
@@ -2011,6 +2029,7 @@ impl Run<'_> {
                     format!("{name}: {tool} did not finish within {:?} and was killed", self.settings.deadline),
                 ),
                 SeekError::Failed(m) => ("extractor_failed", format!("{name}: {m}")),
+                SeekError::Cancelled(_) => unreachable!("handled above"),
             };
             self.diag(Some(loc), "warning", code, &msg)?;
             self.conn
@@ -2038,6 +2057,10 @@ impl Run<'_> {
         }
         for (i, error) in &s.manifest_failures {
             let r = self.renderings[*i].clone();
+            if let SeekError::Cancelled(tool) = error {
+                self.cancelled_run(loc, &format!("{}: no manifest: {tool}", r.label()))?;
+                continue;
+            }
             self.counts.extractor_failures += 1;
             let (code, why) = match error {
                 SeekError::Missing(tool) => ("extractor_tool_missing", format!("{tool} is not installed")),
@@ -2049,6 +2072,7 @@ impl Run<'_> {
                     ),
                 ),
                 SeekError::Failed(m) => ("extractor_failed", m.clone()),
+                SeekError::Cancelled(_) => unreachable!("handled above"),
             };
             self.diag(Some(loc), "warning", code, &format!("{}: no manifest: {why}", r.label()))?;
             self.conn
@@ -2060,6 +2084,13 @@ impl Run<'_> {
                 .execute(params![blob_id, r.name, r.version, r.config, r.converter, code, self.scan_id, read_id, now_ms()])?;
         }
         Ok((Content::FullRecognition, None, Some(blob_id)))
+    }
+
+    /// A program `what` names that the scan's cancellation stopped: a
+    /// diagnostic, and no `extractor_failures` row, since nothing failed
+    /// and the content may well render when tried again.
+    fn cancelled_run(&mut self, loc: i64, what: &str) -> Result<()> {
+        self.diag(Some(loc), "warning", "extractor_cancelled", &format!("{what} was stopped: the scan was cancelled"))
     }
 
     /// The Blob to compare the opened object against, from the projection as

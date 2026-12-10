@@ -179,6 +179,31 @@ impl Server {
         self.kill();
     }
 
+    /// The server's process ID.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Ask the server to stop, as Ctrl-C or a service manager does
+    /// (SIGTERM), and wait up to `within` for it to exit. Returns how long
+    /// it took, or `None` if it was still running (it is then killed).
+    pub fn terminate(mut self, within: Duration) -> Option<Duration> {
+        let started = Instant::now();
+        // SAFETY: a plain system call on the server's own process ID, which
+        // stays ours until it is reaped below.
+        unsafe {
+            libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM);
+        }
+        while started.elapsed() < within {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return Some(started.elapsed());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.kill();
+        None
+    }
+
     fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

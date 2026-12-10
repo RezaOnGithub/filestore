@@ -297,3 +297,84 @@ fn the_cli_registers_and_lists_converters_and_renders_manifests() {
         eprintln!("skipped the converter's run: `uv` is not installed");
     }
 }
+
+// ----- a stop request stops a running converter (real `uv`) -----------------
+
+/// The process IDs a converter wrote to `file`, waiting up to a minute.
+fn pids_in(file: &std::path::Path) -> Vec<u32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            let pids: Vec<u32> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if !pids.is_empty() {
+                return pids;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "no process ID in {}", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Whether process `pid` is gone, or a zombie, within five seconds.
+fn ends(pid: u32) -> bool {
+    let dead = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        Ok(stat) => stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z')),
+    };
+    (0..500).any(|_| {
+        dead() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }
+    })
+}
+
+/// A converter that writes its process ID to `file` and sleeps, ignoring
+/// SIGTERM.
+fn sleeper(file: &std::path::Path) -> String {
+    let tmp = file.with_extension("tmp");
+    format!(
+        "# /// script\n# dependencies = []\n# ///\nimport os, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n\
+         with open({tmp:?}, 'w') as f:\n    f.write(str(os.getpid()))\nos.replace({tmp:?}, {file:?})\ntime.sleep(600)\n",
+        tmp = tmp.display().to_string(),
+        file = file.display().to_string(),
+    )
+}
+
+#[test]
+fn cancelling_a_scan_or_stopping_the_server_stops_a_running_converter() {
+    if !std::process::Command::new("uv").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: `uv` is not installed");
+        return;
+    }
+    let s = common::scratch_named("uv-stop");
+    let tmp = tempfile::Builder::new().prefix("stop").tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.local/test-tmp")).unwrap();
+    let srv = Server::start(&s);
+    let pidfile = tmp.path().join("pid");
+    let r = srv.authed("POST", "/api/converters").json(&json!({"name": "sleeper", "version": "1", "script": sleeper(&pidfile)})).send();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let verify = json!({"operation": "verify", "targets": [{"path": "c.txt", "kind": "file",
+                        "manifests": [{"converter": "sleeper", "version": "1"}]}]});
+
+    // Cancel the scan while the converter sleeps.
+    let id = srv.authed("POST", "/api/scans").json(&verify).send().json()["id"].as_i64().unwrap();
+    let pid = pids_in(&pidfile)[0];
+    let started = std::time::Instant::now();
+    assert_eq!(srv.authed("POST", &format!("/api/scans/{id}/cancel")).send().json()["cancelled"], "running");
+    srv.wait_idle();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    assert!(ends(pid), "the converter {pid} outlived the cancellation");
+    let detail = srv.get_json(&format!("/api/scans/{id}"));
+    assert_eq!(detail["scan"]["summary"]["cancelled"], true, "{detail}");
+    let codes: Vec<&str> = detail["diagnostics"].as_array().unwrap().iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert!(codes.contains(&"extractor_cancelled"), "{codes:?}");
+
+    // Stop the server while the converter sleeps: it exits promptly and
+    // takes the converter with it.
+    std::fs::remove_file(&pidfile).unwrap();
+    srv.authed("POST", "/api/scans").json(&verify).send();
+    let pid = pids_in(&pidfile)[0];
+    let took = srv.terminate(std::time::Duration::from_secs(20));
+    assert!(took.is_some_and(|t| t < std::time::Duration::from_secs(10)), "the server took {took:?} to stop");
+    assert!(ends(pid), "the converter {pid} outlived the server");
+}
