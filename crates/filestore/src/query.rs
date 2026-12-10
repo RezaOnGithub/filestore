@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::ids::now_ms;
 use crate::semantic::{self, AssignmentView};
-use crate::{Catalog, Error, Result, bundles, links, pathenc, thumbnail};
+use crate::{Catalog, Error, Result, bundles, links, manifest, pathenc, thumbnail};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -750,6 +750,8 @@ pub struct LocationDetail {
     /// The current links of the current Blob, with those of a bundle that
     /// occurs at this location marked (DESIGN.md §12.2, "Scope").
     pub links: Vec<links::LocatedLink>,
+    /// The manifests of the current Blob (DESIGN.md §12.1).
+    pub manifests: Vec<manifest::ManifestView>,
 }
 
 fn human_size(n: i64) -> String {
@@ -1003,14 +1005,15 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
         },
         _ => Vec::new(),
     };
-    // Links attach to content: those of the Blob the content evidence is
-    // about, unless it was ruled out.
-    let links = match present {
-        Some(b) if matches!(b.view.status.as_str(), "verified" | "modified" | "plausible") => match b.content_blob_id {
-            Some(id) => links::links_at(conn, &bytes, id)?,
-            None => Vec::new(),
-        },
-        _ => Vec::new(),
+    // Links and manifests attach to content: those of the Blob the content
+    // evidence is about, unless it was ruled out.
+    let held = match present {
+        Some(b) if matches!(b.view.status.as_str(), "verified" | "modified" | "plausible") => b.content_blob_id,
+        _ => None,
+    };
+    let (links, manifests) = match held {
+        Some(id) => (links::links_at(conn, &bytes, id)?, manifest::of_blob(conn, id)?),
+        None => (Vec::new(), Vec::new()),
     };
     Ok(LocationDetail {
         path: pathenc::encode(&bytes),
@@ -1020,6 +1023,7 @@ pub fn location_detail(cat: &Catalog, path: &str) -> Result<LocationDetail> {
         same_inode,
         revisions,
         links,
+        manifests,
     })
 }
 
@@ -1144,6 +1148,8 @@ pub struct BlobDetail {
     pub revisions: Vec<semantic::RevisionRef>,
     /// Every current link of the Blob, with its statement.
     pub links: Vec<links::LinkView>,
+    /// The Blob's manifests (DESIGN.md §12.1).
+    pub manifests: Vec<manifest::ManifestView>,
 }
 
 pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
@@ -1227,6 +1233,7 @@ pub fn blob_detail(cat: &Catalog, public_id: &str) -> Result<BlobDetail> {
         tags: semantic::assignments_for(conn, "blob", &[id])?.remove(&id).unwrap_or_default(),
         revisions: semantic::revisions_of_blob(conn, id)?,
         links: links::links_of_blob(conn, id)?,
+        manifests: manifest::of_blob(conn, id)?,
     })
 }
 

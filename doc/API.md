@@ -509,6 +509,24 @@ A bundle's state at a base directory, as one scan found it (see
 | `dismissed` | boolean | A user [dismissed](#post-apilink-statementsiddismiss) this check: the bundle is not to be shown at `base` while this is its latest check there. |
 | `newer_evidence` | boolean | Computed when the check is read, never stored: true when a publication after `publication_seq` changed what the catalog holds about one of the bundle's paths under `base`, in any epoch: a file's occurrence there began or ended, or its type, size, or timestamps, its [status](#entry-statuses) or Blob, the Blobs ruled out there, or its `issue` changed. A later scan that sees the same files with the same metadata and reaches the same conclusions does not set it, whatever kind of scan it is (a Verify of an unchanged tree, another bundle's check of a shared file). The check may then be out of date; this does not say what changed, and the change may be metadata only (a touch, a `chmod`). It does not count paths the bundle does not list, such as an added file, nor a read or listing whose location could not be confirmed at the path. A newer bundle check at the base is the remedy, and its own `newer_evidence` starts false. |
 
+### Manifest
+
+A [manifest](#manifests): a Blob rendered as JSON records, in
+[Blob detail](#get-apiblobsid) and the [location view](#get-apilocation).
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | string | `manifest_…` |
+| `blob` | string | The Blob whose content it renders. |
+| `kind` | `"builtin"` \| `"converter"` | Which namespace `name` is in. |
+| `name`, `version` | string | The built-in extractor (`json`, `jsonl`, version `1`), or the converter's name and registered version. |
+| `config` | string | The canonical configuration, JSON text: `{}` for the built-in extractors. |
+| `converter` | object \| null | `{name, version}` when a converter rendered it: [`GET /api/converters/{name}/{version}`](#get-apiconvertersnameversion) has the exact script. |
+| `records` | integer | Number of records, ordinals 0 to `records` − 1. |
+| `scan` | integer | The scan whose full read rendered it. |
+| `created_at` | integer | |
+| `paths` | string[] | Current paths where its Blob is verified or plausible, sorted. |
+
 ## Enumerations
 
 ### Operations
@@ -847,6 +865,7 @@ recorded nothing at that path.
 | `events` | object[] | Evidence about this path, newest first: `{at, order, scan, operation, published, outcome, kind, summary, ok}`. `kind` is `observation`, `listing`, or `read`; `scan` the scan ID; `order` the event order within it; `published` whether that scan was published; `outcome` its outcome (null while it runs); `summary` a sentence; `ok` whether the evidence is good (null for a comparison without a baseline). |
 | `same_inode` | object[] | Other paths with the same inode and kind in the active epoch, "not proof" of identity: `{path, status, present, ended_at}`, `status` being the content state (`verified`, `plausible`, `changed`, `unidentified`) or `gone`. |
 | `revisions` | RevisionRef[] | Revisions of the current Blob, when `current.status` is `verified`. |
+| `manifests` | [Manifest](#manifest)[] | The manifests of `current.blob`, under the same condition as `links`, oldest first. |
 | `links` | object[] | The current [links](#link) of `current.blob` when `current.status` is `verified`, `modified`, or `plausible` (like tags, they describe this file only when it is `verified`), each with three more fields: `applies`, true for a link of a bundle that occurs at this location; `bundle_base`, that bundle's base when `applies`, else null; and `check`, the bundle's latest [check](#bundle-check) at that base, or null when there is none, in particular when the link applies only because the bundle was declared there and was never checked there: no state is claimed then. A bundle occurs here when the file sits at the link's `path` under a directory where the bundle was declared (its `base`) or has been checked (DESIGN.md §12.2, "Scope"), unless its latest check there is [dismissed](#post-apilink-statementsiddismiss). |
 
 #### `GET /api/search`
@@ -906,6 +925,7 @@ Response: array of
 | `tags` | Assignment[] | |
 | `revisions` | RevisionRef[] | |
 | `links` | [Link](#link)[] | Every current link of the Blob, by statement and line. Links attach to content: they stay when no file holds it. |
+| `manifests` | [Manifest](#manifest)[] | The Blob's [manifests](#manifests), oldest first. |
 
 #### `GET /api/blobs/{id}/artifacts/{name}`
 

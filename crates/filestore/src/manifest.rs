@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use crate::ids::{new_public_id, now_ms};
@@ -540,6 +541,223 @@ pub fn check_path(path: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ----- reading -----------------------------------------------------------------
+
+/// The converter that rendered a manifest: `GET /api/converters/{name}/{version}`
+/// has its script.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ConverterRef {
+    pub name: String,
+    pub version: String,
+}
+
+/// A manifest: its Blob, the identity that rendered it, and its records'
+/// count.
+#[derive(Serialize, Clone, Debug)]
+pub struct ManifestView {
+    /// `manifest_…`
+    pub id: String,
+    pub blob: String,
+    /// `builtin` or `converter`: which namespace `name` is in.
+    pub kind: String,
+    pub name: String,
+    pub version: String,
+    /// The canonical configuration, JSON text.
+    pub config: String,
+    /// When a converter rendered it.
+    pub converter: Option<ConverterRef>,
+    pub records: i64,
+    /// The scan whose read rendered it.
+    pub scan: i64,
+    pub created_at: i64,
+    /// Current paths where its Blob is verified or plausible.
+    pub paths: Vec<String>,
+}
+
+const VIEW_SELECT: &str = "SELECT m.public_id, b.public_id, m.kind, m.name, m.version, m.config, m.record_count,
+        m.scan_id, m.created_at, m.blob_id
+    FROM manifests m JOIN blobs b ON b.id = m.blob_id";
+
+fn views(conn: &Connection, where_sql: &str, params: &[&dyn ToSql]) -> Result<Vec<ManifestView>> {
+    let mut stmt = conn.prepare(&format!("{VIEW_SELECT} WHERE {where_sql}"))?;
+    let rows: Vec<(ManifestView, i64)> = stmt
+        .query_map(params, |r| {
+            let kind: String = r.get(2)?;
+            let (name, version): (String, String) = (r.get(3)?, r.get(4)?);
+            Ok((
+                ManifestView {
+                    id: r.get(0)?,
+                    blob: r.get(1)?,
+                    converter: (kind == Kind::Converter.as_str()).then(|| ConverterRef {
+                        name: name.clone(),
+                        version: version.clone(),
+                    }),
+                    kind,
+                    name,
+                    version,
+                    config: r.get(5)?,
+                    records: r.get(6)?,
+                    scan: r.get(7)?,
+                    created_at: r.get(8)?,
+                    paths: Vec::new(),
+                },
+                r.get(9)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(mut v, blob)| {
+            v.paths = crate::semantic::current_paths(conn, blob)?;
+            Ok(v)
+        })
+        .collect()
+}
+
+/// The manifests of Blob row `blob`, oldest first.
+pub fn of_blob(conn: &Connection, blob: i64) -> Result<Vec<ManifestView>> {
+    views(conn, "m.blob_id = ?1 ORDER BY m.id", &[&blob])
+}
+
+/// Manifests listed at most.
+pub const LIST_LIMIT: i64 = 2000;
+
+/// Manifests, newest first: every one, those of a Blob (a public ID), or
+/// those of the content of the current file at a path (the text form),
+/// as views of the file show it: verified or plausible. A path with no
+/// current occurrence is not found; a file whose content is unidentified
+/// or ruled out has none.
+pub fn list(conn: &Connection, blob: Option<&str>, path: Option<&str>) -> Result<Vec<ManifestView>> {
+    let order = format!("ORDER BY m.id DESC LIMIT {LIST_LIMIT}");
+    match (blob, path) {
+        (Some(_), Some(_)) => Err(Error::Invalid("give `blob` or `path`, not both".into())),
+        (Some(b), None) => {
+            let row = crate::semantic::blob_id(conn, b)?;
+            views(conn, &format!("m.blob_id = ?1 {order}"), &[&row])
+        }
+        (None, Some(p)) => {
+            let bytes = pathenc::decode_relative(p)?;
+            let current: Option<Option<i64>> = conn
+                .query_row(
+                    "SELECT CASE WHEN o.content IN ('verified', 'plausible') THEN o.content_blob_id END
+                     FROM occurrences o JOIN locations l ON l.id = o.location_id
+                     WHERE l.path = ?1 AND o.ended_seq IS NULL AND o.epoch_id = (SELECT max(id) FROM epochs)",
+                    [&bytes],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match current {
+                None => Err(Error::NotFound(format!("current file {p:?}"))),
+                Some(None) => Ok(Vec::new()),
+                Some(Some(row)) => views(conn, &format!("m.blob_id = ?1 {order}"), &[&row]),
+            }
+        }
+        (None, None) => views(conn, &format!("1 {order}"), &[]),
+    }
+}
+
+/// Manifest `id`, with its row.
+fn find(conn: &Connection, id: &str) -> Result<(i64, ManifestView)> {
+    let row: i64 = conn
+        .query_row("SELECT id FROM manifests WHERE public_id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| Error::NotFound(id.to_string()))?;
+    let view = views(conn, "m.id = ?1", &[&row])?.pop().expect("the manifest exists");
+    Ok((row, view))
+}
+
+/// Manifest `id` (`manifest_…`).
+pub fn detail(conn: &Connection, id: &str) -> Result<ManifestView> {
+    Ok(find(conn, id)?.1)
+}
+
+/// Records returned at most, and by default.
+pub const RECORDS_LIMIT: i64 = 1000;
+pub const RECORDS_DEFAULT: i64 = 100;
+
+/// Which records of a manifest to return.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct RecordQuery {
+    /// Records to skip, of those that match.
+    pub offset: Option<i64>,
+    /// Records to return: 1 to `RECORDS_LIMIT`, `RECORDS_DEFAULT` by default.
+    pub limit: Option<i64>,
+    /// A SQLite JSON path that must exist in the record, `null` included.
+    pub path: Option<String>,
+    /// A JSON value the element at `path` must equal: the same JSON type
+    /// (integers and reals differ, as do `true` and `1`) and the same
+    /// value, strings compared after unescaping, arrays and objects as
+    /// their minified text.
+    pub equals: Option<String>,
+    /// Text the record's minified JSON must contain, case and all.
+    pub contains: Option<String>,
+}
+
+/// One record, its JSON as stored, numbers and key order included.
+#[derive(Serialize, Debug)]
+pub struct RecordView {
+    pub ordinal: i64,
+    pub data: Box<RawValue>,
+}
+
+/// A page of the records that match a query, by ordinal.
+#[derive(Serialize, Debug)]
+pub struct RecordsPage {
+    pub manifest: String,
+    /// Records that match, on this page or not.
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+    pub records: Vec<RecordView>,
+}
+
+/// The records of manifest `id` that match `q`, a page of them.
+pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPage> {
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(RECORDS_DEFAULT);
+    if offset < 0 {
+        return Err(Error::Invalid("`offset` must not be negative".into()));
+    }
+    if !(1..=RECORDS_LIMIT).contains(&limit) {
+        return Err(Error::Invalid(format!("`limit` must be from 1 to {RECORDS_LIMIT}")));
+    }
+    if let Some(p) = &q.path {
+        check_path(p).map_err(Error::Invalid)?;
+    }
+    if let Some(v) = &q.equals {
+        if q.path.is_none() {
+            return Err(Error::Invalid("`equals` compares the element at `path`; give `path` too".into()));
+        }
+        serde_json::from_str::<IgnoredAny>(v).map_err(|e| {
+            Error::Invalid(format!("`equals` is not a JSON value ({e}); a string needs its quotes: \"…\""))
+        })?;
+    }
+    let contains = q.contains.as_deref().filter(|c| !c.is_empty());
+    let (row, _) = find(conn, id)?;
+    let cond = "manifest_id = ?1
+        AND (?2 IS NULL OR json_type(data, ?2) IS NOT NULL)
+        AND (?3 IS NULL OR (json_type(data, ?2) IS json_type(?3) AND (data ->> ?2) IS (?3 ->> '$')))
+        AND (?4 IS NULL OR instr(json(data), ?4) > 0)";
+    let filter = params![row, q.path, q.equals, contains];
+    let total: i64 = conn.query_row(&format!("SELECT count(*) FROM manifest_records WHERE {cond}"), filter, |r| r.get(0))?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT ordinal, json(data) FROM manifest_records WHERE {cond} ORDER BY ordinal LIMIT ?5 OFFSET ?6"
+    ))?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map(params![row, q.path, q.equals, contains, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let records = rows
+        .into_iter()
+        .map(|(ordinal, text)| Ok(RecordView { ordinal, data: RawValue::from_string(text)? }))
+        .collect::<Result<_>>()?;
+    Ok(RecordsPage {
+        manifest: id.to_string(),
+        total,
+        offset,
+        limit,
+        records,
+    })
 }
 
 #[cfg(test)]

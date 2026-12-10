@@ -330,3 +330,104 @@ fn rebuild_keeps_manifests_as_evidence() {
     assert_eq!(e.count("SELECT count(*) FROM manifests"), 1);
     assert_eq!(e.count("SELECT count(*) FROM manifest_records"), 2);
 }
+
+// ----- reading manifests ----------------------------------------------------
+
+use filestore::manifest::{self, RecordQuery};
+use filestore::query;
+
+/// The IDs of the records a query returns, and the total.
+fn ordinals(e: &Env, id: &str, q: RecordQuery) -> (Vec<i64>, i64) {
+    let page = manifest::records(&e.cat.conn, id, &q).unwrap();
+    (page.records.iter().map(|r| r.ordinal).collect(), page.total)
+}
+
+fn query(path: Option<&str>, equals: Option<&str>, contains: Option<&str>) -> RecordQuery {
+    RecordQuery { path: path.map(String::from), equals: equals.map(String::from), contains: contains.map(String::from), ..Default::default() }
+}
+
+const LIST: &[u8] = br#"{"name": "crab.mp4", "source": "original", "size": 48213504, "md5": "9e10"}
+{"name": "crab.ogv", "source": "derivative", "original": "crab.mp4", "size": 20577311}
+{"name": "notes", "source": "original", "size": 1.0, "tags": ["a", "b"], "md5": null}
+{"name": "x\u0041", "flag": true, "n": 1}
+"#;
+
+#[test]
+fn a_path_or_a_blob_leads_to_its_manifests() {
+    let e = env();
+    e.write("item/files.jsonl", LIST);
+    e.write("copy/files.jsonl", LIST);
+    e.write("item/plain.txt", b"x");
+    e.verify(vec![dir("", None), file_as("item/files.jsonl", vec![builtin("jsonl")])]);
+    let by_path = manifest::list(&e.cat.conn, None, Some("item/files.jsonl")).unwrap();
+    assert_eq!(by_path.len(), 1);
+    let m = &by_path[0];
+    assert_eq!((m.kind.as_str(), m.name.as_str(), m.version.as_str(), m.config.as_str(), m.records), ("builtin", "jsonl", "1", "{}", 4));
+    assert!(m.id.starts_with("manifest_") && m.converter.is_none());
+    // Identical bytes elsewhere are the same Blob, so the same manifest.
+    assert_eq!(m.paths, ["copy/files.jsonl", "item/files.jsonl"]);
+    assert_eq!(manifest::list(&e.cat.conn, None, Some("copy/files.jsonl")).unwrap()[0].id, m.id);
+    assert_eq!(manifest::list(&e.cat.conn, Some(&m.blob), None).unwrap()[0].id, m.id);
+    assert_eq!(manifest::detail(&e.cat.conn, &m.id).unwrap().records, 4);
+    assert_eq!(manifest::list(&e.cat.conn, None, None).unwrap().len(), 1);
+    assert!(manifest::list(&e.cat.conn, None, Some("item/plain.txt")).unwrap().is_empty());
+    assert!(matches!(manifest::list(&e.cat.conn, None, Some("item/none")), Err(Error::NotFound(_))));
+    assert!(matches!(manifest::list(&e.cat.conn, Some(&m.blob), Some("item/files.jsonl")), Err(Error::Invalid(_))));
+    assert!(matches!(manifest::detail(&e.cat.conn, "manifest_unknown"), Err(Error::NotFound(_))));
+    // Blob detail and the file view say which manifests the content has.
+    let blob = query::blob_detail(&e.cat, &m.blob).unwrap();
+    assert_eq!(blob.manifests.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), [m.id.as_str()]);
+    let view = query::location_detail(&e.cat, "copy/files.jsonl").unwrap();
+    assert_eq!(view.manifests.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), [m.id.as_str()]);
+    assert!(query::location_detail(&e.cat, "item/plain.txt").unwrap().manifests.is_empty());
+    // A file whose content is ruled out shows none.
+    e.write("copy/files.jsonl", b"{\"other\": 1}\n");
+    e.scan(Operation::Check, vec![file("copy/files.jsonl")]);
+    assert!(query::location_detail(&e.cat, "copy/files.jsonl").unwrap().manifests.is_empty());
+    assert!(manifest::list(&e.cat.conn, None, Some("copy/files.jsonl")).unwrap().is_empty());
+}
+
+#[test]
+fn records_come_in_pages_and_can_be_filtered() {
+    let e = env();
+    e.write("files.jsonl", LIST);
+    e.verify(vec![file_as("files.jsonl", vec![builtin("jsonl")])]);
+    let id = manifest::list(&e.cat.conn, None, None).unwrap()[0].id.clone();
+    let page = manifest::records(&e.cat.conn, &id, &RecordQuery::default()).unwrap();
+    assert_eq!((page.total, page.offset, page.limit, page.records.len()), (4, 0, 100, 4));
+    // The record as stored: numbers and keys as the file wrote them.
+    assert_eq!(page.records[2].data.get(), r#"{"name":"notes","source":"original","size":1.0,"tags":["a","b"],"md5":null}"#);
+    let paged = RecordQuery { offset: Some(1), limit: Some(2), ..Default::default() };
+    assert_eq!(ordinals(&e, &id, paged), (vec![1, 2], 4));
+    // A path that must exist, JSON null included.
+    assert_eq!(ordinals(&e, &id, query(Some("$.md5"), None, None)), (vec![0, 2], 2));
+    assert_eq!(ordinals(&e, &id, query(Some("$.tags[1]"), None, None)), (vec![2], 1));
+    assert_eq!(ordinals(&e, &id, query(Some("$.nothing"), None, None)), (vec![], 0));
+    // Equal to a value of the same JSON type.
+    assert_eq!(ordinals(&e, &id, query(Some("$.source"), Some("\"original\""), None)), (vec![0, 2], 2));
+    assert_eq!(ordinals(&e, &id, query(Some("$.md5"), Some("null"), None)), (vec![2], 1));
+    assert_eq!(ordinals(&e, &id, query(Some("$.size"), Some("1.0"), None)), (vec![2], 1));
+    assert_eq!(ordinals(&e, &id, query(Some("$.size"), Some("1"), None)), (vec![], 0), "an integer is not a real");
+    assert_eq!(ordinals(&e, &id, query(Some("$.flag"), Some("true"), None)), (vec![3], 1));
+    assert_eq!(ordinals(&e, &id, query(Some("$.n"), Some("true"), None)), (vec![], 0), "1 is not true");
+    assert_eq!(ordinals(&e, &id, query(Some("$.name"), Some("\"xA\""), None)), (vec![3], 1), "strings unescaped");
+    assert_eq!(ordinals(&e, &id, query(Some("$.tags"), Some("[\"a\", \"b\"]"), None)), (vec![2], 1));
+    // A substring of the record's text.
+    assert_eq!(ordinals(&e, &id, query(None, None, Some("crab.mp4"))), (vec![0, 1], 2));
+    assert_eq!(ordinals(&e, &id, query(None, None, Some("CRAB"))), (vec![], 0));
+    assert_eq!(ordinals(&e, &id, query(Some("$.original"), None, Some("ogv"))), (vec![1], 1));
+    // Refusals.
+    for (q, says) in [
+        (query(Some("$.files["), None, None), "not a JSON path"),
+        (query(Some("files"), None, None), "must start with `$`"),
+        (query(None, Some("1"), None), "give `path` too"),
+        (query(Some("$.size"), Some("original"), None), "not a JSON value"),
+        (RecordQuery { limit: Some(0), ..Default::default() }, "`limit`"),
+        (RecordQuery { limit: Some(1001), ..Default::default() }, "`limit`"),
+        (RecordQuery { offset: Some(-1), ..Default::default() }, "`offset`"),
+    ] {
+        let err = manifest::records(&e.cat.conn, &id, &q).unwrap_err();
+        assert!(matches!(&err, Error::Invalid(m) if m.contains(says)), "{q:?}: {err}");
+    }
+    assert!(matches!(manifest::records(&e.cat.conn, "manifest_unknown", &RecordQuery::default()), Err(Error::NotFound(_))));
+}
