@@ -259,7 +259,9 @@ function useValues(id: string, path: string) {
       cancelled = true;
     };
   }, [id, path]);
-  return state;
+  // Until the effect has started for a new path, the state is the old
+  // path's: never return values read at another path.
+  return state.path === path ? state : { path, values: [], total: null, error: null, done: false };
 }
 
 /** Items of a list shown at most. */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { useApi, useApp } from "./state";
 import { LazyArtifactImage } from "./thumbs";
@@ -145,12 +145,18 @@ export function PathPicker({ pick, onPick, thumbnails }: { pick: Entry | null; o
   const [text, setText] = useState("");
   const [results, setResults] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only the latest search's answer is shown: an earlier one that arrives
+  // later would list files for another text.
+  const latest = useRef(0);
   const search = async () => {
+    const n = ++latest.current;
     try {
-      setResults((await api.search(text)).filter((e) => e.kind === "file"));
+      const found = (await api.search(text)).filter((e) => e.kind === "file");
+      if (n !== latest.current) return;
+      setResults(found);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (n === latest.current) setError((e as Error).message);
     }
   };
   return (

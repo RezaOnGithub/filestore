@@ -156,7 +156,7 @@ const ROWS = 300;
 
 function BundlePanel({ id, history, version }: { id: string; history: boolean; version: string }) {
   const { runScan, toast, pollNow } = useApp();
-  const st = useApi(() => api.statement(id), [id, version], false);
+  const st = useApi(() => api.statement(id), [id], false, version);
   const [dialog, setDialog] = useState<null | "check-at" | "withdraw" | { dismiss: BundleBase }>(null);
   const [allLines, setAllLines] = useState(false);
   if (!st.data) return st.error ? <ErrorBox error={st.error} /> : <Loading what="bundle" />;

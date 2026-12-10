@@ -1512,7 +1512,14 @@ field was added.
 * **Navigation state** lives in the URL hash, so reloads and back/forward
   work.
 * **Polling.** `useApi` refetches when its inputs change or when
-  `data_version` changes while no scan is running.
+  `data_version` changes while no scan is running. It gives only data
+  fetched for its current inputs: while the request for new inputs
+  loads, a view shows that it is loading, not what it had for the
+  previous ones. (A dialog that kept the previous base directory's
+  files while the new base's loaded, during a scan for as long as the
+  scan ran, submitted a bundle of the wrong files.) Data for the same
+  inputs stays on screen while it is fetched again. The path search
+  shows only its latest answer.
 * **Mouse-driven.**
   * Click selects a row for the detail pane; double-click opens a
     directory.

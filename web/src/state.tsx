@@ -218,15 +218,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Fetch data for a view. Refetches when `deps` change, and, unless
- * `followData` is false, when catalog data changes (data_version) while no
- * scan holds the catalog; during a scan the last loaded data stays on
- * screen with its original age. With `followData` false, `deps` must say
- * when the data can have changed.
+ * Fetch data for a view. `deps` are the arguments of `fn`: the data
+ * returned is always data fetched for the current `deps`, so while the
+ * request for new arguments loads, `data` is undefined (and `loading`
+ * set) rather than what was fetched for the previous ones, which a view
+ * or a dialog would otherwise show, and submit, as if it were current.
+ * The data is fetched again, and the previous data for the same
+ * arguments kept meanwhile, when `refresh` changes, and, unless
+ * `followData` is false, when catalog data changes (data_version) while
+ * no scan holds the catalog; during a scan the last loaded data stays on
+ * screen with its original age. With `followData` false, `refresh` must
+ * say when the data can have changed.
  */
-export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = true) {
+export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = true, refresh: unknown = null) {
   const { version, busy } = useApp();
-  const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean }>({
+  // The arguments, as a key that the data and the error are tagged with.
+  const key = JSON.stringify(deps);
+  const [state, setState] = useState<{ data?: T; key?: string; error: string | null; errorKey?: string; loading: boolean }>({
     error: null,
     loading: true,
   });
@@ -239,13 +247,19 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = tr
     let cancelled = false;
     setState((s) => ({ ...s, loading: true }));
     fn().then(
-      (data) => !cancelled && setState({ data, error: null, loading: false }),
-      (e) => !cancelled && setState((s) => ({ data: s.data, error: String(e?.message ?? e), loading: false })),
+      (data) => !cancelled && setState({ data, key, error: null, loading: false }),
+      (e) => !cancelled && setState((s) => ({ ...s, error: String(e?.message ?? e), errorKey: key, loading: false })),
     );
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, followData ? seen : 0, tick]);
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  }, [key, followData ? seen : 0, tick, refresh]);
+  const current = state.key === key;
+  return {
+    data: current ? state.data : undefined,
+    error: state.errorKey === key ? state.error : null,
+    loading: !current || state.loading,
+    reload: () => setTick((t) => t + 1),
+  };
 }
