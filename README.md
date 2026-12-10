@@ -109,13 +109,27 @@ script with PEP 723 inline metadata that reads the file from descriptor 3
 and prints JSON Lines; register it once, then name it:
 
 ```sh
-filestore converter add --catalog DIR --name ia-files --version 1 < examples/converters/ia_files.py
-filestore scan --catalog DIR verify mirror/crab/crab_files.xml --manifest converter:ia-files@1
+filestore converter add --catalog DIR --name ia-files --version 2 < examples/converters/ia_files.py
+filestore scan --catalog DIR verify mirror/crab/crab_files.xml --manifest converter:ia-files@2
 ```
 
 A rendering that fails leaves an ordinary file and says why after the
 counts. `examples/converters/ia_files.py` renders an Archive.org
-`_files.xml`, one record per file.
+`_files.xml`, one record per file. Three things to know about converters:
+
+* `uv` runs them without its configuration files, yours included
+  (`~/.config/uv/uv.toml`). Its environment variables do reach it: give
+  `filestore` `UV_INDEX_URL`, `UV_OFFLINE`, `HTTPS_PROXY`, and the like
+  for an index, offline mode, or a proxy.
+* The Python version is not part of a converter's identity, nor are its
+  dependencies: pin both in the script's metadata (`requires-python`,
+  `dependencies`), as the example does, so that it renders the same
+  records everywhere.
+* `uv` keeps one environment per catalog and converter version under
+  `~/.cache/uv/environments-v2/` (or `$UV_CACHE_DIR/environments-v2/`),
+  named after the converter. Filestore never removes them; removing them
+  is safe: the next run makes the environment again, from uv's cache or
+  the network.
 
 For UI development, run `npm run dev` in `web/`. It proxies `/api` to a
 server on the default port. The UI keeps the token per origin, and the

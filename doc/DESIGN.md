@@ -1699,8 +1699,9 @@ exits with status 0 on success. One deadline covers the whole run, including
 `uv` installing the script's dependencies on first use, which needs network
 access; a later run finds them cached. A converter should declare its records
 as `pydantic` models and validate them before printing, and it should pin its
-dependency versions in the inline metadata so that its output stays
-reproducible. Neither is required.
+dependency versions and its Python version (`requires-python`) in the inline
+metadata so that its output stays reproducible: neither is part of its
+identity. Neither is required.
 
 Registering a converter is a logged user operation that carries the script's
 text. It runs nothing. The catalog stores the text under a name and version,
@@ -1962,7 +1963,7 @@ converter `ia-files`, version `1`:
 
 ```python
 # /// script
-# requires-python = ">=3.12"
+# requires-python = "==3.12.*"
 # dependencies = ["pydantic==2.14.4"]
 # ///
 """Render an Archive.org _files.xml, read from descriptor 3, a record per file."""

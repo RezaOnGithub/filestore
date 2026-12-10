@@ -1258,6 +1258,24 @@ has a converter's manifest under the same identity is not rendered by it
 again. Converters have their own namespace: a converter may be called
 `json`, and its manifests are not the built-in's.
 
+Three limits of converters:
+
+* `uv` runs without its configuration files (`uv.toml`, `pyproject.toml`,
+  `.python-version`), the user's own included. The `UV_*` environment
+  variables of the `filestore` process do reach it, and are the way to
+  give it an index (`UV_INDEX_URL`), offline mode (`UV_OFFLINE`), or a
+  proxy (`HTTPS_PROXY`).
+* A converter's identity is its name, version, and configuration: not
+  the Python version, nor the versions of its dependencies. Pin both in
+  the script's metadata (`requires-python`, `dependencies`) so that it
+  renders the same records on every host; otherwise a re-run elsewhere
+  may conflict with the stored manifest.
+* `uv` keeps one environment per converter script, that is, per catalog
+  and converter version, under `$UV_CACHE_DIR/environments-v2/`
+  (`~/.cache/uv/environments-v2/` by default), named after the converter.
+  Filestore never removes them; removing one is safe: the next run makes
+  it again, from uv's cache or the network.
+
 The records come from the full read that recognized the file's Blob and
 are stored with its content result, whether or not the file's location
 could be confirmed and whether or not the scan is published. A rendering

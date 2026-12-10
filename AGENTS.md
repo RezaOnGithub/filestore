@@ -32,7 +32,7 @@ target/release/filestore serve --catalog .local/cat --root <dir>   # http://127.
 target/release/filestore rebuild --catalog .local/cat              # projection must come out identical
 target/release/filestore scan --catalog .local/cat verify --extractor thumbnail   # also make thumbnails
 target/release/filestore link --catalog .local/cat < statement.jsonl # submit a link statement
-target/release/filestore converter add --catalog .local/cat --name ia-files --version 1 < examples/converters/ia_files.py
+target/release/filestore converter add --catalog .local/cat --name ia-files --version 2 < examples/converters/ia_files.py
 python3 doc/schema_dot.py > doc/SCHEMA.dot                         # after any schema change
 ```
 

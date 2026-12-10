@@ -1,12 +1,12 @@
 # /// script
-# requires-python = ">=3.12"
+# requires-python = "==3.12.*"
 # dependencies = ["pydantic==2.14.4"]
 # ///
 """Render an Archive.org item's file list, `<item>_files.xml`, as records.
 
 A Filestore converter (DESIGN.md §12.1). Register it with
 
-    filestore converter add --catalog CAT --name ia-files --version 1 < ia_files.py
+    filestore converter add --catalog CAT --name ia-files --version 2 < ia_files.py
 
 and ask a Verify to render a file list with it. Filestore has `uv`
 prepare the script's environment from the metadata above and runs the
@@ -20,6 +20,11 @@ validating every one against the `File` model; any error exits with a
 message on standard error and prints no records. The checksums an item
 lists are copied as they are: checking them against the files is a
 linker's business, not this converter's.
+
+Its dependencies and its Python version are pinned above: neither is
+part of a converter's identity in Filestore, so a converter that let
+them float could render other records on another host. (Version 1 of
+the documented example did not pin Python.)
 """
 
 import json

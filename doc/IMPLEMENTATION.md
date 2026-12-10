@@ -1207,7 +1207,9 @@ below are where they left room.
   `extractor_failures` row naming the converter, and the content result
   stands. `examples/converters/ia_files.py` is the documented example: an
   Archive.org `_files.xml` as one record per `<file>`, validated by
-  pydantic models, with pinned dependencies; DESIGN.md §12.4 shows it.
+  pydantic models, with its dependencies and its Python version pinned
+  (version 2 in the documents; version 1 did not pin Python); DESIGN.md
+  §12.4 shows it.
 * **Admission** (§9.3, §12.1). In the read's savepoint, with the content
   result, whatever the location check found and whether or not the scan
   is published; never from a sample match, a size comparison, or an
@@ -1639,6 +1641,9 @@ field was added.
 | A manifest's bytes | 64 MiB buffered by `json` and `jsonl`, and printed by a converter | `manifest::DEFAULT_LIMIT`, `Settings::manifest_limit` |
 | Converter deadline | 120 s per run, `uv` installing dependencies included; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::CONVERTER_DEADLINE` |
 | Converter script | 1 MiB; names and versions 1 to 64 characters | `converter::MAX_SCRIPT` |
+| uv's configuration for converters | none: no `uv.toml`, `pyproject.toml`, or `.python-version`, the user's own included; the `UV_*` variables of the `filestore` process apply (an index, a proxy, offline mode) | `--no-config` in `converter.rs` |
+| A converter's Python and dependencies | not part of its identity; pin them in the script (`requires-python`, `dependencies`) | the script's metadata |
+| uv environments of converters | one per catalog and converter version, under `$UV_CACHE_DIR/environments-v2/` (`~/.cache/uv/…`), named after the converter; Filestore never removes them, and removing them is safe | uv |
 | Records inserted per statement | 100 | `manifest.rs` |
 | A link's value in views | 4 KiB of JSON text; containers over 8 KiB stored are not rendered; per response the first 1,000 links that name a record or an entry, until 256 KiB | `manifest::VALUE_LIMIT`, `VALUES_PER_RESPONSE`, `VALUE_BYTES_PER_RESPONSE` |
 | Manifest records | pages of 100 by default, at most 1,000 | `manifest::RECORDS_DEFAULT`, `RECORDS_LIMIT` |
