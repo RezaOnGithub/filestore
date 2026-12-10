@@ -1692,30 +1692,44 @@ A converter is a Python script with PEP 723 inline metadata, run with `uv run`.
 It is a seeking extractor under section 4.2: it runs after the hash, on the same
 open handle, before the final handle comparison, with a deadline. It receives
 the verified file as an open, seekable descriptor, `/dev/fd/3`, and never as a
-path, so its output is a function of the bytes. It prints JSON Lines on standard
-output, one record per line, and exits with status 0 on success. A converter
-should declare its records as `pydantic` models and validate them before
-printing, and it should pin its dependency versions in the inline metadata so
-that its output stays reproducible. Neither is required.
+path, so its output is a function of the bytes. Its configuration, a JSON
+object whose canonical text is part of its identity, is its only command-line
+argument. It prints JSON Lines on standard output, one record per line, and
+exits with status 0 on success. One deadline covers the whole run, including
+`uv` installing the script's dependencies on first use, which needs network
+access; a later run finds them cached. A converter should declare its records
+as `pydantic` models and validate them before printing, and it should pin its
+dependency versions in the inline metadata so that its output stays
+reproducible. Neither is required.
 
 Registering a converter is a logged user operation that carries the script's
-text. The catalog stores the text under a name and version, which are unique as
-a pair, and never changes it; a changed script is a new version. Filestore runs
-its stored copy, so every manifest traces to the exact script that produced it.
-A converter's extractor identity is its registered name and version together
-with the canonical configuration it runs with. Converters must be readable: a
-frontend lists the registered converters and shows their source, and a
-manifest's view leads to the script that rendered it.
+text. It runs nothing. The catalog stores the text under a name and version,
+which are unique as a pair, and never changes it; a changed script is a new
+version, the same text again changes nothing, and other text under a
+registered name and version is refused. Filestore runs its stored copy, so
+every manifest traces to the exact script that produced it. Converters have a
+namespace of their own, apart from the built-in extractors: a converter may be
+called `json`, and it is still not the built-in. A converter's extractor
+identity is its registered name and version together with the canonical
+configuration it runs with, and a manifest's identity says whether a built-in
+extractor or a converter rendered it. Converters must be readable: a frontend
+lists the registered converters and shows their source, and a manifest's view
+leads to the script that rendered it.
 
 A Verify request marks a file target as a manifest by naming `json`, `jsonl`, or
-a registered converter by name and version, with its configuration. The request
-is the durable record of the user's decision to treat the file as a manifest.
+a registered converter by name and version, with its configuration; one file
+target may name more than one. Directory targets and Check requests cannot. The
+request is the durable record of the user's decision to treat the file as a
+manifest, also when rendering fails.
 
 Validating the records is the converter's concern, as verifying a manifest's
 checksums is the submitter's (section 12.3). Filestore requires only that every
-record is valid JSON. Admission is all or nothing: if rendering fails, times
-out, or yields anything that is not a JSON record, no manifest is created, the
-file remains an ordinary Blob, and a diagnostic says why.
+record is valid JSON: any JSON value. JSON Lines, from a file or a converter, is
+strict: UTF-8, every line one JSON value, and only the final line terminator
+optional, so a blank line, a byte-order mark, or trailing garbage fails it. A
+manifest with no records is valid. Admission is all or nothing: if rendering
+fails, times out, or yields anything that is not a JSON record, no manifest is
+created, the file remains an ordinary Blob, and a diagnostic says why.
 
 There is one manifest per Blob and extractor identity, and each has a public ID.
 A manifest that describes other manifests needs nothing special: a link may name
@@ -1780,7 +1794,7 @@ A line names its file by `blob` or by `path`. It may give `record` or `entry`
 only when its statement names a manifest. Without them, the link is to the
 manifest as a whole, if there is one. `entry` without `record` is allowed only
 when the manifest has one record. A named record must exist, and a named entry
-must resolve in it. `role` is allowed with or without a manifest. Filestore
+must resolve in it: name an element of the record, a JSON `null` included. `role` is allowed with or without a manifest. Filestore
 stores and displays it but does not interpret it; an advisor may read roles to
 propose actions under section 10. Unknown members and duplicate lines are
 rejected.
@@ -1951,7 +1965,7 @@ converter `ia-files`, version `1`:
 # requires-python = ">=3.12"
 # dependencies = ["pydantic==2.14.4"]
 # ///
-"""Render an Archive.org _files.xml, read from descriptor 3, as one record."""
+"""Render an Archive.org _files.xml, read from descriptor 3, a record per file."""
 import json
 import xml.etree.ElementTree as ET
 
@@ -1967,32 +1981,32 @@ class File(BaseModel):
     md5: str | None = None
 
 
-class FileList(BaseModel):
-    files: list[File]
-
-
 FIELDS = ("original", "format", "size", "md5")
 root = ET.parse("/dev/fd/3").getroot()
 files = [File(name=f.get("name"), source=f.get("source"),
               **{c.tag: c.text for c in f if c.tag in FIELDS})
          for f in root.iter("file")]
-print(json.dumps(FileList(files=files).model_dump(exclude_none=True)))
+for f in files:
+    print(json.dumps(f.model_dump(exclude_none=True)))
 ```
 
-The Verify request names `ia-files` version `1`. The converter runs on the
-verified bytes and prints the list as one record, which its models have
-validated:
+(The repository's `examples/converters/ia_files.py` is a fuller version: it
+keeps every element of a `<file>` and checks its configuration and the root
+element.) The Verify request names `ia-files` version `1`. The converter runs
+on the verified bytes and prints one record per file, in the list's order,
+which its models have validated:
 
 ```text
-{"files": [{"name": "crab.mp4", "source": "original", "format": "MPEG4", "size": 48213504, "md5": "…"},
-           {"name": "crab.ogv", "source": "derivative", "original": "crab.mp4", "format": "Ogg Video", "size": 20577311, "md5": "…"},
-           …]}
+{"name": "crab.mp4", "source": "original", "format": "MPEG4", "size": 48213504, "md5": "…"}
+{"name": "crab.ogv", "source": "derivative", "original": "crab.mp4", "format": "Ogg Video", "size": 20577311, "md5": "…"}
+…
 ```
 
-The record is valid JSON and the converter exits with status 0, so a manifest
+The records are valid JSON and the converter exits with status 0, so a manifest
 with its own public ID now exists, and the catalog can be queried for what the
-file list says. The manifest's view leads to the script above. `crab_files.xml`
-is unchanged. Inside the record, `"crab.mp4"` is still only a string: no Blob is
+file list says: each file is a record, so finding a file's entry is an ordinary
+filter. The manifest's view leads to the script above. `crab_files.xml` is
+unchanged. Inside the records, `"crab.mp4"` is still only a string: no Blob is
 tied to it. That cannot be derived metadata, because which Blobs a manifest
 describes depends on its neighbors and not on its bytes (section 4.2).
 
@@ -2005,12 +2019,15 @@ manifest of `mirror/crab/crab_files.xml` and submits a statement about it:
 
 ```text
 {"filestore_links": 1, "manifest": "<file-list manifest id>", "submitter": {"name": "ia-linker", "version": "0.3.1", "configuration": "default"}, "base": "mirror/crab"}
-{"path": "crab.mp4", "entry": "$.files[0]", "role": "original"}
-{"path": "crab.ogv", "entry": "$.files[1]", "role": "derivative"}
+{"path": "crab.mp4", "record": 0, "role": "original"}
+{"path": "crab.ogv", "record": 1, "role": "derivative"}
 ```
 
 Each path resolves to the Blob verified there, and the catalog records that this
-Blob is described by that entry of that manifest. The statement is a catalog
+Blob is described by that record of that manifest. A line can also point at an
+entry inside its record, such as `"record": 1, "entry": "$.original"`; a
+converter that rendered the whole list as one record would be pointed into with
+entries alone, such as `"entry": "$.files[0]"`. The statement is a catalog
 record. No file is written to `mirror/crab`, and no Blob is created to hold the
 links. Every occurrence of the video's bytes, in this directory or any other,
 now shows its Archive.org entry.
@@ -2020,8 +2037,8 @@ business before it submits. Filestore stores them as part of the record and does
 not interpret them.
 
 A statement names one manifest. Linking the item metadata takes a second
-statement about the `crab_meta.xml` manifest, whose lines give no `entry`,
-because that record describes every file of the item as a whole.
+statement about the `crab_meta.xml` manifest, whose lines name no record,
+because its one record describes every file of the item as a whole.
 
 **Bundle.** The item is also a unit: the torrent and the file list both name the
 files by their paths inside it. A bundle records that layout, and it needs no
@@ -2036,14 +2053,14 @@ the directory with a statement that has one line for each of the seven files:
 ```
 
 Once the file list is a manifest, the tool replaces that statement with one that
-names it, so that the lines can also point at entries. The replacement declares
+names it, so that the lines can also point at records. The replacement declares
 a new bundle with the same layout, which supersedes the first:
 
 ```text
 {"filestore_links": 1, "manifest": "<file-list manifest id>", "submitter": {…}, "base": "mirror/crab", "bundle": true, "replaces": "<first statement id>"}
-{"path": "crab.mp4", "entry": "$.files[0]", "role": "original"}
-{"path": "crab.ogv", "entry": "$.files[1]", "role": "derivative"}
-{"path": "__ia_thumb.jpg", "entry": "$.files[2]", "role": "thumbnail"}
+{"path": "crab.mp4", "record": 0, "role": "original"}
+{"path": "crab.ogv", "record": 1, "role": "derivative"}
+{"path": "__ia_thumb.jpg", "record": 2, "role": "thumbnail"}
 {"path": "crab_files.xml"}
 …
 ```
@@ -2396,7 +2413,8 @@ converters
     id, name, version, script, semantic_operation_id, created_at
 
 manifests
-    id, public_id, blob_id, run_id, record_count, source_read_id, created_at
+    id, public_id, blob_id, run_id, converter_id?, record_count, source_read_id,
+    created_at
 
 manifest_records
     id, manifest_id, ordinal, data
@@ -2430,7 +2448,9 @@ default views.
 
 A converter's `(name, version)` is unique, and its row is immutable. `script`
 holds the text that Filestore runs, and `semantic_operation_id` is the
-registration. A manifest has `record_count` records with ordinals from zero;
+registration. A manifest's `converter_id` is present exactly when a converter
+rendered it: converters are a namespace apart from the built-in extractors, so
+a manifest's identity says which kind rendered it. A manifest has `record_count` records with ordinals from zero;
 `(manifest_id, ordinal)` is unique. `data` is SQLite JSONB holding one JSON
 record. A manifest is inserted with all of its records or not at all.
 

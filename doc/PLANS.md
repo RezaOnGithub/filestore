@@ -32,7 +32,8 @@ The prototype has these limits by intent. They are not gaps to close:
    optional, so bundles came before manifests. The advisor that proposes
    a thumbnail override from a link's role is deferred until manifests.
 3. **Manifests and converters** (§12.1; Q12, Q17), then link statements
-   that name a manifest.
+   that name a manifest (the backend is done: items 1–5, 7, and the
+   submission of item 8; the UI and the sidecar advisor remain).
 4. **Later:** tag browsing and search, and the restore comparison report.
 
 Section 5 is the recipe for adding an extractor. Each step that adds
@@ -105,16 +106,20 @@ One item remains:
 ## 3. Manifests and converters, then links to manifests
 
 DESIGN.md §12.1 defines manifests and converters, and Q12 and Q17 record
-the decisions.
+the decisions, the details Q17 had left open included. Items 1 to 5 and 7,
+and the submission part of item 8, are built: IMPLEMENTATION.md 1.18
+describes them and where they depart from what follows, and
+[API.md](API.md) documents their routes ("Manifests"). Item 6 and the
+rest of item 8 remain.
 
-1. **Built-in JSON extractors.** Two streaming extractors (see the recipe
+1. **Built-in JSON extractors** (built). Two streaming extractors (see the recipe
    in section 5):
    * `json`: one record;
    * `jsonl`: one record per line.
 
    Each buffers at most a configured limit (for example 64 MiB) and fails
    with a diagnostic beyond it.
-2. **Converters.**
+2. **Converters** (built).
    * **Registration.** A semantic operation (`register_converter`) stores a
      script's text under a name and version. The pair is unique and the row
      is immutable; a changed script is a new version.
@@ -122,9 +127,12 @@ the decisions.
      `uv run` under a deadline. It passes the read handle as
      `/dev/fd/3`, as section 5 shows for external tools, and reads JSON
      Lines from standard output. Its identity is the converter's name and
-     version and the canonical configuration. How the configuration reaches
-     the script is open (Q17).
-3. **Manifest requests.** A file target gets an optional `manifest`:
+     version and the canonical configuration. The configuration is the
+     script's only argument (Q17).
+3. **Manifest requests** (built, as a list `manifests` of requests that
+   name a built-in `extractor` or a `converter` with its `version`: the
+   two are separate namespaces, Q17). A file target gets an optional
+   `manifest`:
 
    ```rust
    pub struct ManifestRequest { pub extractor: String, pub version: Option<String>, pub config: String }
@@ -132,7 +140,8 @@ the decisions.
 
    `extractor` is `json`, `jsonl`, or a registered converter, whose
    `version` the request names.
-4. **Tables:**
+4. **Tables** (built, with a `kind` and a `converter_id` in the identity
+   of a manifest, and a hash of its records):
 
    ```sql
    CREATE TABLE converters (
@@ -156,7 +165,7 @@ the decisions.
    The closure triggers (insert only while the scan runs) and the immutable
    and no-delete triggers apply as they do for `derived_metadata`.
    `converters` gets immutable and no-delete triggers too.
-5. **Admission.** In `Run::admit`, a manifest request requires *every*
+5. **Admission** (built). In `Run::admit`, a manifest request requires *every*
    record to be valid JSON; Filestore checks no shape. Admission is all or
    nothing: if rendering fails, times out, or yields anything that is not a
    JSON record, no manifest is stored, the Blob stays an ordinary Blob, and
@@ -172,20 +181,22 @@ the decisions.
      view links to the script of the converter that rendered it.
    * A Converters list shows every registered converter with its source,
      and registers new ones.
-7. **Lookup.** An API query from a path or a Blob to its manifests, so a
-   frontend or tool can find the manifest ID that a statement names (Q13).
+7. **Lookup** (built). An API query from a path or a Blob to its
+   manifests, so a frontend or tool can find the manifest ID that a
+   statement names (Q13).
 8. **Link statements that name a manifest.** Submission accepts
    `manifest`, and lines may then give `record` and `entry`; a named entry
-   must resolve in the actual record. Blob views show each link's manifest
-   entry. An advisor proposes sidecar links: a verified `x.json` that is a
+   must resolve in the actual record (built; the API's links carry the
+   value they name). Blob views show each link's manifest entry. An
+   advisor proposes sidecar links: a verified `x.json` that is a
    manifest, next to a verified `x.mp4`.
 
 ### Risks and open questions
 
 * Large manifests (millions of records) need streaming parsing and
   batched inserts. The 64 MiB buffer limit is a first guard.
-* `uv run` may install a converter's dependencies on first use. Whether
-  the deadline covers that is open (Q17).
+* `uv run` may install a converter's dependencies on first use. The
+  deadline covers that (Q17); the first run needs network access.
 
 ---
 

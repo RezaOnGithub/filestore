@@ -278,12 +278,14 @@ filesystem UUID and are unaffected.
 Triggers in `schema.sql`:
 
 * Evidence rows (observations, enumerations and their results, reads and
-  their results, diagnostics, derived metadata) can be inserted only while
-  their scan is `running`.
+  their results, diagnostics, derived metadata, extractor failures,
+  manifests and their records) can be inserted only while their scan is
+  `running`. A manifest's records have ordinals below its count, so a
+  manifest has exactly its counted records (1.18).
 * Entries cannot be added to an enumeration that has a result.
 * A closed scan row cannot be updated.
-* Evidence tables, `blobs`, `baselines`, `locations`, `epochs`, and
-  `sampling_policies` reject `UPDATE` and `DELETE`.
+* Evidence tables, `blobs`, `baselines`, `locations`, `epochs`,
+  `sampling_policies`, and `converters` reject `UPDATE` and `DELETE`.
 * `revisions.blob_id` and `revisions.lineage_id` are immutable.
 * Link statements (1.17) reject `DELETE` and every `UPDATE` but setting
   `withdrawn_at` once, on a statement no other one replaces; a statement
@@ -314,6 +316,8 @@ Triggers in `schema.sql`:
 * **Bundle checks** (1.17) are a second rebuildable table, `bundle_checks`,
   written by `project::apply_scan` for a scan that named a bundle and
   recomputed by `project::rebuild`; the snapshot includes them.
+  Manifests (1.18) are not projection but evidence, like derived
+  metadata: `project::rebuild` leaves them alone.
 * **Only the latest publication is materialized.** There are no as-of views
   ("the tree as of publication #12") and no cache keyed by interpretation
   version. `INTERPRETATION_VERSION` is declared but not yet used. Changing a
@@ -425,7 +429,9 @@ own Blob is now compared by size when the file is over 1 MiB.
 
 ### 1.10 Extractors (§4.2) — Simplified
 
-* **Two extractors.** `extract::registry()` lists what this build knows:
+* **Extractors of derived metadata.** `extract::registry()` lists what
+  this build knows (the built-in `json` and `jsonl` and the converters,
+  which render manifests, are 1.18's):
   * `sniff` (format detection from the first 8 KiB; version 2 recognizes
     common image, audio, and video containers) is streaming and in the
     default set. It runs on **every** full read: Verify reads, and the full
@@ -479,6 +485,12 @@ own Blob is now compared by size when the file is over 1 MiB.
     `extract::Settings::skip_existing`.
   * Cancellation is still noticed only between files: a file's extractors
     finish, or reach their deadline, first.
+  * Converters (1.18) are seeking extractors too, and run after the
+    registry's, by the same rules. Their failures, and those of the
+    built-in `json` and `jsonl` renderings, are `extractor_failures` rows
+    as well; a converter's names it (`converter_id`), since its name may
+    be a built-in extractor's, and the backfill advisor counts only rows
+    without one.
 * **External programs** (`tool.rs`) get the read's open handle as
   descriptor 3, which they reopen as `/dev/fd/3`, and never a path. There
   is no sandbox (Q17), but:
@@ -503,9 +515,9 @@ own Blob is now compared by size when the file is over 1 MiB.
     scanner.
 
   A program that does not exist is reported as missing. The tool paths,
-  the deadline, the grace period, the scratch directory, and the skip
-  switch are `Catalog::extraction`; the server and the CLI use the
-  defaults, tests substitute scripts.
+  `uv`, the deadlines, the grace period, the scratch directory, the
+  manifest limit, and the skip switch are `Catalog::extraction`; the
+  server and the CLI use the defaults, tests substitute scripts.
 * **Thumbnails** (`thumbnail.rs`), setting `size` (16–1024, default 256),
   choose their tool from the `sniff` format:
 
@@ -719,8 +731,8 @@ with a different payload is rejected (409). A failed first attempt records
 nothing.
 
 Only scan submission, suggestion acceptance, Lineage creation, adding a
-revision, link statement submission, and the dismissal of a bundle's
-check and its undoing go through the ledger. Tag
+revision, link statement submission, the dismissal of a bundle's check
+and its undoing, and converter registration go through the ledger. Tag
 operations are naturally idempotent or protected by uniqueness, and
 renames are idempotent; so is withdrawing a statement. A statement's
 request ID is a query parameter, since its JSON Lines body is the
@@ -797,6 +809,12 @@ ID suffices.
   for a replacement, the superseded one (`{"status": "current"}` to
   `{"status": "superseded", "superseded_by": …}`); and
   `withdraw_link_statement` (`current` to `withdrawn`).
+* **Registering a converter** (1.18) is a semantic operation,
+  `register_converter`, whose change has the entity
+  `{"converter": name, "version": version}`, no before value, and after
+  it the script's size in `bytes` and `lines`; the text is in the
+  converter's row, which names the operation. Registering the same text
+  again changes and logs nothing.
 * **Dismissing a bundle's check at a base** (1.17) is a semantic record,
   at most one row per bundle and base in `bundle_dismissals`, naming the
   check (its scan) it dismisses: `dismiss_bundle_check` (before null, or
@@ -815,7 +833,9 @@ ID suffices.
 
 * **Public IDs** are 128 random bits in lowercase base32 with a type prefix
   (`blob_`, `scan_`, `lin_`, `rev_`, `tag_`, `hier_`, `op_`, `stmt_`,
-  `epoch_`, `archive_`) rather than 256-bit values. 128 bits is ample for
+  `manifest_`, `epoch_`, `archive_`) rather than 256-bit values.
+  Converters have no public ID: their name and version, unique and
+  immutable, name them. 128 bits is ample for
   unguessability and uniqueness, and the prefix makes IDs self-describing in
   logs and the UI.
 * **Locations.** `locations` interns every root-relative path as a byte
@@ -861,13 +881,27 @@ ID suffices.
 
 **Prototype** (`links.rs`, `report.rs`, `bundles.rs`).
 
-* **No manifests yet** (PLANS.md step 3). A statement that names one is
-  rejected (`unknown_manifest`), so a statement that is not a bundle
-  cannot be accepted, and only bundles without a manifest can.
-  `link_statements.manifest_id` exists and stays null, without a foreign
-  key until `manifests` does; `record` and `entry` are checked only as far
-  as "only with a manifest". Q14's case of a bundle superseded by one that
-  names a manifest therefore waits for step 3.
+* **Manifests** (1.18). A header's `manifest` must name an existing
+  manifest (`unknown_manifest`); a statement that is not a bundle must
+  name one, and a bundle may. Lines may then give `record` and `entry`
+  under §12.2's rules: a named record must exist (`unknown_record`);
+  `entry` without `record` is allowed only in a manifest of one record,
+  which it then refers to (else `invalid`, or `unknown_record` for a
+  manifest without records); a named entry must be a SQLite JSON path,
+  checked as SQLite parses one (`manifest::check_path`: SQLite itself
+  stops at the first step that finds nothing, so a malformed rest would
+  go unnoticed), and must resolve in the actual record (`entry_unresolved`).
+  **What "resolves" means** (the brief left it open): the path names an
+  element of the record, a JSON `null` included: SQLite's `json_type` is
+  not NULL, where `->>` would give NULL for both a missing element and a
+  JSON null. A link stores `record` and `entry` as given. The entries a
+  statement names are looked up per record, in one query with the record
+  bound once: a statement may name thousands of entries of one large
+  record (a `json` document), and reading it from its table for each
+  would copy it each time. The manifest's own Blob is linked to nothing
+  by being named; only lines link, and a line may name the manifest's
+  file. `replaces` may cross kinds: Q14's bundle without a manifest
+  superseded by one that names it is a test (`tests/manifest_links.rs`).
 * **Submission.** A statement is JSON Lines, given to
   `POST /api/link-statements` (through the ledger, 1.12) or to
   `filestore link` on standard input. Paths and `base` use the text form
@@ -1010,13 +1044,157 @@ ID suffices.
   well it occurs there. A file whose status is *changed* shows no links:
   its Blob is the one ruled out. The UI shows them (3.4).
 
+* **What a link names, in views.** A link in Blob detail, the location
+  view, and a statement's detail carries its manifest, `record`, and
+  `entry`, and the JSON value it names: the entry's, or without an entry
+  the whole record's (an extension: PLANS.md named the entry only, and a
+  record-only link names its record), when its text is at most 4 KiB
+  (`manifest::VALUE_LIMIT`), else `value_omitted`. A container whose
+  stored form exceeds 8 KiB is not rendered to find out. A link to the
+  manifest as a whole carries none.
+
 **Impact.** A user can freeze a verified directory as a bundle, check it
 wherever it is, and see a change, a deletion, or a file that cannot be
 read as `damaged` or `unresolved`, with the paths and reasons. The
 `bundle-checks` advisor proposes checking a bundle again where later
 scans have seen its files, and a Verify where its latest check is
-unresolved (1.11). Without manifests, statements cannot yet describe
-what files are.
+unresolved (1.11). Statements that name a manifest say what files are:
+a sidecar's record, an item's file list, an entry inside a record.
+
+### 1.18 Manifests and converters (§12.1, §13.4, Q12, Q17) — Simplified
+
+**Prototype** (`manifest.rs`, `converter.rs`, and the read in `scan.rs`).
+OPEN_QUESTIONS.md Q17 records the six decisions this follows; the choices
+below are where they left room.
+
+* **Requests.** A file target of a Verify names renderings in `manifests`
+  (`scan::Target`): `{"extractor": "json" | "jsonl"}`, or
+  `{"converter": name, "version": version, "config": {…}}`. Submission
+  refuses them in a Check or an Inventory and on a directory target, a
+  built-in with a version or a configuration, a converter without its
+  version, a configuration that is not an object, and a converter not
+  registered under that name and version (404). Requests are sorted and
+  each kept once; a file named twice renders what either target asks; a
+  file target that names some is kept beside a directory target that
+  covers it, and they apply wherever the scan reaches the file. The scan
+  row's `targets` is the durable record of the decision, also when
+  rendering fails, and `scans.policy.manifests` lists the identities
+  asked for. **No `scan_extractions` table** (as in 1.10): a request
+  names a converter by name and version, which are unique and immutable,
+  and §13.4's `converter_id` on the request is not needed for that.
+* **Identity** (decision 1). A manifest's identity is `kind` (`builtin`
+  or `converter`), `name`, `version`, and the canonical `config`, unique
+  per Blob; a converter's manifest also has `converter_id`, which a
+  trigger checks against its name and version. The built-ins' version is
+  `1`, and they take no configuration (`{}`). PLANS.md's table had no
+  `kind`: with it, a converter called `json` is another identity.
+* **Records** (decision 4). A record is one JSON value, parsed strictly
+  by serde_json (no comments, trailing commas, `NaN`, unquoted keys).
+  `jsonl` splits on `\n` with the final one optional; **a line may have
+  JSON whitespace around its value**, so `\r\n` line ends pass (the
+  stricter reading would refuse them; JSON's own grammar allows the
+  whitespace, and so does jsonlines.org), and a line of whitespace only
+  is blank and fails. `json` is one value; an empty file is none and
+  fails. Each record is converted by SQLite's `jsonb()` while rendering,
+  so SQLite's own limits (1,000 levels of nesting) fail the rendering, not
+  its admission. Records are stored as that JSONB: numbers keep their
+  text (a 30-digit integer stays exact), objects their key order and any
+  duplicate keys, and a view gives the record back as JSON text as
+  stored (`json(data)`; the API passes it through as raw JSON, serde_json's
+  `raw_value` feature).
+* **The built-ins** are fed by the read loop like streaming extractors,
+  but are not `StreamExtractor`s, since they make records, not a payload:
+  when the file has a built-in rendering, the loop keeps its bytes, up to
+  `Settings::manifest_limit` (64 MiB), and they are rendered after a
+  complete read without an I/O error. A larger file gives a diagnostic
+  and no manifest. They render on every Verify that asks, and admission
+  then finds the same records (below).
+* **Converters: registration** (decision 6). `converter::register`, a
+  semantic operation (1.13) through the ledger in the API. Names and
+  versions are 1 to 64 lowercase ASCII letters, digits, `.`, `_`, and
+  `-`, starting with a letter or digit: they appear unchanged in routes,
+  file names, and command lines. A script is refused when it is empty or
+  blank, or larger than 1 MiB (`converter::MAX_SCRIPT`); it is UTF-8 by
+  being a JSON string, and the CLI refuses other bytes. The same name,
+  version, and text again changes nothing; other text is 409. Nothing is
+  run.
+* **Converters: running** (decisions 2 and 3). A converter is a seeking
+  extractor, run after the registry's on the same handle, and skipped for
+  content that has its manifest. The stored text is written to
+  `<catalog>/converters/<name>-<version>.py` (again whenever the file
+  differs) and run through `tool::run` as `uv run --no-config --no-project
+  --quiet --script <that file> <config>`, with `PYTHONHASHSEED=0`,
+  `PYTHONUTF8=1`, and `PYTHONSAFEPATH=1`. Why so, with uv 0.13.10:
+  * uv keeps a script's environment under `~/.cache/uv/environments-v2/`
+    by the script's path. Writing the text into each run's scratch
+    directory, as the thumbnail tools' files are, made a new environment
+    on every run; a stable path per converter lets the next run reuse it.
+  * Without `--no-config`, uv honours a `.python-version` (and `uv.toml`,
+    `pyproject.toml`) in the directories above the scratch directory,
+    that is, above the catalog: a script asking for Python ≥ 3.12 ran on
+    3.10 that way. `--no-project` keeps a surrounding project out, which
+    a script with inline metadata ignores anyway. The managed tree is
+    never consulted: the working directory is the scratch directory under
+    `<catalog>/tmp/`, and the file is descriptor 3.
+  * The configuration's canonical text is the only argument; a fixed hash
+    seed and UTF-8 output make the output depend on the bytes alone where
+    Python would otherwise vary it; no script directory on `sys.path`.
+
+  One deadline, `Settings::converter_deadline` (120 s), covers the whole
+  run, uv resolving and installing dependencies included; the first run
+  of a script needs network access, later ones find the environment in
+  uv's cache. uv's own environment variables (`UV_CACHE_DIR`, …) apply.
+  Standard output is capped at the manifest limit and judged by the
+  `jsonl` rules. A missing uv (`extractor_tool_missing`), a timeout
+  (`extractor_timeout`), an exit status other than 0 (`extractor_failed`,
+  quoting the last 1,000 bytes of standard error), or output that breaks
+  the rules gives a diagnostic and an `extractor_failures` row naming the
+  converter, and the content result stands. `PR_SET_PDEATHSIG` reaches uv
+  but not the Python process uv starts, as with a shell script's children
+  (1.10). `examples/converters/ia_files.py` is the documented example: an
+  Archive.org `_files.xml` as one record per `<file>`, validated by
+  pydantic models, with pinned dependencies; DESIGN.md §12.4 shows it.
+* **Admission** (§9.3, §12.1). In the read's savepoint, with the content
+  result, whatever the location check found and whether or not the scan
+  is published; never from a sample match, a size comparison, or an
+  unstable or failed read. One manifest per Blob and identity, inserted
+  with all of its records, 100 to a statement. **Sameness:** a manifest
+  keeps `records_hash`, BLAKE3 over each record's text without the
+  whitespace outside its strings, followed by a newline. A rendering with
+  the same hash inserts nothing; another is an `extractor_output_conflict`
+  that keeps the first, as in 1.10. The stored records are not read back
+  to compare. The hash is of derived data, kept in the catalog and out of
+  every response. A converter's manifest is never recomputed while it
+  exists, so tests reach its conflict by turning off
+  `Settings::skip_existing`; a built-in renders again on every Verify
+  that asks, so a conflict there would mean that the rendering changed
+  without a new version.
+* **Rebuild.** Manifests are evidence owned by their scan, like derived
+  metadata: `filestore rebuild` neither deletes nor recomputes them, and
+  the snapshot that compares projections leaves them out.
+* **Reading.** `manifest::list` (every manifest, a Blob's, or that of the
+  content of the current file at a path, verified or plausible),
+  `manifest::detail`, and `manifest::records`: pages of at most 1,000 by
+  ordinal, filtered by a JSON path that must exist (a JSON `null`
+  counts), optionally equal to a JSON value of the same type, and by a
+  substring of the record's minified text. Blob detail and the location
+  view list their content's manifests. Records are not indexed by path;
+  a filter reads every record of the manifest.
+* **Privacy.** A manifest's records are a copy of the file, checksums it
+  lists included (an Archive.org file list has MD5 and SHA-1 values);
+  that is file content, which §12.1 puts inside the catalog, not a
+  catalog digest. Converters receive the file and their configuration,
+  never a path, a name, or a Blob ID; the content digest only selects
+  the Blob whose manifest is looked for.
+* **Omitted:** retracting a manifest or a run, removing a converter,
+  indexes on JSON paths, running a converter outside a scan, the UI
+  (PLANS.md section 3 item 6), and the sidecar advisor of item 8.
+
+**Impact.** A Verify can turn any file into queryable records, with the
+same evidence rules as any extractor output, and statements can then say
+which records describe which Blobs. A converter's first run downloads its
+dependencies; a host without network access can still run converters
+whose environment is cached, and the built-in extractors.
 
 ---
 
@@ -1069,7 +1247,7 @@ what files are.
 | --- | --- | --- |
 | Root configured through a symlink | `init` canonicalizes it; the catalog stores the resolved directory, relative to the catalog directory. | Re-pointing the symlink later does not change the catalog's root. |
 | Catalog inside the root, or the root inside the catalog | Rejected at `init`. | Catalog files are never scanned as archive content. |
-| Who can read the catalog | `init` creates the catalog directory with mode 0700; thumbnails under `artifacts/` and the temporary files of thumbnail tools under `tmp/` are inside it. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
+| Who can read the catalog | `init` creates the catalog directory with mode 0700; thumbnails under `artifacts/`, the temporary files of thumbnail tools and converters under `tmp/`, and the converter scripts `uv` runs under `converters/` are inside it. Opening a catalog whose directory grants any access to group or others prints a warning with the `chmod 700` to run; the catalog still opens, and nothing is changed. | The SQLite files themselves are 0644: only the directory keeps other local users from reading paths, sizes, tags, and digests without the API. |
 | Two catalogs on one root | Allowed; each has its own lock. | Read-only scanning means they do not interfere. |
 | Non-UTF-8 names in search | Search compares `lower(CAST(path AS TEXT))`. | Invalid bytes match loosely; `lower()` folds ASCII only. Display and storage stay lossless. |
 | Very large directories | A listing is held in memory while it is written; the directory view returns at most 20,000 entries. | Fine up to hundreds of thousands of entries per directory; the UI notes truncation. |
@@ -1165,7 +1343,8 @@ field was added.
   500. Input that Axum's extractors reject keeps Axum's message: a body,
   query string, or path parameter that cannot be parsed or has the wrong
   type → 400 (Axum's own 422 included), a missing or non-JSON content type
-  → 415, a body over 2 MiB (64 MiB for a link statement) → 413. An unknown route → 404, a method the
+  → 415, a body over 2 MiB (8 MiB for a converter, 64 MiB for a link
+  statement) → 413. An unknown route → 404, a method the
   route does not take → 405 with `Allow`, a missing token → 401.
 * `GET /api/status` returns progress, the queue, catalog info, and a
   `data_version` that increments on every change. Clients poll it and
@@ -1330,6 +1509,16 @@ field was added.
   checks and their states, Q13's and Q14's acceptance cases that need no
   manifest among them, and `tests/bundle_advisor.rs` the bundle advisor
   rule by rule.
+* **Manifests and converters.** `tests/manifests.rs` covers manifest
+  requests and the built-in `json` and `jsonl` (each strictness rule, the
+  limit, an empty file, 30,000 lines, closure, reading and filtering),
+  `tests/converters.rs` registration and converters with a shell script
+  standing in for `uv` (descriptor 3, the configuration, output
+  independent of name and location, failures, the deadline, a missing
+  `uv`, skipping, conflicts, a converter named `json`, an unstable read,
+  admission whatever the location check finds) and the example converter
+  through the real `uv`, skipped, saying so, without it; and
+  `tests/manifest_links.rs` statements that name a manifest, rule by rule.
 * **Extractors.** `tests/extract.rs` covers extractor selection and the
   thumbnail extractor with shell scripts standing in for its tools (call
   site, stability, skipping, deadline, conflicts, a missing tool, failed
@@ -1347,7 +1536,10 @@ field was added.
   route, the backfill suggestion, and the override routes), `bundles.rs`
   statements, bundle checks, links, the files below a directory, and
   the bundle advisor's suggestion through the API and `filestore link`,
-  and `web.rs` serving the UI with `--web`.
+  `manifests.rs` manifests, records, converters, and statements about a
+  manifest through the API and the CLI (the example converter with the
+  real `uv` when it is installed), and `web.rs` serving the UI with
+  `--web`.
 * **UI.** The UI was exercised end to end with a headless browser during
   development: inventory, verify, offline changes, Check, acceptance of
   suggestions, Lineage review, tagging, and root adoption; then thumbnails:
@@ -1381,16 +1573,22 @@ field was added.
 | Seeking extractor deadline | 30 s per file, all its programs together; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::DEADLINE`, `extract::GRACE` |
 | Thumbnail size | 256 px on the longer side (setting 16–1024) | `thumbnail::DEFAULT_SIZE` |
 | Tool output | 16 MiB of PNG at most | `thumbnail.rs` |
+| A manifest's bytes | 64 MiB buffered by `json` and `jsonl`, and printed by a converter | `manifest::DEFAULT_LIMIT`, `Settings::manifest_limit` |
+| Converter deadline | 120 s per run, `uv` installing dependencies included; then `SIGTERM`, and `SIGKILL` 1 s later | `extract::CONVERTER_DEADLINE` |
+| Converter script | 1 MiB; names and versions 1 to 64 characters | `converter::MAX_SCRIPT` |
+| Records inserted per statement | 100 | `manifest.rs` |
+| A link's value in views | 4 KiB of JSON text; containers over 8 KiB stored are not rendered | `manifest::VALUE_LIMIT` |
+| Manifest records | pages of 100 by default, at most 1,000 | `manifest::RECORDS_DEFAULT`, `RECORDS_LIMIT` |
 | Verification horizon | 730 days (setting) | `catalog::DEFAULT_VERIFY_HORIZON_DAYS` |
 | Directory view | 20,000 entries | `query::ENTRY_LIMIT` |
 | Files below a directory | 100,000 (a request may ask for fewer); 1,000 incomplete directories | `links::FILES_LIMIT`, `INCOMPLETE_LIMIT` |
 | A statement's detail; a bundle check's report | not cut: about 190 to 210 bytes a line (5.6 to 6.3 MB for 30,000), and 135 bytes a path (4.1 MB); the UI fetches a report once, and a detail again only when the statement's checks or the latest publication change | `links::detail`, `bundles::check_detail`; `web/src/Bundles.tsx` |
-| API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries | `api.rs` |
+| API lists | 2,000 Blobs, 500 scans, 500 search hits, 500 history entries; 2,000 manifests | `api.rs`; `manifest::LIST_LIMIT` |
 | Suggestion evidence | 200 items per suggestion (total count reported) | `advise::EVIDENCE_LIMIT` |
 | Lineage proposals | 50 successor, 100 name-sequence; sequences of 2–20 | `advise.rs` |
 | Shutdown grace | 30 s for a cancelled scan to finalize | `filestore-server/src/main.rs` |
 | Listen address | `127.0.0.1:7878` | CLI flag `--listen` |
-| Request body | 2 MiB at most (Axum's default); a link statement 64 MiB | `axum::extract::DefaultBodyLimit`, `STATEMENT_BODY_LIMIT` in `filestore-server/src/api.rs` |
+| Request body | 2 MiB at most (Axum's default); a converter 8 MiB; a link statement 64 MiB | `axum::extract::DefaultBodyLimit`, `CONVERTER_BODY_LIMIT` and `STATEMENT_BODY_LIMIT` in `filestore-server/src/api.rs` |
 | Access token | 256 bits, hex, in `<catalog>/token`; the UI's copy in `localStorage` key `filestore.token` | `filestore-server/src/auth.rs`, `web/src/api.ts` |
 | Catalog directory | created with mode 0700; a warning when group or others have access | `catalog.rs`, `filestore-server/src/main.rs` |
 

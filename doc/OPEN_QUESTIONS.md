@@ -7,7 +7,8 @@ explicitly marked proposed are not yet accepted requirements.
 
 Q1 through Q14 are resolved; review reopened Q12 and replaced its registered
 schemas with converter scripts. Q15 and Q16 are open. Q17 through Q19 are
-resolved; Q17 lists details that remain open. Proposals that are not yet part
+resolved; the details Q17 left open were decided for the prototype when
+manifests were built. Proposals that are not yet part
 of the design, including running an extractor outside a scan, are in
 [IDEAS.md](IDEAS.md). Root replacement and rebinding must support backups
 restored off the original host. The catalog's logical archive and Blob
@@ -863,9 +864,11 @@ shared lock per operation, not a separate architecture.
 
 **Status:** Resolved; decision incorporated into DESIGN.md. For the prototype,
 a converter script is text stored in the catalog, registered under a name and
-version; this may be reconsidered later. How a converter receives its
-configuration, whether its deadline covers installing its dependencies, and how
-converter names relate to the names of built-in extractors are open.
+version; this may be reconsidered later. The details this decision left open
+(how a converter receives its configuration, whether its deadline covers
+installing its dependencies, and how converter names relate to the names of
+built-in extractors) and the rules for records, requests, and registration were
+decided for the prototype when manifests were built; see below.
 
 **References:**
 [External programs](DESIGN.md#42-derived-metadata-and-extractors),
@@ -923,22 +926,53 @@ mechanism:
   (`scan_extractions.converter_id`), so the version that runs never depends on
   what was registered last.
 
-**Open:**
+**Decided when manifests were built:** The first decision has the owner's
+agreement; the others are the coordinator's, for the prototype.
 
-- How a converter receives the configuration that is part of its identity, for
-  example as an argument or in its environment.
-- Whether a converter's deadline also covers `uv` installing its dependencies on
-  first use.
-- Converter names share the namespace of extractor identities with the built-in
-  extractors (`json`, `jsonl`, `sniff`, `thumbnail`), and nothing reserves the
-  built-in names. A converter registered as `json` would make a Verify request
-  that names `json` ambiguous, would collide with the built-in's manifest under
-  the rule of one manifest per Blob and extractor identity, and would let a
-  manifest's view lead to a script that did not render it. Candidate
-  resolutions, none chosen: (a) reject registration under a built-in name; (b)
-  give converter identities their own namespace, or a kind in the identity
-  tuple; (c) reference the converter from the manifest row, which fixes
-  traceability only.
+1. **Converters have their own namespace.** Converter names once shared the
+   namespace of extractor identities with the built-in extractors (`json`,
+   `jsonl`, `sniff`, `thumbnail`), and nothing reserved the built-in names: a
+   converter registered as `json` would have made a Verify request that names
+   `json` ambiguous, collided with the built-in's manifest under the rule of one
+   manifest per Blob and extractor identity, and let a manifest's view lead to a
+   script that did not render it. The candidates were (a) to reject
+   registration under a built-in name, (b) to give converter identities their
+   own namespace, or a kind in the identity tuple, and (c) to reference the
+   converter from the manifest row. The decision is (b) with (c): a converter is
+   never confused with a built-in extractor, whatever it is called, and one
+   registered as `json` is allowed. A request names a converter as a converter,
+   by name and version, not through the extractor's name; the identity under
+   which a manifest is stored has a kind that says which rendered it; and a
+   manifest rendered by a converter refers to the converter's row, so its view
+   leads to the exact script. Built-in names need no reservation.
+2. **Configuration.** A converter's configuration is a JSON object, `{}` by
+   default, whose canonical JSON text is part of its identity, as an
+   extractor's is. The script receives that text as its only command-line
+   argument.
+3. **Deadline.** One deadline covers the whole `uv run`, including `uv`
+   resolving and installing the script's dependencies on first use. Its
+   default is generous (120 s) and configurable like the thumbnail deadline. A
+   run that times out while installing records a diagnostic and no manifest,
+   like any timeout; the next Verify that names the converter finds the
+   environment cached. First use needs network access.
+4. **What a record is.** Any JSON value. `json` renders the document as one
+   record. `jsonl` is strict: UTF-8, every line one JSON value, and only the
+   final line terminator optional; a blank line, a byte-order mark, or trailing
+   garbage fails the whole manifest. A converter's standard output is judged by
+   the same rules. A manifest with no records (an empty JSON Lines file, a
+   converter that prints nothing and exits with status 0) is valid.
+5. **A manifest request belongs to a file target** of a Verify request.
+   Directory targets and Check reject it. One file target may ask for more than
+   one rendering.
+6. **Registration runs nothing.** Registering a converter stores text; it runs
+   neither the script nor `uv`. It rejects text that is not UTF-8, is empty, or
+   exceeds a limit, and names and versions outside a conservative character
+   set. The same name, version, and text again is an idempotent success; the
+   same name and version with other text is a conflict. Converters are not
+   removed.
+
+IMPLEMENTATION.md 1.18 gives the limits the prototype chose and how it applies
+these rules.
 
 **Implementation consequence:** A converter runner duplicates the read handle
 onto descriptor 3, runs the stored script with `uv run` under a deadline, and
