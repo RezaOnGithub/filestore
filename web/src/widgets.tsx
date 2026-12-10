@@ -189,6 +189,14 @@ export function CheckState({ check }: { check: BundleCheck | null | undefined })
           <NewerEvidence />
         </>
       )}
+      {check?.dismissed && (
+        <>
+          {" "}
+          <span className="dismissed" title="A user dismissed this check: the bundle is not shown here while it is the latest check here">
+            dismissed
+          </span>
+        </>
+      )}
     </span>
   );
 }

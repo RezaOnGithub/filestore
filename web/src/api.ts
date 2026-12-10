@@ -253,6 +253,11 @@ export const api = {
     );
   },
   withdrawStatement: (id: string) => request<object>("POST", `/api/link-statements/${encodeURIComponent(id)}/withdraw`),
+  /** Stop showing bundle `id` at `base`, whose latest check is scan `scan`. */
+  dismissCheck: (id: string, base: string, scan: number) =>
+    request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/dismiss`, { base, scan, request_id: rid() }),
+  undoDismissal: (id: string, base: string) =>
+    request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/undo-dismiss`, { base, request_id: rid() }),
   bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),
   setHorizon: (days: number) => request<object>("PUT", "/api/settings", { verify_horizon_days: days }),

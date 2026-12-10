@@ -1262,7 +1262,7 @@ field was added.
   age, and the latest check at each base: state, age, and "changed
   since" when `newer_evidence` is set; "not checked" at a
   declared base never checked. A toggle adds withdrawn and superseded
-  statements. The tab counts the current bundles that are damaged where
+  statements, and dismissed bases. The tab counts the current bundles that are damaged where
   last checked, and the list says so in a banner: no scan repairs them,
   so no advisor proposes one. Selecting a bundle shows its lines (path,
   Blob, role, and the files at its bases that hold the Blob), and per
@@ -1270,8 +1270,14 @@ field was added.
   not matching first, the added files, structural differences, and the
   directories not listed. Actions: Check and Verify at each base,
   *Check at…* a directory picked from a tree (how a moved bundle is
-  checked), and Withdraw, whose confirmation says that the statement
-  stays in history. Bundle scans never name extractors.
+  checked), *Dismiss…* the check at a base (1.17), whose confirmation
+  says that the check stays in history and that checking there again
+  shows the base again, and Withdraw, whose confirmation says that the
+  statement stays in history. A dismissed base is not counted as
+  damaged, not marked in Browse, and not listed; the history toggle
+  ("show history: withdrawn and superseded bundles, dismissed checks")
+  lists it, marked dismissed, with *Undo dismissal*. Bundle scans never
+  name extractors.
 * **Bundles elsewhere.** Browse marks a directory where a current bundle
   was declared or checked, in its summary and in its row of the parent's
   table, with the latest state there ("not checked" without a check). The

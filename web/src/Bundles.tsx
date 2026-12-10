@@ -19,17 +19,20 @@ export interface BundleBase {
   check: BundleCheck | null;
 }
 
-/** The declared base first, then the bases where it was checked, by path. */
-export function basesOf(s: Statement): BundleBase[] {
+/**
+ * The declared base first, then the bases where it was checked, by path.
+ * A base whose latest check was dismissed only `withDismissed`.
+ */
+export function basesOf(s: Statement, withDismissed = false): BundleBase[] {
   const out: BundleBase[] = [];
   if (s.base != null) out.push({ base: s.base, declared: true, check: s.checks.find((c) => c.base === s.base) ?? null });
   for (const c of s.checks) if (c.base !== s.base) out.push({ base: c.base, declared: false, check: c });
-  return out;
+  return withDismissed ? out : out.filter((b) => !b.check?.dismissed);
 }
 
-/** Current bundles damaged at a base where they were checked: their latest check there says so. */
+/** Current bundles damaged where last checked: a latest check says so, and it was not dismissed. */
 export function damagedBundles(list: Statement[] | undefined): Statement[] {
-  return (list ?? []).filter((s) => s.bundle && s.status === "current" && s.checks.some((c) => c.state === "damaged"));
+  return (list ?? []).filter((s) => s.bundle && s.status === "current" && s.checks.some((c) => c.state === "damaged" && !c.dismissed));
 }
 
 /** Opens a directory in Browse. */
@@ -65,8 +68,8 @@ export function Bundles() {
     <div className="split bundles">
       <div className="split-main">
         <div className="toolbar">
-          <label title="Also list bundles that were withdrawn or superseded by another statement; they stay in history">
-            <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} /> show withdrawn and superseded
+          <label title="Also list bundles that were withdrawn or superseded by another statement, and the bases whose check was dismissed; they stay in history">
+            <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} /> show history: withdrawn and superseded bundles, dismissed checks
           </label>
           <span className="muted small">A bundle fixes the layout of a group of files. Declare one from a directory in Browse; check it wherever the files are.</span>
         </div>
@@ -97,13 +100,13 @@ export function Bundles() {
                     {s.status !== "current" && <div className="muted small">{s.status}</div>}
                   </td>
                   <td className="wrap">
-                    {basesOf(s).map((b) => (
+                    {basesOf(s, history).map((b) => (
                       <div key={b.base}>
                         <DirLink path={b.base} /> <CheckState check={b.check} />
                         {b.declared && <span className="muted small"> · declared here</span>}
                       </div>
                     ))}
-                    {basesOf(s).length === 0 && <span className="muted">no base: never checked</span>}
+                    {basesOf(s, history).length === 0 && <span className="muted">{basesOf(s, true).length ? "every base dismissed" : "no base: never checked"}</span>}
                   </td>
                   <td className="num">{s.links.toLocaleString()}</td>
                   <td className="small" title={`configuration: ${s.submitter.configuration}`}>
@@ -125,7 +128,7 @@ export function Bundles() {
           </table>
         )}
       </div>
-      <aside className="split-side">{nav.bundle ? <BundlePanel id={nav.bundle} /> : <div className="muted pad">Select a bundle.</div>}</aside>
+      <aside className="split-side">{nav.bundle ? <BundlePanel id={nav.bundle} history={history} /> : <div className="muted pad">Select a bundle.</div>}</aside>
     </div>
   );
 }
@@ -133,16 +136,37 @@ export function Bundles() {
 /** Rows of a long list shown before "show all". */
 const ROWS = 300;
 
-function BundlePanel({ id }: { id: string }) {
+function BundlePanel({ id, history }: { id: string; history: boolean }) {
   const { runScan, toast, pollNow } = useApp();
   const st = useApi(() => api.statement(id), [id]);
-  const [dialog, setDialog] = useState<null | "check-at" | "withdraw">(null);
+  const [dialog, setDialog] = useState<null | "check-at" | "withdraw" | { dismiss: BundleBase }>(null);
   const [allLines, setAllLines] = useState(false);
   if (!st.data) return st.error ? <ErrorBox error={st.error} /> : <Loading what="bundle" />;
   const s = st.data;
   const current = s.status === "current";
-  const bases = basesOf(s);
+  const bases = basesOf(s, history);
+  const hidden = basesOf(s, true).length - bases.length;
   const label = `${shortId(s.id)}${s.base != null ? ` (${displayPath(s.base)})` : ""}`;
+  const dismiss = async (b: BundleBase) => {
+    if (!b.check) return;
+    try {
+      await api.dismissCheck(s.id, b.base, b.check.scan);
+      toast(`The bundle is no longer shown at ${displayPath(b.base)}; the check stays in history`);
+      setDialog(null);
+      pollNow();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+  const undo = async (b: BundleBase) => {
+    try {
+      await api.undoDismissal(s.id, b.base);
+      toast(`The bundle is shown at ${displayPath(b.base)} again`);
+      pollNow();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
   const withdraw = async () => {
     try {
       await api.withdrawStatement(s.id);
@@ -193,7 +217,8 @@ function BundlePanel({ id }: { id: string }) {
         <div className="card-head">
           <b>Where it occurs</b> <span className="muted">(where it was declared, and where it was checked)</span>
         </div>
-        {bases.length === 0 && <p className="muted">Declared without a base and never checked. Use Check at… to check it at a directory.</p>}
+        {bases.length === 0 && hidden === 0 && <p className="muted">Declared without a base and never checked. Use Check at… to check it at a directory.</p>}
+        {hidden > 0 && <p className="muted small">{plural(hidden, "base whose check was dismissed is", "bases whose checks were dismissed are")} not shown; “show history” lists them.</p>}
         {bases.map((b) => (
           <div key={b.base} className="base-row">
             <div>
@@ -207,6 +232,16 @@ function BundlePanel({ id }: { id: string }) {
                   <button onClick={() => runScan("verify", [{ path: b.base, kind: "dir", depth: null }], s.id)} title="Read every file of the bundle in full">
                     Verify
                   </button>
+                  {b.check && !b.check.dismissed && (
+                    <button onClick={() => setDialog({ dismiss: b })} title="Stop showing the bundle here, for a check at the wrong directory or one the bundle left">
+                      Dismiss…
+                    </button>
+                  )}
+                  {b.check?.dismissed && (
+                    <button onClick={() => undo(b)} title="Show the bundle here again">
+                      Undo dismissal
+                    </button>
+                  )}
                 </span>
               )}
             </div>
@@ -245,11 +280,28 @@ function BundlePanel({ id }: { id: string }) {
         )}
       </div>
       {dialog === "check-at" && <CheckAtDialog bundle={s.id} label={label} onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === "object" && (
+        <Modal title={`Dismiss the check at ${displayPath(dialog.dismiss.base)}?`} onClose={() => setDialog(null)}>
+          <p>
+            Stop showing this bundle at <span className="mono">{displayPath(dialog.dismiss.base)}</span>. The check stays in history; checking the bundle here again shows it again.
+          </p>
+          <p className="muted small">
+            For a check made at the wrong directory, or at one the bundle has left. The base is then not counted as damaged, not marked in Browse, and not proposed for a check; “show
+            history” lists it, with an undo.
+          </p>
+          <div className="modal-foot">
+            <button onClick={() => setDialog(null)}>Cancel</button>
+            <button className="primary" onClick={() => dismiss(dialog.dismiss)}>
+              Dismiss
+            </button>
+          </div>
+        </Modal>
+      )}
       {dialog === "withdraw" && (
         <Modal title={`Withdraw bundle ${shortId(s.id)}?`} onClose={() => setDialog(null)}>
           <p>
             Its links stop counting: files no longer show them, and the bundle can no longer be checked. Nothing in the tree changes, and the statement is not deleted: it stays in history
-            with its checks (the History tab, and here with “show withdrawn and superseded”).
+            with its checks (the History tab, and here with “show history”).
           </p>
           <div className="modal-foot">
             <button onClick={() => setDialog(null)}>Cancel</button>

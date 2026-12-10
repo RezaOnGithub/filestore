@@ -1318,3 +1318,13 @@ ul.links li:last-child {
 ul.links.dim {
   opacity: 0.6;
 }
+
+.dismissed {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-style: italic;
+}

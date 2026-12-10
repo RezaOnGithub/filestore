@@ -418,6 +418,8 @@ export interface BundleCheck {
   counts: BundleCounts;
   /** A later publication changed what the catalog holds about one of the bundle's paths under `base`. */
   newer_evidence: boolean;
+  /** A user dismissed this check: the bundle is not shown at `base` while it is the latest there. */
+  dismissed: boolean;
 }
 
 export interface Statement {
