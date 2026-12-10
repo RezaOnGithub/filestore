@@ -1266,7 +1266,7 @@ out of range.
 | `unresolved` | integer | Of them, those that would not resolve. |
 | `truncated` | boolean | `files` holds fewer than `total`. |
 | `others` | integer | Current entries below that are neither regular files nor directories, or whose type is unknown (symlinks, special files, entries whose metadata could not be read). A statement of the files would not name them. |
-| `incomplete` | object[] | The directory itself (`path` `""`) and the directories below it whose contents the catalog has not established, by path, at most 1,000: `{path, status}`, `status` the [entry status](#entry-statuses) `unlisted`, `stale` (also after a listing that failed), or `boundary`. Files there may be missing from `files`; a `verify` of the directory, of unlimited depth, lists them. |
+| `incomplete` | object[] | The directory itself (`path` `""`) and the directories below it whose contents the catalog has not established, by path, at most 1,000: `{path, status, issue}`, `status` the [entry status](#entry-statuses) `unlisted`, `stale` (also after a listing that failed), or `boundary`, and `issue` why its last listing attempt failed, or null. Files there may be missing from `files`; a `verify` of the directory, of unlimited depth, lists them, unless what made a listing fail (`open failed: EACCES`, …) persists. |
 | `incomplete_total` | integer | All such directories. |
 
 The answer is as of the latest publication; a statement submitted later

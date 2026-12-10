@@ -1157,6 +1157,9 @@ pub struct IncompleteDir {
     pub path: String,
     /// `unlisted`, `stale`, or `boundary`, as entry statuses.
     pub status: String,
+    /// Why its last listing attempt failed, if one did: a scan may not
+    /// help until that is fixed.
+    pub issue: Option<String>,
 }
 
 /// Every current file below a directory, by path, with whether each would
@@ -1183,7 +1186,7 @@ pub struct FilesBelow {
 
 impl FilesBelow {
     /// Count a directory whose contents are not established.
-    fn note_dir(&mut self, rel: &[u8], boundary: bool, unlisted: bool, stale: bool) {
+    fn note_dir(&mut self, rel: &[u8], boundary: bool, unlisted: bool, stale: bool, issue: Option<String>) {
         let status = if boundary {
             "boundary"
         } else if unlisted {
@@ -1198,6 +1201,7 @@ impl FilesBelow {
             self.incomplete.push(IncompleteDir {
                 path: pathenc::encode(rel),
                 status: status.into(),
+                issue,
             });
         }
     }
@@ -1212,17 +1216,18 @@ pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesB
     }
     let base = pathenc::decode_relative(path)?;
     let epoch: Option<i64> = conn.query_row("SELECT max(id) FROM epochs", [], |r| r.get(0))?;
-    let dir: Option<(Option<String>, bool, bool, bool)> = conn
+    #[allow(clippy::type_complexity)]
+    let dir: Option<(Option<String>, bool, bool, bool, Option<String>)> = conn
         .query_row(
-            "SELECT o.kind, o.boundary, o.listing_enum_id IS NULL, o.listing_stale
+            "SELECT o.kind, o.boundary, o.listing_enum_id IS NULL, o.listing_stale, o.listing_issue
              FROM occurrences o JOIN locations l ON l.id = o.location_id
              WHERE l.path = ?1 AND o.epoch_id = ?2 AND o.ended_seq IS NULL",
             params![base, epoch],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
     let shown = pathenc::encode(&base);
-    let Some((kind, boundary, unlisted, stale)) = dir else {
+    let Some((kind, boundary, unlisted, stale, issue)) = dir else {
         return Err(Error::NotFound(format!("current directory {shown:?}")));
     };
     if kind.as_deref() != Some("dir") {
@@ -1238,7 +1243,7 @@ pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesB
         incomplete: Vec::new(),
         incomplete_total: 0,
     };
-    out.note_dir(b"", boundary, unlisted, stale);
+    out.note_dir(b"", boundary, unlisted, stale, issue);
     // Below `base`: every path from `base/` up to, not including, `base0`
     // (`0` follows `/`), bytewise; below the root, every path but the root.
     let (lo, hi) = if base.is_empty() {
@@ -1248,7 +1253,7 @@ pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesB
     };
     let skip = if base.is_empty() { 0 } else { base.len() + 1 };
     let mut stmt = conn.prepare(&format!(
-        "SELECT l.path, o.boundary, o.listing_enum_id IS NULL, o.listing_stale, {SEEN_COLUMNS} {SEEN_FROM}
+        "SELECT l.path, o.boundary, o.listing_enum_id IS NULL, o.listing_stale, o.listing_issue, {SEEN_COLUMNS} {SEEN_FROM}
          WHERE o.epoch_id = ?1 AND o.ended_seq IS NULL AND l.path > ?2 AND (?3 IS NULL OR l.path < ?3)
          ORDER BY l.path"
     ))?;
@@ -1256,9 +1261,9 @@ pub fn files_below(conn: &Connection, path: &str, limit: usize) -> Result<FilesB
     while let Some(r) = rows.next()? {
         let full: Vec<u8> = r.get(0)?;
         let rel = &full[skip..];
-        let s = seen(r, 4)?;
+        let s = seen(r, 5)?;
         match s.kind.as_deref() {
-            Some("dir") => out.note_dir(rel, r.get(1)?, r.get(2)?, r.get(3)?),
+            Some("dir") => out.note_dir(rel, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
             Some("file") => {
                 out.total += 1;
                 let verdict = judge(&pathenc::encode(&full), s, None).err();

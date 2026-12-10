@@ -511,6 +511,7 @@ export interface FilesBelow {
   unresolved: number;
   truncated: boolean;
   others: number;
-  incomplete: { path: string; status: "unlisted" | "stale" | "boundary" }[];
+  /** `issue`: why the directory's last listing attempt failed, if one did. */
+  incomplete: { path: string; status: "unlisted" | "stale" | "boundary"; issue: string | null }[];
   incomplete_total: number;
 }

@@ -1243,10 +1243,15 @@ field was added.
   many the bundle will hold and how many would not resolve, by reason,
   with the paths; also the directories below whose contents are not
   established, and the entries that are not regular files. While any
-  file would not resolve, or a directory below is unlisted or stale, it
-  offers a Verify of the directory (unlimited depth) and does not
-  submit; the list follows the catalog, so it shows the result once the
-  Verify is published. Otherwise it submits a statement with
+  file would not resolve, it offers a Verify of the directory (unlimited
+  depth) and does not submit; the list follows the catalog, so it shows
+  the result once the Verify is published. A directory below that is
+  unlisted or stale is a warning, not a refusal: its files are unknown to
+  the catalog and will not be part of the bundle (if they appear later,
+  a check reports them as added); the dialog offers a Verify when one
+  could list it (its last listing did not fail) and declares without
+  them through a button that says so. Otherwise it submits a statement
+  with
   `bundle: true`, the directory as `base`, and one `path` line per file,
   as a `Blob` built from one part per line. The UI names itself as the
   submitter: `filestore-web`, the version of `web/package.json`, and the

@@ -26,8 +26,10 @@ const SHOWN = 300;
  * Declare directory `path` a bundle: one `path` line for every file below
  * it. Before submitting, says how many files the bundle will hold and which
  * would not resolve, and why; then it offers a Verify of the directory and
- * does not submit. The server decides: a rejection lists its failing lines,
- * with the same remedy.
+ * does not submit. Directories below that are not completely listed are a
+ * warning: their files are unknown and will not be part of the bundle, and
+ * a Verify is offered where one could list them. The server decides: a
+ * rejection lists its failing lines, with the same remedy.
  */
 export function DeclareBundleDialog({ path, onClose }: { path: string; onClose(): void }) {
   const { runScan, toast, go, pollNow } = useApp();
@@ -38,8 +40,12 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
   const d = files.data;
   const unlisted = d?.incomplete.filter((x) => x.status !== "boundary") ?? [];
   const boundaries = d?.incomplete.filter((x) => x.status === "boundary") ?? [];
-  const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0 || unlisted.length > 0;
-  const needsVerify = !!d && (d.unresolved > 0 || unlisted.length > 0 || !!rejected);
+  // A Verify lists a directory that was never listed or changed since; not
+  // one whose listing failed, until what made it fail is fixed.
+  const listable = unlisted.filter((x) => !x.issue);
+  const blocked = !d || d.total === 0 || d.truncated || d.unresolved > 0;
+  const mustVerify = !!d && (d.unresolved > 0 || !!rejected);
+  const offerVerify = mustVerify || listable.length > 0;
 
   const verify = async () => {
     setRejected(null);
@@ -125,15 +131,26 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
             </div>
           )}
           {unlisted.length > 0 && (
-            <p className="note">
-              {plural(d.incomplete_total - boundaries.length, "directory", "directories")} at or below it {d.incomplete_total - boundaries.length === 1 ? "is" : "are"} not completely listed, so files there may
-              be missing from the bundle:{" "}
-              {unlisted
-                .slice(0, 10)
-                .map((x) => `${x.path === "" ? "the directory itself" : x.path} (${x.status})`)
-                .join(", ")}
-              {unlisted.length > 10 ? ", …" : ""}.
-            </p>
+            <div className="note">
+              <p>
+                {plural(d.incomplete_total - boundaries.length, "directory", "directories")} at or below it {d.incomplete_total - boundaries.length === 1 ? "is" : "are"} not completely listed. Files in
+                them are unknown to the catalog and will not be part of the bundle; if they appear there later, a check of the bundle reports them as added.
+              </p>
+              <ul className="plain">
+                {unlisted.slice(0, 10).map((x) => (
+                  <li key={x.path} className="small">
+                    {x.path === "" ? "the directory itself" : x.path} ({x.status}
+                    {x.issue ? `; its listing failed: ${x.issue}` : ""})
+                  </li>
+                ))}
+                {unlisted.length > 10 && <li className="small muted">…</li>}
+              </ul>
+              {listable.length > 0 ? (
+                <p className="small">A Verify of the directory lists them, so that their files can be part of the bundle.</p>
+              ) : (
+                <p className="small">A scan will not list them until what made their listing fail is fixed, for example their permissions.</p>
+              )}
+            </div>
           )}
           {boundaries.length > 0 && (
             <p className="muted small">
@@ -166,20 +183,20 @@ export function DeclareBundleDialog({ path, onClose }: { path: string; onClose()
           </div>
         </div>
       )}
-      {needsVerify && (
+      {mustVerify && (
         <p className="note">
           Verify the directory to read every file below it in full and list every directory, then declare again. Nothing is declared until every file resolves.
         </p>
       )}
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        {needsVerify && (
-          <button className="primary" onClick={verify} title="Full read of every file below, and a listing of every directory">
+        {offerVerify && (
+          <button className={mustVerify ? "primary" : ""} onClick={verify} title="Full read of every file below, and a listing of every directory">
             Verify {displayPath(path)}
           </button>
         )}
-        <button className={needsVerify ? "" : "primary"} disabled={blocked || pending || !!rejected} onClick={declare}>
-          Declare bundle
+        <button className={mustVerify ? "" : "primary"} disabled={blocked || pending || !!rejected} onClick={declare}>
+          {unlisted.length > 0 ? "Declare without them" : "Declare bundle"}
         </button>
       </div>
     </Modal>

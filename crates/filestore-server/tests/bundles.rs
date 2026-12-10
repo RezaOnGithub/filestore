@@ -289,6 +289,11 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     std::fs::create_dir_all(s.root.join("docs2")).unwrap();
     std::fs::write(s.root.join("docs2/x.txt"), b"x-ray\n").unwrap();
     std::fs::write(s.root.join("e.txt"), b"echo\n").unwrap();
+    // A directory that cannot be listed.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(s.root.join("docs/locked")).unwrap();
+    std::fs::write(s.root.join("docs/locked/z.txt"), b"zulu\n").unwrap();
+    std::fs::set_permissions(s.root.join("docs/locked"), std::fs::Permissions::from_mode(0o000)).unwrap();
     let srv = Server::start(&s);
     scan(&srv, json!({"operation": "inventory", "targets": [{"path": "", "kind": "dir"}]}));
     scan(&srv, json!({"operation": "verify", "targets": [{"path": "docs/a.txt", "kind": "file"}, {"path": "docs/sub/d.txt", "kind": "file"}]}));
@@ -317,9 +322,14 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
             "unresolved": 2,
             "truncated": false,
             "others": 1,
-            // e.txt is not known yet: `new` changed since it was listed.
-            "incomplete": [{"path": "new", "status": "stale"}, {"path": "newer", "status": "unlisted"}],
-            "incomplete_total": 2,
+            // e.txt is not known yet: `new` changed since it was listed;
+            // `locked` could not be listed.
+            "incomplete": [
+                {"path": "locked", "status": "unlisted", "issue": "open failed: EACCES"},
+                {"path": "new", "status": "stale", "issue": null},
+                {"path": "newer", "status": "unlisted", "issue": null},
+            ],
+            "incomplete_total": 3,
         })
     );
     // What a statement of those files gets: the same reasons, line by line.
@@ -361,6 +371,7 @@ fn the_files_below_a_directory_say_whether_each_would_resolve() {
     let msg = srv.authed("GET", "/api/files?path=nowhere").send().assert_error(StatusCode::NOT_FOUND);
     assert_eq!(msg, "not found: current directory \"nowhere\"");
     srv.request("GET", "/api/files?path=docs").send().assert_error(StatusCode::UNAUTHORIZED);
+    std::fs::set_permissions(s.root.join("docs/locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
