@@ -1542,18 +1542,26 @@ field was added.
 * **Polling.** The status, polled every 1.5 s (0.4 s during a scan), is
   a context of its own (`useStatus`), read by small components only: the
   root path, the status area, the busy bar, the banners, the toasts, and
-  the settings page. The frame that holds the views (`Shell`) reads none
-  of it, and what the views share (`useApp`) changes only when the data
-  version, the running scan, the latest publication, or the navigation
-  does, so a poll that changed nothing renders no view, and a progress
-  poll during a scan renders the busy bar alone; a view renders again
-  when a scan starts or ends. (A first split left `Shell` reading the
-  status for the root path and the toasts, so every poll still rendered
-  the whole visible view: 1.8 s of script in 10 s idle in Browse with
-  2,100 entries, and the page frozen with 9,000; after it, 0.03 s and
-  0.7 s, the latter one minute's update of 9,000 relative times.) All
+  the settings page. The running scan and the latest publication are
+  another (`useScan`), read by what shows them: the Scans tab, the
+  waiting messages, the thumbnails' pause, the Bundles tab. The frame
+  that holds the views (`Shell`) reads neither, and what the views share
+  (`useApp`) changes only with the navigation, the settings, and the data
+  version as of the last status taken while no scan ran. So a poll that
+  changed nothing renders no view, a scan's start renders none, a
+  progress poll renders the busy bar alone, and a view renders again
+  when the data it shows can have changed. (A first split left `Shell`
+  reading the status for the root path and the toasts, so every poll
+  still rendered the whole visible view: 1.8 s of script in 10 s idle in
+  Browse with 2,100 entries, and the page frozen with 9,000; and the
+  running scan in `useApp` rendered every view at each scan's start, a
+  frame of up to 4 s with 9,000 entries. Now: 0.03 s idle and 0.12 s
+  during a scan with 2,100 entries, 0.1 s and 0.3 s with 9,000.) All
   relative times share one timer, and one renders again only when its
-  text changes. `useApi` refetches when its inputs change or when
+  text changes. The tables' scroll box has paint containment: without
+  it, the busy bar's turning spinner cost Chromium frames of 50 to
+  130 ms of style, layout and paint over 9,000 rows, several a second.
+  `useApi` refetches when its inputs change or when
   `data_version` changes while no scan is running. It gives only data
   fetched for its current inputs: while the request for new inputs
   loads, a view shows that it is loading, not what it had for the
