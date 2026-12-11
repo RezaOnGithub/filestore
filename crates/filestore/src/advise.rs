@@ -1487,12 +1487,31 @@ fn without_extension(name: &[u8]) -> Option<&[u8]> {
 /// extension, or `name` whole, equals `stem` or is a prefix of it that ends
 /// at a dot. So `x.json`, `x.info.json`, and `x.mp4.json` each describe
 /// `x.mp4`, and `x.json` does not describe `xy.mp4`. Bytes, case and all.
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
 fn describes(stem: &[u8], name: &[u8]) -> bool {
+    examined(1);
     [without_extension(name), Some(name)]
         .into_iter()
         .flatten()
         .any(|n| !n.is_empty() && (stem == n || (stem.starts_with(n) && stem[n.len()] == b'.')))
+}
+
+thread_local! {
+    /// Names the sidecar advisor has compared or looked up on this thread.
+    static EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn examined(n: usize) {
+    EXAMINED.with(|e| e.set(e.get() + n));
+}
+
+/// How many names the sidecar advisor has compared with a sidecar's, or
+/// looked up for one, on this thread: two lookups for each prefix of a
+/// sidecar's stem, where comparing every file of its directory would be
+/// one per file. For a test of its cost; not part of the API.
+#[doc(hidden)]
+pub fn sidecar_names_examined() -> usize {
+    EXAMINED.with(|e| e.get())
 }
 
 /// The files of one directory by name, and by name without its last
@@ -1527,6 +1546,7 @@ impl<'a> Names<'a> {
         for end in ends.chain(std::iter::once(stem.len())) {
             let prefix = &stem[..end];
             self.lookups += 2;
+            examined(2);
             out.extend(self.whole.get(prefix).into_iter().flatten());
             out.extend(self.stems.get(prefix).into_iter().flatten());
         }

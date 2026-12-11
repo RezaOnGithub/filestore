@@ -403,3 +403,23 @@ fn at_most_a_hundred_directories_are_proposed() {
     assert_eq!(statements(&s[0])[0].base, "d000");
     assert_eq!(statements(&s[99])[0].base, "d099");
 }
+
+#[test]
+fn the_advisor_looks_names_up_instead_of_comparing_every_file() {
+    let e = env();
+    let n = 1000;
+    let mut targets = vec![dir("big", None)];
+    for i in 0..n {
+        e.write(&format!("big/v{i:04}.mp4"), format!("video {i}").as_bytes());
+        e.write(&format!("big/v{i:04}.json"), format!("{{\"n\": {i}}}").as_bytes());
+        targets.push(file_as(&format!("big/v{i:04}.json"), vec![builtin("json")]));
+    }
+    e.verify(targets);
+    let before = advise::sidecar_names_examined();
+    let s = proposals(&e);
+    let examined = advise::sidecar_names_examined() - before;
+    assert_eq!(statements(&s[0]).len(), n);
+    // Two lookups per sidecar (its stem has no dot), where comparing every
+    // file of the directory with each sidecar examines 2 * n names each.
+    assert!(examined <= 2 * n, "{examined} names examined for {n} sidecars");
+}
