@@ -133,8 +133,57 @@ interface RawBody {
   type: string;
 }
 
+/**
+ * The requests that wait for the worker, at most this many at a time: a
+ * browser keeps six connections to a server, and requests waiting behind
+ * a scan hold theirs until it ends. Two stay free for the status poll and
+ * for cancelling the scan, which never wait (`unlimited`).
+ */
+const SLOTS = 4;
+let inFlight = 0;
+const queued: { go(): void; signal?: AbortSignal }[] = [];
+
+function unlimited(url: string): boolean {
+  return url === "/api/status" || /^\/api\/scans\/\d+\/cancel$/.test(url);
+}
+
+function aborted(): DOMException {
+  return new DOMException("the request was aborted", "AbortError");
+}
+
+/** Wait for a slot; an aborted wait leaves the queue. */
+function slot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(aborted());
+  if (inFlight < SLOTS) {
+    inFlight++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const entry = {
+      signal,
+      go: () => {
+        signal?.removeEventListener("abort", onAbort);
+        inFlight++;
+        resolve();
+      },
+    };
+    const onAbort = () => {
+      const i = queued.indexOf(entry);
+      if (i >= 0) queued.splice(i, 1);
+      reject(aborted());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    queued.push(entry);
+  });
+}
+
+function free() {
+  inFlight--;
+  queued.shift()?.go();
+}
+
 /** Send a request with the stored token. */
-async function send(method: string, url: string, body?: unknown, raw?: RawBody): Promise<Response> {
+async function send(method: string, url: string, body?: unknown, raw?: RawBody, signal?: AbortSignal): Promise<Response> {
   let headers: Headers;
   try {
     headers = authHeaders(token());
@@ -143,7 +192,7 @@ async function send(method: string, url: string, body?: unknown, raw?: RawBody):
     unauthorized();
     throw new ApiError(401, "the stored access token cannot be used");
   }
-  const init: RequestInit = { method, headers };
+  const init: RequestInit = { method, headers, signal };
   if (raw) {
     init.body = raw.body;
     headers.set("content-type", raw.type);
@@ -154,7 +203,8 @@ async function send(method: string, url: string, body?: unknown, raw?: RawBody):
   let res: Response;
   try {
     res = await fetch(url, init);
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw e;
     // One retry on a network failure. Mutations carry a request ID, so a
     // retry of a committed command returns the original result.
     res = await fetch(url, init);
@@ -163,12 +213,28 @@ async function send(method: string, url: string, body?: unknown, raw?: RawBody):
   return res;
 }
 
-async function request<T>(method: string, url: string, body?: unknown, raw?: RawBody, exact = false): Promise<T> {
-  const res = await send(method, url, body, raw);
-  const text = await res.text();
-  const data = text ? (exact && res.ok ? parseExact(text) : JSON.parse(text)) : null;
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data);
-  return data as T;
+/**
+ * A request, in a slot unless it never waits. Only reads take `signal`:
+ * a view aborts the read it no longer needs, which frees its connection;
+ * a mutation is never aborted.
+ */
+async function request<T>(method: string, url: string, body?: unknown, raw?: RawBody, exact = false, signal?: AbortSignal): Promise<T> {
+  const limited = !unlimited(url);
+  if (limited) await slot(signal);
+  try {
+    const res = await send(method, url, body, raw, signal);
+    const text = await res.text();
+    const data = text ? (exact && res.ok ? parseExact(text) : JSON.parse(text)) : null;
+    if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data);
+    return data as T;
+  } finally {
+    if (limited) free();
+  }
+}
+
+/** GET a view; `signal` aborts it. */
+function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return request<T>("GET", url, undefined, undefined, false, signal);
 }
 
 /**
@@ -176,18 +242,23 @@ async function request<T>(method: string, url: string, body?: unknown, raw?: Raw
  * values links name: numbers that JavaScript would change are kept as
  * `RawNumber`s (`parseExact`).
  */
-function exactly<T>(url: string): Promise<T> {
-  return request<T>("GET", url, undefined, undefined, true);
+function exactly<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return request<T>("GET", url, undefined, undefined, true, signal);
 }
 
 /** A file that the API serves as itself, such as an artifact. */
 async function file(url: string): Promise<Blob> {
-  const res = await send("GET", url);
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error ?? res.statusText);
+  await slot();
+  try {
+    const res = await send("GET", url);
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(res.status, data?.error ?? res.statusText);
+    }
+    return await res.blob();
+  } finally {
+    free();
   }
-  return res.blob();
 }
 
 /** A statement as the server accepted it. */
@@ -228,20 +299,20 @@ export function bodySize(body: unknown): number {
 
 export const api = {
   status: () => request<ServerStatus>("GET", "/api/status"),
-  tree: (path: string) => request<TreeNode[]>("GET", `/api/tree?${q({ path })}`),
-  dir: (path: string, history: boolean) => request<DirView>("GET", `/api/dir?${q({ path, history })}`),
-  location: (path: string) => exactly<LocationDetail>(`/api/location?${q({ path })}`),
-  search: (text: string) => request<Entry[]>("GET", `/api/search?${q({ q: text })}`),
-  blobs: (filter: string, text: string) => request<BlobRow[]>("GET", `/api/blobs?${q({ filter, q: text || undefined })}`),
-  blob: (id: string) => exactly<BlobDetail>(`/api/blobs/${id}`),
+  tree: (path: string, signal?: AbortSignal) => get<TreeNode[]>(`/api/tree?${q({ path })}`, signal),
+  dir: (path: string, history: boolean, signal?: AbortSignal) => get<DirView>(`/api/dir?${q({ path, history })}`, signal),
+  location: (path: string, signal?: AbortSignal) => exactly<LocationDetail>(`/api/location?${q({ path })}`, signal),
+  search: (text: string, signal?: AbortSignal) => get<Entry[]>(`/api/search?${q({ q: text })}`, signal),
+  blobs: (filter: string, text: string, signal?: AbortSignal) => get<BlobRow[]>(`/api/blobs?${q({ filter, q: text || undefined })}`, signal),
+  blob: (id: string, signal?: AbortSignal) => exactly<BlobDetail>(`/api/blobs/${id}`, signal),
   /** An artifact of a Blob, such as its thumbnail, as named in a view. */
   artifact: (blob: string, name: string) => file(`/api/blobs/${encodeURIComponent(blob)}/artifacts/${encodeURIComponent(name)}`),
   /** Every file holding Blob `blob` shows the thumbnail of Blob `from`. */
   setThumbnailOverride: (blob: string, from: string) =>
     request<object>("PUT", `/api/blobs/${encodeURIComponent(blob)}/thumbnail-override`, { blob: from }),
   clearThumbnailOverride: (blob: string) => request<object>("DELETE", `/api/blobs/${encodeURIComponent(blob)}/thumbnail-override`),
-  scans: () => request<ScanView[]>("GET", "/api/scans"),
-  scan: (id: number) => request<ScanDetail>("GET", `/api/scans/${id}`),
+  scans: (signal?: AbortSignal) => get<ScanView[]>("/api/scans", signal),
+  scan: (id: number, signal?: AbortSignal) => get<ScanDetail>(`/api/scans/${id}`, signal),
   /** `extractors` only for a Verify; Inventory and Check never send any. `bundle`: check that bundle at the one target. */
   submitScan: (operation: Operation, targets: Target[], extractors?: ExtractorRequest[], bundle?: string) =>
     request<{ id: number; public_id: string }>("POST", "/api/scans", {
@@ -252,20 +323,20 @@ export const api = {
       request_id: rid(),
     }),
   cancelScan: (id: number) => request<{ cancelled: string }>("POST", `/api/scans/${id}/cancel`),
-  suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),
+  suggestions: (signal?: AbortSignal) => get<Suggestion[]>("/api/suggestions", signal),
   /** Accept a scan suggestion (the scan it queued) or a link suggestion (the statements it submitted). */
   acceptSuggestion: (id: string) =>
     request<{ id: number; public_id: string } | { statements: AcceptedStatement[] }>("POST", `/api/suggestions/${id}/accept`, { request_id: rid() }),
-  tags: () => request<Hierarchy[]>("GET", "/api/tags"),
-  tagTargets: (id: string) => request<TagTargets>("GET", `/api/tags/${id}`),
+  tags: (signal?: AbortSignal) => get<Hierarchy[]>("/api/tags", signal),
+  tagTargets: (id: string, signal?: AbortSignal) => get<TagTargets>(`/api/tags/${id}`, signal),
   createHierarchy: (name: string) => request<{ id: string }>("POST", "/api/tag-hierarchies", { name }),
   createTag: (hierarchy: string, parent: string | null, name: string) =>
     request<{ id: string }>("POST", "/api/tags", { hierarchy, parent, name }),
   renameTag: (id: string, name: string) => request<object>("PATCH", `/api/tags/${id}`, { name }),
   assign: (target_kind: "blob" | "lineage" | "revision", target: string, hierarchy: string, tag: string | null) =>
     request<object>("POST", "/api/assignments", { target_kind, target, hierarchy, tag }),
-  lineages: () => request<LineageSummary[]>("GET", "/api/lineages"),
-  lineage: (id: string) => request<LineageView>("GET", `/api/lineages/${id}`),
+  lineages: (signal?: AbortSignal) => get<LineageSummary[]>("/api/lineages", signal),
+  lineage: (id: string, signal?: AbortSignal) => get<LineageView>(`/api/lineages/${id}`, signal),
   createLineage: (
     title: string,
     revisions: { blob: string; label: string | null; parents: (number | string)[] }[],
@@ -286,12 +357,12 @@ export const api = {
   updateRevision: (id: string, patch: { label?: string | null; parents?: string[] }) =>
     request<object>("PATCH", `/api/revisions/${id}`, patch),
   removeRevision: (id: string) => request<object>("DELETE", `/api/revisions/${id}`),
-  history: () => request<OpView[]>("GET", "/api/history"),
+  history: (signal?: AbortSignal) => get<OpView[]>("/api/history", signal),
   /** Every current file below directory `path`, and whether a statement could name it by path. */
-  files: (path: string) => request<FilesBelow>("GET", `/api/files?${q({ path })}`),
+  files: (path: string, signal?: AbortSignal) => get<FilesBelow>(`/api/files?${q({ path })}`, signal),
   /** Current statements, or all with `history`; with `manifest`, those that name it. */
-  statements: (history: boolean, manifest?: string) => request<Statement[]>("GET", `/api/link-statements?${q({ history, manifest })}`),
-  statement: (id: string) => exactly<StatementDetail>(`/api/link-statements/${encodeURIComponent(id)}`),
+  statements: (history: boolean, manifest?: string, signal?: AbortSignal) => get<Statement[]>(`/api/link-statements?${q({ history, manifest })}`, signal),
+  statement: (id: string, signal?: AbortSignal) => exactly<StatementDetail>(`/api/link-statements/${encodeURIComponent(id)}`, signal),
   /**
    * Submit a link statement: the header, then one line per link, as JSON
    * Lines. The body is built from one part per line, never one long string.
@@ -314,19 +385,19 @@ export const api = {
     request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/dismiss`, { base, scan, request_id: rid() }),
   undoDismissal: (id: string, base: string) =>
     request<{ op: string | null }>("POST", `/api/link-statements/${encodeURIComponent(id)}/undo-dismiss`, { base, request_id: rid() }),
-  bundleCheck: (scan: number) => request<BundleCheckDetail>("GET", `/api/bundle-checks/${scan}`),
+  bundleCheck: (scan: number, signal?: AbortSignal) => get<BundleCheckDetail>(`/api/bundle-checks/${scan}`, signal),
   /** Verify files, each rendered as a manifest the way `manifest` says. */
   treatAsManifests: (paths: string[], manifest: ManifestRequest) => request<{ id: number; public_id: string }>("POST", "/api/scans", treatBody(paths, manifest)),
-  converters: () => request<Converter[]>("GET", "/api/converters"),
-  converter: (name: string, version: string) =>
-    request<ConverterDetail>("GET", `/api/converters/${encodeURIComponent(name)}/${encodeURIComponent(version)}`),
+  converters: (signal?: AbortSignal) => get<Converter[]>("/api/converters", signal),
+  converter: (name: string, version: string, signal?: AbortSignal) =>
+    get<ConverterDetail>(`/api/converters/${encodeURIComponent(name)}/${encodeURIComponent(version)}`, signal),
   registerConverter: (name: string, version: string, script: string) =>
     request<{ name: string; version: string; op: string | null }>("POST", "/api/converters", { name, version, script, request_id: rid() }),
   /** Manifests, newest first, a page of them: those whose current path or rendering contains `text`, if given. */
-  manifests: (text: string, offset: number, limit: number) =>
-    request<ManifestPage>("GET", `/api/manifests?${q({ q: text || undefined, offset, limit })}`),
-  manifest: (id: string) => request<Manifest>("GET", `/api/manifests/${encodeURIComponent(id)}`),
-  records: (id: string, query: RecordQuery) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query })}`),
+  manifests: (text: string, offset: number, limit: number, signal?: AbortSignal) =>
+    get<ManifestPage>(`/api/manifests?${q({ q: text || undefined, offset, limit })}`, signal),
+  manifest: (id: string, signal?: AbortSignal) => get<Manifest>(`/api/manifests/${encodeURIComponent(id)}`, signal),
+  records: (id: string, query: RecordQuery, signal?: AbortSignal) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query })}`, signal),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),
   setHorizon: (days: number) => request<object>("PUT", "/api/settings", { verify_horizon_days: days }),
 };

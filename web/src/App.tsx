@@ -76,10 +76,10 @@ function Shell() {
 /** The tabs, with the counts of suggestions and damaged bundles. */
 function Tabs() {
   const { nav, go } = useApp();
-  const sugg = useApi(() => api.suggestions(), []);
+  const sugg = useApi((signal) => api.suggestions(signal), []);
   const scanCount = sugg.data?.filter((s) => s.action.type === "scan").length ?? 0;
   const semCount = (sugg.data?.length ?? 0) - scanCount;
-  const statements = useApi(() => api.statements(false), []);
+  const statements = useApi((signal) => api.statements(false, undefined, signal), []);
   const damaged = damagedBundles(statements.data).length;
   return (
     <nav className="tabs">

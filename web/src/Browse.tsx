@@ -36,7 +36,7 @@ function TreeItem({ node, depth }: { node: Omit<TreeNode, "counts"> & { counts: 
   const { nav, go } = useApp();
   const inside = node.path === "" || nav.path === node.path || nav.path.startsWith(`${node.path}/`);
   const [open, setOpen] = useState(inside);
-  const children = useApi(() => (open ? api.tree(node.path) : Promise.resolve([] as TreeNode[])), [open, node.path]);
+  const children = useApi((signal) => (open ? api.tree(node.path, signal) : Promise.resolve([] as TreeNode[])), [open, node.path]);
   const active = nav.path === node.path;
   const n = attention(node.counts);
   return (
@@ -84,7 +84,7 @@ const THUMB_COLUMN = "filestore.thumbnailColumn";
 
 /** The current bundles that occur at each directory: declared or checked there. */
 function useBundlesByBase(): Map<string, { statement: Statement; at: BundleBase }[]> {
-  const statements = useApi(() => api.statements(false), []);
+  const statements = useApi((signal) => api.statements(false, undefined, signal), []);
   return useMemo(() => {
     const m = new Map<string, { statement: Statement; at: BundleBase }[]>();
     for (const s of statements.data ?? []) {
@@ -98,7 +98,7 @@ function useBundlesByBase(): Map<string, { statement: Statement; at: BundleBase 
 function DirPane() {
   const { nav, go, runScan } = useApp();
   const [showHistory, setShowHistory] = useState(false);
-  const view = useApi(() => api.dir(nav.path, showHistory), [nav.path, showHistory]);
+  const view = useApi((signal) => api.dir(nav.path, showHistory, signal), [nav.path, showHistory]);
   const bundles = useBundlesByBase();
   const [filter, setFilter] = useState("");
   const [only, setOnly] = useState<Set<string>>(new Set());

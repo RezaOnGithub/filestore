@@ -16,7 +16,7 @@ export interface TagTarget {
 
 export function TagDialog({ targets, onClose }: { targets: TagTarget[]; onClose(): void }) {
   const { toast, pollNow } = useApp();
-  const tags = useApi(() => api.tags(), []);
+  const tags = useApi((signal) => api.tags(signal), []);
   const [hier, setHier] = useState<string | null>(null);
   const [tag, setTag] = useState<string | null | undefined>(undefined);
   const [newHier, setNewHier] = useState("");
@@ -146,18 +146,21 @@ export function PathPicker({ pick, onPick, thumbnails }: { pick: Entry | null; o
   const [text, setText] = useState("");
   const [results, setResults] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Only the latest search's answer is shown: an earlier one that arrives
-  // later would list files for another text.
-  const latest = useRef(0);
+  // Only the latest search's answer is shown: an earlier one is aborted,
+  // which frees its connection, and would list files for another text.
+  const latest = useRef<AbortController | null>(null);
+  useEffect(() => () => latest.current?.abort(), []);
   const search = async () => {
-    const n = ++latest.current;
+    latest.current?.abort();
+    const ctl = new AbortController();
+    latest.current = ctl;
     try {
-      const found = (await api.search(text)).filter((e) => e.kind === "file");
-      if (n !== latest.current) return;
+      const found = (await api.search(text, ctl.signal)).filter((e) => e.kind === "file");
+      if (ctl.signal.aborted) return;
       setResults(found);
       setError(null);
     } catch (e) {
-      if (n === latest.current) setError((e as Error).message);
+      if (!ctl.signal.aborted) setError((e as Error).message);
     }
   };
   return (
@@ -281,20 +284,29 @@ export function LineageDialog({ items, onClose }: { items: Item[]; onClose(): vo
   const [rows, setRows] = useState(initial.map((i) => ({ ...i, label: stem(i.name) })));
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [title, setTitle] = useState(stem(initial[0]?.name ?? "").replace(/\s*[([].*$/, "") || "Untitled");
-  const lineages = useApi(() => api.lineages(), []);
+  const lineages = useApi((signal) => api.lineages(signal), []);
   const [lineage, setLineage] = useState<string>("");
   const [detail, setDetail] = useState<LineageView | null>(null);
   const [parents, setParents] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!lineage) return setDetail(null);
-    api.lineage(lineage).then((d) => {
-      setDetail(d);
-      const live = d.revisions.filter((r) => !r.removed);
-      const used = new Set(live.flatMap((r) => r.parents));
-      setParents(new Set(live.filter((r) => !used.has(r.id)).map((r) => r.id)));
-    }, (e) => setError(e.message));
+    setDetail(null);
+    setParents(new Set());
+    if (!lineage) return;
+    // Another Lineage chosen meanwhile: this one's answer is aborted, so
+    // that its revisions never become the parents of the other's.
+    const ctl = new AbortController();
+    api.lineage(lineage, ctl.signal).then(
+      (d) => {
+        setDetail(d);
+        const live = d.revisions.filter((r) => !r.removed);
+        const used = new Set(live.flatMap((r) => r.parents));
+        setParents(new Set(live.filter((r) => !used.has(r.id)).map((r) => r.id)));
+      },
+      (e) => !ctl.signal.aborted && setError(e.message),
+    );
+    return () => ctl.abort();
   }, [lineage]);
 
   const move = (i: number, d: number) => {
@@ -410,7 +422,7 @@ export function LineageDialog({ items, onClose }: { items: Item[]; onClose(): vo
       </table>
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={rows.length === 0 || (mode === "new" ? !title.trim() : !lineage) || pending} onClick={() => run(submit)}>
+        <button className="primary" disabled={rows.length === 0 || (mode === "new" ? !title.trim() : !lineage || !detail) || pending} onClick={() => run(submit)}>
           {mode === "new" ? "Create Lineage" : "Add revisions"}
         </button>
       </div>

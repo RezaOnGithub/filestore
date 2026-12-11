@@ -12,7 +12,7 @@ import { Ago, Badge, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, Manife
 
 export function Detail({ path }: { path: string }) {
   const { runScan, go, toast, pollNow } = useApp();
-  const loc = useApi(() => api.location(path), [path]);
+  const loc = useApi((signal) => api.location(path, signal), [path]);
   const [dialog, setDialog] = useState<null | "tag" | "lineage" | "bundle" | "manifest">(null);
   if (!loc.data) return loc.error ? <ErrorBox error={loc.error} /> : <Loading what="evidence" />;
   const d = loc.data;

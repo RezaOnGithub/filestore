@@ -36,7 +36,7 @@ function operationText(a: Extract<Action, { type: "scan" }>): string {
 }
 
 export function Suggestions() {
-  const sugg = useApi(() => api.suggestions(), []);
+  const sugg = useApi((signal) => api.suggestions(signal), []);
   const [dismissed, setDismissed] = useState(loadDismissed);
   const [review, setReview] = useState<Suggestion | null>(null);
   const [showDismissed, setShowDismissed] = useState(false);

@@ -70,7 +70,7 @@ function ManifestList() {
   const [filter, setFilter] = useState("");
   const [offset, setOffset] = useState(0);
   // The server filters, so a manifest beyond the first page is found.
-  const list = useApi(() => api.manifests(filter, offset, LIST_PAGE), [filter, offset]);
+  const list = useApi((signal) => api.manifests(filter, offset, LIST_PAGE, signal), [filter, offset]);
   const p = list.data;
   return (
     <>
@@ -173,7 +173,7 @@ const NO_FILTER: Filter = { path: "", equals: "", contains: "" };
 
 function ManifestPanel({ id }: { id: string }) {
   const { nav } = useApp();
-  const m = useApi(() => api.manifest(id), [id]);
+  const m = useApi((signal) => api.manifest(id, signal), [id]);
   const [dialog, setDialog] = useState<null | "link" | { record: number | null }>(null);
   // The records on screen: *Link files…* offers their keys without
   // fetching records again, which for a record of many megabytes costs.
@@ -252,7 +252,7 @@ function ManifestPanel({ id }: { id: string }) {
 /** The statements that name a manifest, each with its lines on demand, and Withdraw. */
 function Statements({ manifest, focus }: { manifest: Manifest; focus: string | null }) {
   const [history, setHistory] = useState(false);
-  const list = useApi(() => api.statements(history, manifest.id), [manifest.id, history]);
+  const list = useApi((signal) => api.statements(history, manifest.id, signal), [manifest.id, history]);
   const [open, setOpen] = useState<Set<string>>(() => new Set(focus ? [focus] : []));
   const [withdrawing, setWithdrawing] = useState<Statement | null>(null);
   // A statement asked for in the address shows its lines.
@@ -312,7 +312,7 @@ const LINES = 200;
 
 /** A statement's lines: each file's Blob, its bundle path, and the record, entry, and value it names. */
 function StatementLines({ id }: { id: string }) {
-  const st = useApi(() => api.statement(id), [id]);
+  const st = useApi((signal) => api.statement(id, signal), [id]);
   const [all, setAll] = useState(false);
   if (!st.data) return st.error ? <ErrorBox error={st.error} /> : <Loading what="its lines" />;
   const lines = all ? st.data.lines : st.data.lines.slice(0, LINES);
@@ -433,7 +433,7 @@ function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | nu
     contains: filter.contains || undefined,
   };
   // Records never change; their links do, with the catalog.
-  const page = useApi(() => api.records(m.id, query), [m.id, offset, filter.path, filter.equals, filter.contains]);
+  const page = useApi((signal) => api.records(m.id, query, signal), [m.id, offset, filter.path, filter.equals, filter.contains]);
   const onToggle = useCallback(
     (ordinal: number) =>
       setOpen((o) => {
@@ -602,7 +602,7 @@ function Pager({ total, offset, setOffset }: { total: number; offset: number; se
 
 function ConverterList() {
   const { nav, go } = useApp();
-  const list = useApi(() => api.converters(), []);
+  const list = useApi((signal) => api.converters(signal), []);
   const [registering, setRegistering] = useState(false);
   return (
     <>
@@ -658,7 +658,7 @@ function ConverterList() {
 function ConverterPanel({ which }: { which: string }) {
   const i = which.indexOf("/");
   const [name, version] = i < 0 ? [which, ""] : [which.slice(0, i), which.slice(i + 1)];
-  const c = useApi(() => api.converter(name, version), [name, version]);
+  const c = useApi((signal) => api.converter(name, version, signal), [name, version]);
   if (!c.data) return c.error ? <ErrorBox error={c.error} /> : <Loading what="converter" />;
   const d = c.data;
   const lines = d.script.split("\n");

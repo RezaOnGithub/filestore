@@ -7,7 +7,7 @@ import { BlobLink, ErrorBox, Loading, PathLink } from "./widgets";
 
 export function Tags() {
   const { nav, go, toast, pollNow } = useApp();
-  const tags = useApi(() => api.tags(), []);
+  const tags = useApi((signal) => api.tags(signal), []);
   const [name, setName] = useState("");
   const create = async () => {
     try {
@@ -122,7 +122,7 @@ function HierarchyTree({ h, selected, onSelect, reload }: { h: Hierarchy; select
 
 function TagPanel({ id }: { id: string }) {
   const { go } = useApp();
-  const t = useApi(() => api.tagTargets(id), [id]);
+  const t = useApi((signal) => api.tagTargets(id, signal), [id]);
   if (!t.data) return t.error ? <ErrorBox error={t.error} /> : <Loading what="tag" />;
   const d = t.data;
   return (

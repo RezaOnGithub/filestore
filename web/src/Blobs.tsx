@@ -21,7 +21,7 @@ export function Blobs() {
   const [filter, setFilter] = useState("all");
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const list = useApi(() => api.blobs(filter, query), [filter, query]);
+  const list = useApi((signal) => api.blobs(filter, query, signal), [filter, query]);
   return (
     <div className="split">
       <div className="split-main">
@@ -93,7 +93,7 @@ export function Blobs() {
 
 export function BlobPanel({ id }: { id: string }) {
   const { go, toast, pollNow } = useApp();
-  const b = useApi(() => api.blob(id), [id]);
+  const b = useApi((signal) => api.blob(id, signal), [id]);
   const [dialog, setDialog] = useState<null | "tag" | "lineage" | "thumbnail">(null);
   if (!b.data) return b.error ? <ErrorBox error={b.error} /> : <Loading what="Blob" />;
   const d = b.data;

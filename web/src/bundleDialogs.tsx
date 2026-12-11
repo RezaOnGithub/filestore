@@ -49,7 +49,7 @@ export function incompleteOf(d: FilesBelow | undefined) {
  * it is, and a statement that depends on it waits.
  */
 export function useBundlesAt(path: string) {
-  const statements = useApi(() => api.statements(false), []);
+  const statements = useApi((signal) => api.statements(false, undefined, signal), []);
   const here = statements.data?.filter((s) => s.bundle && s.base === path) ?? [];
   return { here, loaded: !!statements.data, error: statements.error };
 }
@@ -209,7 +209,7 @@ export function RejectedLines({ rejected, remedy }: { rejected: { failures: Stat
  */
 export function DeclareBundleDialog({ path, onClose }: { path: string; onClose(): void }) {
   const { runScan, toast, go, pollNow } = useApp();
-  const files = useApi(() => api.files(path), [path]);
+  const files = useApi((signal) => api.files(path, signal), [path]);
   // Current bundles declared at this directory: one can be replaced.
   const bundles = useBundlesAt(path);
   const here = bundles.here;
@@ -319,7 +319,7 @@ const DECLARE = "declare a directory: every current file below base, by path";
 /** A directory tree to pick one directory from: current directories only. */
 function PickerNode({ node, depth, picked, onPick }: { node: { name: string; path: string; has_subdirs: boolean }; depth: number; picked: string | null; onPick(p: string): void }) {
   const [open, setOpen] = useState(depth === 0);
-  const children = useApi(() => (open ? api.tree(node.path) : Promise.resolve([] as TreeNode[])), [open, node.path]);
+  const children = useApi((signal) => (open ? api.tree(node.path, signal) : Promise.resolve([] as TreeNode[])), [open, node.path]);
   return (
     <div>
       <div className={picked === node.path ? "tree-row active" : "tree-row"} style={{ paddingLeft: 4 + depth * 14 }} onClick={() => onPick(node.path)} onDoubleClick={() => setOpen(!open)}>

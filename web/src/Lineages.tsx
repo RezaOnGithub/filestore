@@ -9,7 +9,7 @@ import { Ago, BlobLink, ErrorBox, Loading, Modal, PathLink, TagChips } from "./w
 
 export function Lineages() {
   const { nav, go, toast } = useApp();
-  const list = useApi(() => api.lineages(), []);
+  const list = useApi((signal) => api.lineages(signal), []);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const create = async () => {
@@ -91,7 +91,7 @@ function depthOf(revs: RevisionView[]): Map<string, number> {
 
 function LineagePanel({ id }: { id: string }) {
   const { toast, pollNow, go } = useApp();
-  const l = useApi(() => api.lineage(id), [id]);
+  const l = useApi((signal) => api.lineage(id, signal), [id]);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [tagging, setTagging] = useState<TagTarget | null>(null);
   const [adding, setAdding] = useState(false);

@@ -32,7 +32,7 @@ function duration(s: ScanView): string {
 
 export function Scans() {
   const { nav, go, busyScan } = useApp();
-  const scans = useApi(() => api.scans(), []);
+  const scans = useApi((signal) => api.scans(signal), []);
   if (!scans.data) return scans.error ? <ErrorBox error={scans.error} /> : <Loading what="scans" />;
   return (
     <div className="split">
@@ -201,7 +201,7 @@ function ScanManifests({ d }: { d: ScanDetail }) {
 
 function ScanPanel({ id }: { id: number }) {
   const { busyScan, toast, pollNow } = useApp();
-  const d = useApi(() => api.scan(id), [id]);
+  const d = useApi((signal) => api.scan(id, signal), [id]);
   if (!d.data) return d.error ? <ErrorBox error={d.error} /> : <Loading what={`scan #${id}`} />;
   const s = d.data.scan;
   const running = busyScan === s.id;

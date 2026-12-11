@@ -73,7 +73,7 @@ function detailVersion(list: Statement[] | undefined, id: string, seq: number | 
 export function Bundles() {
   const { nav, go, publicationSeq } = useApp();
   const [history, setHistory] = useState(false);
-  const list = useApi(() => api.statements(history), [history]);
+  const list = useApi((signal) => api.statements(history, undefined, signal), [history]);
   const bundles = list.data?.filter((s) => s.bundle) ?? [];
   const damaged = damagedBundles(list.data);
   return (
@@ -156,7 +156,7 @@ const ROWS = 300;
 
 function BundlePanel({ id, history, version }: { id: string; history: boolean; version: string }) {
   const { runScan, toast, pollNow } = useApp();
-  const st = useApi(() => api.statement(id), [id], false, version);
+  const st = useApi((signal) => api.statement(id, signal), [id], false, version);
   const [dialog, setDialog] = useState<null | "check-at" | "withdraw" | { dismiss: BundleBase }>(null);
   const [allLines, setAllLines] = useState(false);
   const { pending, run } = usePending();
@@ -360,7 +360,7 @@ const ORDER = { changed: 0, missing: 1, unresolved: 2, sample_match: 3, verified
 function CheckReport({ check }: { check: BundleCheck }) {
   const { go } = useApp();
   // A check's report never changes: fetched once per check.
-  const r = useApi(() => api.bundleCheck(check.scan), [check.scan], false);
+  const r = useApi((signal) => api.bundleCheck(check.scan, signal), [check.scan], false);
   const [all, setAll] = useState(false);
   const c = check.counts;
   const summary = [

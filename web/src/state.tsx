@@ -252,7 +252,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Fetch data for a view. `deps` are the arguments of `fn`: the data
+ * Fetch data for a view, with `fn(signal)`, which passes `signal` to its
+ * request: it is aborted when the inputs change or the view goes. `deps`
+ * are the arguments of `fn`: the data
  * returned is always data fetched for the current `deps`, so while the
  * request for new arguments loads, `data` is undefined (and `loading`
  * set) rather than what was fetched for the previous ones, which a view
@@ -264,7 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
  * screen with its original age. With `followData` false, `refresh` must
  * say when the data can have changed.
  */
-export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = true, refresh: unknown = null) {
+export function useApi<T>(fn: (signal: AbortSignal) => Promise<T>, deps: unknown[], followData = true, refresh: unknown = null) {
   const { version, busy } = useApp();
   // The arguments, as a key that the data and the error are tagged with.
   const key = JSON.stringify(deps);
@@ -278,15 +280,16 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[], followData = tr
     if (!busy && version !== seen) setSeen(version);
   }, [version, busy, seen]);
   useEffect(() => {
-    let cancelled = false;
+    // A request whose inputs changed, or whose view is gone, is aborted:
+    // waiting behind a scan, it would hold one of the browser's few
+    // connections to the server until the scan ends.
+    const ctl = new AbortController();
     setState((s) => ({ ...s, loading: true }));
-    fn().then(
-      (data) => !cancelled && setState({ data, key, error: null, loading: false }),
-      (e) => !cancelled && setState((s) => ({ ...s, error: String(e?.message ?? e), errorKey: key, loading: false })),
+    fn(ctl.signal).then(
+      (data) => !ctl.signal.aborted && setState({ data, key, error: null, loading: false }),
+      (e) => !ctl.signal.aborted && setState((s) => ({ ...s, error: String(e?.message ?? e), errorKey: key, loading: false })),
     );
-    return () => {
-      cancelled = true;
-    };
+    return () => ctl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, followData ? seen : 0, tick, refresh]);
   const current = state.key === key;

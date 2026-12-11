@@ -34,7 +34,7 @@ function parseConfig(text: string): { config?: Record<string, unknown>; error?: 
  */
 export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onClose(): void }) {
   const { toast, go, pollNow, busyScan } = useApp();
-  const converters = useApi(() => api.converters(), []);
+  const converters = useApi((signal) => api.converters(signal), []);
   const [choice, setChoice] = useState("builtin:json");
   const [configText, setConfigText] = useState("{}");
   const [error, setError] = useState<string | null>(null);
@@ -257,27 +257,28 @@ function useValues(id: string, path: string) {
     done: false,
   });
   useEffect(() => {
-    let cancelled = false;
+    // Another path, or the dialog closed: the request in flight is
+    // aborted, so that it holds no connection behind a scan.
+    const ctl = new AbortController();
+    const cancelled = () => ctl.signal.aborted;
     setState({ path, values: [], total: null, error: null, done: false });
     if (!path) return;
     (async () => {
       const values: RecordsPage["values"] = [];
       try {
         for (;;) {
-          const p = await api.records(id, { select: path, limit: 1000, offset: values.length });
-          if (cancelled) return;
+          const p = await api.records(id, { select: path, limit: 1000, offset: values.length }, ctl.signal);
+          if (cancelled()) return;
           values.push(...p.values);
           const done = p.values.length === 0 || values.length >= p.total;
           setState({ path, values: [...values], total: p.total, error: null, done });
           if (done) return;
         }
       } catch (e) {
-        if (!cancelled) setState({ path, values: [], total: null, error: (e as Error).message, done: false });
+        if (!cancelled()) setState({ path, values: [], total: null, error: (e as Error).message, done: false });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => ctl.abort();
   }, [id, path]);
   // Until the effect has started for a new path, the state is the old
   // path's: never return values read at another path.
@@ -319,7 +320,7 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
   const [picking, setPicking] = useState(base == null);
   // The key choices come from the records the view shows, or else the
   // first 20.
-  const first = useApi(() => (sample.length ? Promise.resolve(null) : api.records(m.id, { limit: 20 })), [m.id, sample.length > 0], false);
+  const first = useApi((signal) => (sample.length ? Promise.resolve(null) : api.records(m.id, { limit: 20 }, signal)), [m.id, sample.length > 0], false);
   const keys = useMemo(() => stringKeys(sample.length ? sample : (first.data?.records ?? [])), [sample, first.data]);
   const [typed, setTyped] = useState("");
   const [path, setPath] = useState("");
@@ -331,7 +332,7 @@ export function LinkFilesDialog({ m, sample, onClose }: { m: Manifest; sample: R
     setPath(k);
   }, [keys, path]);
   const values = useValues(m.id, path);
-  const files = useApi(() => (base == null ? Promise.resolve(null) : api.files(base)), [base]);
+  const files = useApi((signal) => (base == null ? Promise.resolve(null) : api.files(base, signal)), [base]);
   const bundles = useBundlesAt(base ?? "");
   const [bundle, setBundle] = useState(false);
   const [replace, setReplace] = useState(true);

@@ -57,7 +57,7 @@ function OpSummary({ op }: { op: OpView }) {
 }
 
 export function History() {
-  const h = useApi(() => api.history(), []);
+  const h = useApi((signal) => api.history(signal), []);
   if (!h.data) return h.error ? <ErrorBox error={h.error} /> : <Loading what="history" />;
   return (
     <div className="page">
