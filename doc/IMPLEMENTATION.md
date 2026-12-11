@@ -1344,7 +1344,9 @@ below are where they left room.
   `GET /api/link-statements?manifest=` lists the statements that name a
   manifest, and a scan's view the manifests its reads made. The list of
   manifests comes in pages, with the total, filtered by text in a
-  current path or the rendering (`manifest::page`): it had been cut at
+  current path or the rendering (`manifest::page`); a path filter, here
+  as in the path search and the Blob list, compares the path as the UI
+  shows it, `/` first and names in the text form (`query::path_needles`): it had been cut at
   the newest 2,000 without saying so, and filtered in the browser, so an
   older manifest could not be found.
 * **Privacy.** A manifest's records are a copy of the file, checksums it

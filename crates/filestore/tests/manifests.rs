@@ -440,6 +440,24 @@ fn selected(e: &Env, id: &str, q: RecordQuery) -> Vec<(i64, bool, Option<String>
 }
 
 #[test]
+fn the_manifest_list_filters_on_paths_as_they_are_shown() {
+    let e = env();
+    e.write("many/m0001.json", b"{\"n\": 1}");
+    std::fs::create_dir_all(e.root.join("x")).unwrap();
+    let raw = e.root.join(std::ffi::OsStr::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"x/\xff.json")));
+    std::fs::write(raw, b"{\"n\": 2}").unwrap();
+    e.verify(vec![file_as("many/m0001.json", vec![builtin("json")]), file_as("x/%FF.json", vec![builtin("json")])]);
+    let paths = |text: &str| -> Vec<String> {
+        let q = manifest::ManifestQuery { q: Some(text.into()), ..Default::default() };
+        manifest::page(&e.cat.conn, &q).unwrap().manifests.into_iter().flat_map(|m| m.paths).collect()
+    };
+    assert_eq!(paths("/many/m0001.json"), ["many/m0001.json"]);
+    assert_eq!(paths("%FF"), ["x/%FF.json"]);
+    assert_eq!(paths("/x/%FF"), ["x/%FF.json"]);
+    assert_eq!(paths("json 1").len(), 2, "the rendering's name and version");
+}
+
+#[test]
 fn a_query_can_select_one_element_of_each_record() {
     let e = env();
     e.write("files.jsonl", LIST);

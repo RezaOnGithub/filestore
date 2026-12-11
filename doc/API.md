@@ -906,9 +906,11 @@ whitespace of `q` is ignored, and a blank `q` gives `[]`.
 
 * Only ASCII letters match regardless of case: `q=pfel.t` finds
   `Äpfel.TXT`, `q=Äpfel` finds it, `q=äpfel` does not.
-* `q` is compared with the names as stored, not with their
-  [text form](#paths): `%` and `_` in `q` are literal characters, and a
-  `%XX` escape in `q` does not match a byte that is not valid UTF-8.
+* `q` is compared with each path as a UI shows it, with `/` before it:
+  `q=/a` finds `a.txt` and `docs/a.txt`, not `ba.txt`. A path matches
+  when it contains `q` as typed, or `q` read in the [text form](#paths):
+  `q=%FF` finds a name holding the byte `0xFF`, and both `q=100%25` and
+  `q=100%` find `100%.txt`. `%` and `_` are no wildcards.
 
 Response: Entry[] (without `subtree`).
 
@@ -920,9 +922,10 @@ Query: `filter` (optional, a [blob filter](#blob-filters); others are
 400), `q` (optional). With `q`, a Blob is listed when `q` is a substring
 of its ID or of a current path whose content evidence is about it:
 verified or plausible, but also ruled out (`changed`), so a Blob can match
-through a path that its `paths` does not list. As in
-[search](#get-apisearch), only ASCII letters match regardless of case, and
-`%` and `_` are literal.
+through a path that its `paths` does not list. Paths match as in a
+[search](#get-apisearch): only ASCII letters regardless of case, with
+`/` before each path, `q` as typed or read in the text form; the ID
+contains `q` as typed, `%` and `_` literal.
 
 Response: array of
 
@@ -1364,10 +1367,12 @@ Blob, or of the content of the current file at `path`, as the location
 view shows it: the Blob the file is `verified`, `modified`, or
 `plausible` as; none while it is unidentified or ruled out (`changed`).
 Without either, every manifest. With `q`, only those with a current
-path that contains it, or whose rendering's `name`, or `name` and
-`version` with a space between them (`ia-files 2`), does: as in a
-[search](#get-apisearch), only ASCII letters match regardless of case,
-and `%` and `_` are literal. Newest first, a page of them:
+path that contains it, compared as in a [search](#get-apisearch) (with
+`/` before the path, and `q` as typed or read in the text form, so that
+`/many/m0001.json` and `%FF` find what the list shows so), or whose
+rendering's `name`, or `name` and `version` with a space between them
+(`ia-files 2`), contains it; only ASCII letters match regardless of
+case, and `%` and `_` are no wildcards. Newest first, a page of them:
 
 | Field | Type | |
 | --- | --- | --- |

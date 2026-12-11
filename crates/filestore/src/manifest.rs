@@ -696,15 +696,24 @@ pub fn page(conn: &Connection, q: &ManifestQuery) -> Result<ManifestPage> {
         }
         (None, None) => None,
     };
-    let pattern = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(crate::query::contains_pattern);
-    let cond = "(?1 IS NULL OR m.blob_id = ?1)
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let pattern = text.map(crate::query::contains_pattern);
+    let (typed, decoded) = match text.map(crate::query::path_needles) {
+        Some((t, d)) => (Some(t), d),
+        None => (None, None),
+    };
+    let cond = format!(
+        "(?1 IS NULL OR m.blob_id = ?1)
         AND (?2 IS NULL OR lower(m.name) LIKE ?2 ESCAPE '\\' OR lower(m.name || ' ' || m.version) LIKE ?2 ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
                         WHERE o.content_blob_id = m.blob_id AND o.content IN ('verified', 'plausible')
                           AND o.ended_seq IS NULL AND o.epoch_id = (SELECT max(id) FROM epochs)
-                          AND lower(CAST(l.path AS TEXT)) LIKE ?2 ESCAPE '\\'))";
-    let total: i64 = conn.query_row(&format!("SELECT count(*) FROM manifests m WHERE {cond}"), params![blob, pattern], |r| r.get(0))?;
-    let manifests = views(conn, &format!("{cond} ORDER BY m.id DESC LIMIT ?3 OFFSET ?4"), &[&blob, &pattern, &limit, &offset])?;
+                          AND {}))",
+        crate::query::path_matches(3, 4)
+    );
+    let total: i64 =
+        conn.query_row(&format!("SELECT count(*) FROM manifests m WHERE {cond}"), params![blob, pattern, typed, decoded], |r| r.get(0))?;
+    let manifests = views(conn, &format!("{cond} ORDER BY m.id DESC LIMIT ?5 OFFSET ?6"), &[&blob, &pattern, &typed, &decoded, &limit, &offset])?;
     Ok(ManifestPage { manifests, total, offset, limit })
 }
 

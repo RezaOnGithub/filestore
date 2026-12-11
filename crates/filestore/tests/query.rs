@@ -63,3 +63,25 @@ fn blob_lineage_counts_ignore_removed_lineages_and_revisions() {
     let entry = query::dir_view(&e.cat, "", false).unwrap().entries.remove(0);
     assert_eq!(entry.lineages, 0);
 }
+
+#[test]
+fn a_path_filter_matches_paths_as_they_are_shown() {
+    let e = env();
+    e.write("many/m0001.json", b"{\"n\": 1}");
+    e.write("x/100%.json", b"{\"n\": 2}");
+    let raw = e.root.join(std::ffi::OsStr::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"x/\xff.json")));
+    std::fs::write(raw, b"{\"n\": 3}").unwrap();
+    e.scan(Operation::Verify, vec![dir("", None)]);
+    // The root's `/` before a path, as the UI shows it.
+    assert_eq!(search(&e, "/many/m0001.json"), ["many/m0001.json"]);
+    assert_eq!(search(&e, "/m0001"), ["many/m0001.json"]);
+    assert!(search(&e, "/0001").is_empty(), "no name starts with 0001");
+    // A byte that is not UTF-8 as its `%XX`, and `%` as `%25` or as typed.
+    assert_eq!(search(&e, "%FF"), ["x/%FF.json"]);
+    assert_eq!(search(&e, "/x/%ff.json"), ["x/%FF.json"], "hex digits of either case, as `%XX` is read");
+    assert_eq!(search(&e, "100%25"), ["x/100%25.json"]);
+    assert_eq!(search(&e, "100%"), ["x/100%25.json"]);
+    let paths = |q| blobs(&e, "", Some(q)).into_iter().flat_map(|b| b.0).collect::<Vec<_>>();
+    assert_eq!(paths("%FF"), ["x/%FF.json"]);
+    assert_eq!(paths("/many/"), ["many/m0001.json"]);
+}

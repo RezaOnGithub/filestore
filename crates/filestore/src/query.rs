@@ -697,18 +697,35 @@ pub(crate) fn contains_pattern(q: &str) -> String {
     format!("%{q}%")
 }
 
+/// What a path filter `q` is compared with: the path as the UI shows it,
+/// with the root's `/` before it, as bytes with ASCII letters folded.
+/// `?{a}` and `?{b}` are the needles of `path_needles`.
+pub(crate) fn path_matches(a: usize, b: usize) -> String {
+    let shown = "CAST(lower(CAST(X'2F' || l.path AS TEXT)) AS BLOB)";
+    format!("(instr({shown}, ?{a}) > 0 OR (?{b} IS NOT NULL AND instr({shown}, ?{b}) > 0))")
+}
+
+/// The needles of a path filter, as bytes with ASCII letters folded: `q` as
+/// typed, and `q` read in the text form of paths (`%25` for `%`, `%XX` for
+/// a byte that is not UTF-8) when that is another path, so that a name
+/// matches as it is shown. `%` and `_` are no wildcards.
+pub(crate) fn path_needles(q: &str) -> (Vec<u8>, Option<Vec<u8>>) {
+    let typed = q.as_bytes().to_ascii_lowercase();
+    let decoded = pathenc::decode(q).ok().map(|d| d.to_ascii_lowercase()).filter(|d| *d != typed);
+    (typed, decoded)
+}
+
 pub fn search(cat: &Catalog, q: &str, limit: i64) -> Result<Vec<EntryView>> {
     let q = q.trim();
     if q.is_empty() {
         return Ok(Vec::new());
     }
     let epoch = active_epoch(&cat.conn)?.unwrap_or(0);
-    let pattern = contains_pattern(q);
+    let (typed, decoded) = path_needles(q);
     Ok(entries(
         cat,
-        "o.epoch_id = ?1 AND o.ended_seq IS NULL AND l.path != X''
-         AND lower(CAST(l.path AS TEXT)) LIKE ?2 ESCAPE '\\' ORDER BY l.path",
-        &[&epoch, &pattern],
+        &format!("o.epoch_id = ?1 AND o.ended_seq IS NULL AND l.path != X'' AND {} ORDER BY l.path", path_matches(2, 3)),
+        &[&epoch, &typed, &decoded],
         limit,
     )?
     .into_iter()
@@ -1057,13 +1074,20 @@ pub fn blobs(cat: &Catalog, filter: &str, q: Option<&str>, limit: i64) -> Result
         "lineage" => format!("{lineages} > 0"),
         other => return Err(Error::Invalid(format!("unknown blob filter {other:?}"))),
     };
-    let qcond = match q.map(str::trim).filter(|q| !q.is_empty()) {
-        Some(_) => "AND (b.public_id LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
-                     WHERE o.content_blob_id = b.id AND o.ended_seq IS NULL AND o.epoch_id = ?1
-                       AND lower(CAST(l.path AS TEXT)) LIKE ?2 ESCAPE '\\'))",
-        None => "AND ?2 IS NULL",
+    let q = q.map(str::trim).filter(|q| !q.is_empty());
+    let qcond = match q {
+        Some(_) => format!(
+            "AND (b.public_id LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM occurrences o JOIN locations l ON l.id = o.location_id
+                     WHERE o.content_blob_id = b.id AND o.ended_seq IS NULL AND o.epoch_id = ?1 AND {}))",
+            path_matches(3, 4)
+        ),
+        None => "AND ?2 IS NULL AND ?3 IS NULL AND ?4 IS NULL".into(),
     };
-    let pattern = q.map(str::trim).filter(|q| !q.is_empty()).map(contains_pattern);
+    let pattern = q.map(contains_pattern);
+    let (typed, decoded) = match q.map(path_needles) {
+        Some((t, d)) => (Some(t), d),
+        None => (None, None),
+    };
     let sql = format!(
         "SELECT b.id, b.public_id, b.size, b.created_at, {present},
                 (SELECT payload FROM derived_metadata d WHERE d.blob_id = b.id AND d.extractor = 'sniff'
@@ -1074,7 +1098,7 @@ pub fn blobs(cat: &Catalog, filter: &str, q: Option<&str>, limit: i64) -> Result
     let mut stmt = conn.prepare(&sql)?;
     #[allow(clippy::type_complexity)]
     let rows: Vec<(i64, String, i64, i64, i64, Option<String>, i64)> = stmt
-        .query_map(params![epoch, pattern], |r| {
+        .query_map(params![epoch, pattern, typed, decoded], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
