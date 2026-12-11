@@ -32,16 +32,15 @@ function onTick(f: () => void): () => void {
 /**
  * Relative time that stays current; the absolute time is in the tooltip.
  * A table of thousands of rows has as many: they share one timer, and one
- * renders again only when its text changes.
+ * renders again on its tick only when its text changes. A render for
+ * another reason, such as the busy bar's on every poll, shows the time
+ * as of that render.
  */
 export function Ago({ ms }: { ms: number | null | undefined }) {
-  const [text, setText] = useState(() => ago(ms));
-  useEffect(() => {
-    setText(ago(ms));
-    return onTick(() => setText(ago(ms)));
-  }, [ms]);
+  const [, setText] = useState(() => ago(ms));
+  useEffect(() => onTick(() => setText(ago(ms))), [ms]);
   if (ms == null) return <span className="muted">—</span>;
-  return <span title={fmtTime(ms)}>{text}</span>;
+  return <span title={fmtTime(ms)}>{ago(ms)}</span>;
 }
 
 export function BlobLink({ id, full }: { id: string | null | undefined; full?: boolean }) {
