@@ -481,6 +481,10 @@ main {
   min-height: 0;
   overflow: auto;
   border-top: 1px solid var(--line);
+  /* The table is painted apart from the page around it: without this, the
+     turning spinner of a running scan cost Chromium a 50 to 130 ms frame
+     of style, layout and paint over 9,000 rows several times a second. */
+  contain: paint;
 }
 
 table {
