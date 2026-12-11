@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useApp } from "./state";
+import { useApp, useScan } from "./state";
 import type { Assignment, BundleCheck, Link, Manifest, Status } from "./types";
 import { BUNDLE_STATE_HELP, BUNDLE_STATE_LABEL, STATUS_HELP, STATUS_LABEL, ago, displayPath, fmtBytes, fmtTime, jsonTextUpTo, parentPath, shortId } from "./util";
 
@@ -145,7 +145,7 @@ export function ErrorBox({ error }: { error: string | null | undefined }) {
 }
 
 export function Loading({ what }: { what?: string }) {
-  const { busyScan } = useApp();
+  const { busyScan } = useScan();
   return (
     <div className="muted pad">
       {busyScan != null

@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { useApi, useApp } from "./state";
+import { useApi, useApp, useScan } from "./state";
 import type { ManifestRequest, ScanDetail, ScanView, Target } from "./types";
 import { displayPath, fmtBytes, fmtTime, plural } from "./util";
 import { Ago, CheckState, ErrorBox, Loading, ManifestLink, Outcome, PathLink, Rendering, StatementLink } from "./widgets";
@@ -31,7 +31,8 @@ function duration(s: ScanView): string {
 }
 
 export function Scans() {
-  const { nav, go, busyScan } = useApp();
+  const { nav, go } = useApp();
+  const { busyScan } = useScan();
   const scans = useApi((signal) => api.scans(signal), []);
   if (!scans.data) return scans.error ? <ErrorBox error={scans.error} /> : <Loading what="scans" />;
   return (
@@ -200,7 +201,8 @@ function ScanManifests({ d }: { d: ScanDetail }) {
 }
 
 function ScanPanel({ id }: { id: number }) {
-  const { busyScan, toast, pollNow } = useApp();
+  const { toast, pollNow } = useApp();
+  const { busyScan } = useScan();
   const d = useApi((signal) => api.scan(id, signal), [id]);
   if (!d.data) return d.error ? <ErrorBox error={d.error} /> : <Loading what={`scan #${id}`} />;
   const s = d.data.scan;

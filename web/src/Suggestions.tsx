@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError, api } from "./api";
 import { ReviewDialog } from "./dialogs";
-import { useApi, useApp } from "./state";
+import { useApi, useApp, useScan } from "./state";
 import type { Action, ProposedStatement, Suggestion, Target } from "./types";
 import { displayPath, plural } from "./util";
 import { BlobLink, ErrorBox, Loading, ManifestLink, PathLink, StatementLink } from "./widgets";
@@ -102,7 +102,8 @@ export function Suggestions() {
 }
 
 function Card({ s, onDismiss, onReview, reload, dismissed }: { s: Suggestion; onDismiss(): void; onReview(): void; reload(): void; dismissed: boolean }) {
-  const { toast, pollNow, busy } = useApp();
+  const { toast, pollNow } = useApp();
+  const { busy } = useScan();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const accept = async () => {

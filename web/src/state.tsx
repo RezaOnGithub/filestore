@@ -92,21 +92,20 @@ export interface Toast {
 }
 
 /**
- * What views share, apart from the server's status: it changes only when
- * one of these does, so that a view does not render again on a status
- * poll that changed nothing it shows.
+ * What views share, apart from the server's status and the running scan:
+ * it changes only when one of these does, so that a view does not render
+ * again on a status poll, or when a scan starts, if nothing it shows
+ * changed.
  */
 interface AppCtx {
   /** The server refused a request: this browser lacks the access token. */
   unauthorized: boolean;
-  /** `data_version` of the latest status. */
+  /**
+   * `data_version` of the latest status taken while no scan held the
+   * catalog (0 while the server cannot be reached): the data a view shows
+   * can have changed when it changes.
+   */
   version: number;
-  /** A scan holds the catalog. */
-  busy: boolean;
-  /** The scan that holds it, if any. */
-  busyScan: number | null;
-  /** The latest publication. */
-  publicationSeq: number;
   nav: Nav;
   go(n: Partial<Nav>): void;
   toast(text: string, kind?: "info" | "error"): void;
@@ -120,6 +119,19 @@ interface AppCtx {
   setWithThumbnails(on: boolean): void;
 }
 
+/**
+ * The running scan and the latest publication, which change when a scan
+ * starts or ends: only what shows them reads them.
+ */
+interface ScanCtx {
+  /** A scan holds the catalog. */
+  busy: boolean;
+  /** The scan that holds it, if any. */
+  busyScan: number | null;
+  /** The latest publication. */
+  publicationSeq: number;
+}
+
 /** The server's latest status, new on every poll, and the toasts. */
 interface StatusCtx {
   status: ServerStatus | null;
@@ -127,11 +139,19 @@ interface StatusCtx {
 }
 
 const Ctx = createContext<AppCtx | null>(null);
+const ScanContext = createContext<ScanCtx | null>(null);
 const StatusContext = createContext<StatusCtx | null>(null);
 
 export function useApp(): AppCtx {
   const c = useContext(Ctx);
   if (!c) throw new Error("no app context");
+  return c;
+}
+
+/** The running scan: a view that uses it renders again when a scan starts or ends. */
+export function useScan(): ScanCtx {
+  const c = useContext(ScanContext);
+  if (!c) throw new Error("no scan context");
   return c;
 }
 
@@ -152,8 +172,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setThumbs(on);
     saveFlag(WITH_THUMBNAILS, on);
   }, []);
+  const [version, setVersion] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const nextToast = useRef(1);
+  // The running scan, for `runScan`'s message: read when called, so that
+  // a scan's start changes nothing `runScan`'s users render.
+  const running = useRef<number | null>(null);
 
   const toast = useCallback((text: string, kind: "info" | "error" = "info") => {
     const id = nextToast.current++;
@@ -167,10 +191,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const s = await api.status();
       busy = !!s.busy;
+      running.current = s.busy?.scan_id ?? null;
       setStatus(s);
+      // During a scan the views keep what they loaded before it.
+      if (!s.busy) setVersion(s.data_version);
       setUnauthorized(false);
     } catch {
+      running.current = null;
       setStatus(null);
+      setVersion(0);
     }
     timer.current = window.setTimeout(poll, busy ? 400 : 1500);
   }, []);
@@ -202,13 +231,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const busyScan = status?.busy?.scan_id ?? null;
   const runScan = useCallback(
     async (operation: Operation, targets: Target[], bundle?: string) => {
       if (targets.length === 0) return null;
       const thumbs = operation === "verify" && withThumbnails && !bundle;
       const what = bundle ? `bundle ${operation}` : thumbs ? `${operation} with thumbnails` : operation;
-      const waiting = busyScan != null ? ` (waits for scan #${busyScan})` : "";
+      const waiting = running.current != null ? ` (waits for scan #${running.current})` : "";
       toast(`Requesting ${what} of ${plural(targets.length, "target")}${waiting}…`);
       let id: number | null = null;
       try {
@@ -221,18 +249,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       poll();
       return id;
     },
-    [busyScan, toast, poll, withThumbnails],
+    [toast, poll, withThumbnails],
   );
 
-  const version = status?.data_version ?? 0;
-  const publicationSeq = status?.info?.publication_seq ?? 0;
   const value: AppCtx = useMemo(
     () => ({
       unauthorized,
       version,
-      busy: busyScan != null,
-      busyScan,
-      publicationSeq,
       nav,
       go,
       toast,
@@ -241,12 +264,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       withThumbnails,
       setWithThumbnails,
     }),
-    [unauthorized, version, busyScan, publicationSeq, nav, go, toast, poll, runScan, withThumbnails, setWithThumbnails],
+    [unauthorized, version, nav, go, toast, poll, runScan, withThumbnails, setWithThumbnails],
   );
+  const busyScan = status?.busy?.scan_id ?? null;
+  const publicationSeq = status?.info?.publication_seq ?? 0;
+  const scanValue = useMemo(() => ({ busy: busyScan != null, busyScan, publicationSeq }), [busyScan, publicationSeq]);
   const statusValue = useMemo(() => ({ status, toasts }), [status, toasts]);
   return (
     <Ctx.Provider value={value}>
-      <StatusContext.Provider value={statusValue}>{children}</StatusContext.Provider>
+      <ScanContext.Provider value={scanValue}>
+        <StatusContext.Provider value={statusValue}>{children}</StatusContext.Provider>
+      </ScanContext.Provider>
     </Ctx.Provider>
   );
 }
@@ -267,7 +295,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
  * say when the data can have changed.
  */
 export function useApi<T>(fn: (signal: AbortSignal) => Promise<T>, deps: unknown[], followData = true, refresh: unknown = null) {
-  const { version, busy } = useApp();
+  // The data version as of the last status without a scan.
+  const { version } = useApp();
   // The arguments, as a key that the data and the error are tagged with.
   const key = JSON.stringify(deps);
   const [state, setState] = useState<{ data?: T; key?: string; error: string | null; errorKey?: string; loading: boolean }>({
@@ -275,10 +304,6 @@ export function useApi<T>(fn: (signal: AbortSignal) => Promise<T>, deps: unknown
     loading: true,
   });
   const [tick, setTick] = useState(0);
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    if (!busy && version !== seen) setSeen(version);
-  }, [version, busy, seen]);
   useEffect(() => {
     // A request whose inputs changed, or whose view is gone, is aborted:
     // waiting behind a scan, it would hold one of the browser's few
@@ -291,7 +316,7 @@ export function useApi<T>(fn: (signal: AbortSignal) => Promise<T>, deps: unknown
     );
     return () => ctl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, followData ? seen : 0, tick, refresh]);
+  }, [key, followData ? version : 0, tick, refresh]);
   const current = state.key === key;
   return {
     data: current ? state.data : undefined,

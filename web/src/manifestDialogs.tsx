@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { ApiError, BODY_LIMIT, api, bodySize, treatBody } from "./api";
 import { BundlesHere, DirPicker, IncompleteDirs, RejectedLines, UnresolvedFiles, incompleteOf, submitter, useBundlesAt } from "./bundleDialogs";
 import { PathPicker } from "./dialogs";
-import { useApi, useApp } from "./state";
+import { useApi, useApp, useScan } from "./state";
 import type { Entry, FilesBelow, Manifest, ManifestRequest, RecordView, RecordsPage, StatementFailure } from "./types";
 import { baseName, byNameNewestFirst, displayPath, fmtBytes, jsonText, parentPath, plural, shortId } from "./util";
 import { ErrorBox, Loading, Modal, PathLink, usePending } from "./widgets";
@@ -33,7 +33,8 @@ function parseConfig(text: string): { config?: Record<string, unknown>; error?: 
  * rendering failed.
  */
 export function TreatAsManifestDialog({ paths, onClose }: { paths: string[]; onClose(): void }) {
-  const { toast, go, pollNow, busyScan } = useApp();
+  const { toast, go, pollNow } = useApp();
+  const { busyScan } = useScan();
   const converters = useApi((signal) => api.converters(signal), []);
   const [choice, setChoice] = useState("builtin:json");
   const [configText, setConfigText] = useState("{}");

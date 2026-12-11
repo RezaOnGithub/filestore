@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import { CheckAtDialog } from "./bundleDialogs";
-import { useApi, useApp } from "./state";
+import { useApi, useApp, useScan } from "./state";
 import type { BundleCheck, BundleReport, Statement } from "./types";
 import { OUTCOME_LABEL, displayPath, fmtTime, plural, shortId } from "./util";
 import { Ago, BlobLink, CheckState, ErrorBox, LinkTarget, Loading, ManifestLink, Modal, PathLink, StatementLink, usePending } from "./widgets";
@@ -71,7 +71,8 @@ function detailVersion(list: Statement[] | undefined, id: string, seq: number | 
 }
 
 export function Bundles() {
-  const { nav, go, publicationSeq } = useApp();
+  const { nav, go } = useApp();
+  const { publicationSeq } = useScan();
   const [history, setHistory] = useState(false);
   const list = useApi((signal) => api.statements(history, undefined, signal), [history]);
   const bundles = list.data?.filter((s) => s.bundle) ?? [];

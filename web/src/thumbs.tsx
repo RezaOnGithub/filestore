@@ -15,7 +15,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { api } from "./api";
-import { useApp } from "./state";
+import { useApp, useScan } from "./state";
 
 interface Slot {
   blob: string;
@@ -100,7 +100,8 @@ function retry(s: Slot) {
  * before, without one, or if it cannot be loaded.
  */
 export function useArtifact(blob: string | null | undefined, name: string | null | undefined): string | null {
-  const { busy, version } = useApp();
+  const { version } = useApp();
+  const { busy } = useScan();
   const [, render] = useReducer((n: number) => n + 1, 0);
   const key = blob && name ? keyOf(blob, name) : null;
   useEffect(() => {
