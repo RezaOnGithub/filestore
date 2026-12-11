@@ -625,6 +625,8 @@ export interface RecordQuery {
   equals?: string;
   contains?: string;
   select?: string;
+  /** `false`: the records without their data, their links only. */
+  data?: boolean;
 }
 
 /** A registered converter, as listed. */

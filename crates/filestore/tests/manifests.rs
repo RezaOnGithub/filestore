@@ -396,9 +396,13 @@ fn records_come_in_pages_and_can_be_filtered() {
     let page = manifest::records(&e.cat.conn, &id, &RecordQuery::default()).unwrap();
     assert_eq!((page.total, page.offset, page.limit, page.records.len()), (4, 0, 100, 4));
     // The record as stored: numbers and keys as the file wrote them.
-    assert_eq!(page.records[2].data.get(), r#"{"name":"notes","source":"original","size":1.0,"tags":["a","b"],"md5":null}"#);
+    assert_eq!(page.records[2].data.as_ref().unwrap().get(), r#"{"name":"notes","source":"original","size":1.0,"tags":["a","b"],"md5":null}"#);
     let paged = RecordQuery { offset: Some(1), limit: Some(2), ..Default::default() };
     assert_eq!(ordinals(&e, &id, paged), (vec![1, 2], 4));
+    // Without the data: the records' ordinals and links only.
+    let bare = manifest::records(&e.cat.conn, &id, &RecordQuery { data: Some(false), ..Default::default() }).unwrap();
+    assert_eq!((bare.total, bare.records.len()), (4, 4));
+    assert!(bare.records.iter().all(|r| r.data.is_none()));
     // A path that must exist, JSON null included.
     assert_eq!(ordinals(&e, &id, query(Some("$.md5"), None, None)), (vec![0, 2], 2));
     assert_eq!(ordinals(&e, &id, query(Some("$.tags[1]"), None, None)), (vec![2], 1));

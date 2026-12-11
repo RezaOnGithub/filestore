@@ -765,6 +765,10 @@ pub struct RecordQuery {
     /// A SQLite JSON path: give, instead of each record, the element at
     /// it (`RecordsPage::values`).
     pub select: Option<String>,
+    /// `false`: each record without its data, its links only. Records
+    /// never change and their links do, so a view that holds a page can
+    /// refresh the links alone.
+    pub data: Option<bool>,
 }
 
 /// The element at a `select` path of one record.
@@ -782,7 +786,9 @@ pub struct SelectedView {
 #[derive(Serialize, Debug)]
 pub struct RecordView {
     pub ordinal: i64,
-    pub data: Box<RawValue>,
+    /// Left out with `data=false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<RawValue>>,
     /// The first `links::RECORD_LINKS_LIMIT` current links that name the
     /// record, by statement and line.
     pub links: Vec<crate::links::RecordLink>,
@@ -866,10 +872,11 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
             .collect::<Result<_>>()?;
         return Ok(page);
     }
+    let text = if q.data.unwrap_or(true) { "json(data)" } else { "NULL" };
     let mut stmt = conn.prepare(&format!(
-        "SELECT ordinal, json(data) FROM manifest_records WHERE {cond} ORDER BY ordinal LIMIT ?5 OFFSET ?6"
+        "SELECT ordinal, {text} FROM manifest_records WHERE {cond} ORDER BY ordinal LIMIT ?5 OFFSET ?6"
     ))?;
-    let rows: Vec<(i64, String)> = stmt
+    let rows: Vec<(i64, Option<String>)> = stmt
         .query_map(params![row, q.path, q.equals, contains, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let ordinals: Vec<i64> = rows.iter().map(|r| r.0).collect();
@@ -878,7 +885,7 @@ pub fn records(conn: &Connection, id: &str, q: &RecordQuery) -> Result<RecordsPa
         .into_iter()
         .map(|(ordinal, text)| {
             let (links, links_total) = linked.remove(&ordinal).unwrap_or_default();
-            Ok(RecordView { ordinal, data: RawValue::from_string(text)?, links, links_total })
+            Ok(RecordView { ordinal, data: text.map(RawValue::from_string).transpose()?, links, links_total })
         })
         .collect::<Result<_>>()?;
     Ok(page)

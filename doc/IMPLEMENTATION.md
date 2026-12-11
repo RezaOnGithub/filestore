@@ -1731,7 +1731,9 @@ field was added.
   as it is shown (`jsonTextUpTo`), and a record's row renders again only
   when the record or its state changes: with a record of 29 MB on screen
   the tab spends no time in long tasks while idle, where writing the
-  whole record on every status poll had kept it busy 10 s in 10. The filters are the API's; a refused one shows the
+  whole record on every status poll had kept it busy 10 s in 10. A page
+  of records is fetched when it is another page; on a catalog change only
+  its links are fetched again (`data=false`), since records never change. The filters are the API's; a refused one shows the
   server's message beside the fields and no stale page. The address can
   name a record (its page opens with it shown) and a statement. The
   Converters section lists converters and shows a script read-only, in

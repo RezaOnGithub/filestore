@@ -397,7 +397,7 @@ export const api = {
   manifests: (text: string, offset: number, limit: number, signal?: AbortSignal) =>
     get<ManifestPage>(`/api/manifests?${q({ q: text || undefined, offset, limit })}`, signal),
   manifest: (id: string, signal?: AbortSignal) => get<Manifest>(`/api/manifests/${encodeURIComponent(id)}`, signal),
-  records: (id: string, query: RecordQuery, signal?: AbortSignal) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query })}`, signal),
+  records: (id: string, query: RecordQuery, signal?: AbortSignal) => exactly<RecordsPage>(`/api/manifests/${encodeURIComponent(id)}/records?${q({ ...query, data: query.data === false ? "false" : undefined })}`, signal),
   adoptRoot: () => request<{ epoch: string }>("POST", "/api/root/adopt"),
   setHorizon: (days: number) => request<object>("PUT", "/api/settings", { verify_horizon_days: days }),
 };

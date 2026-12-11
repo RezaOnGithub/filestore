@@ -108,6 +108,9 @@ fn a_manifest_is_made_and_read_through_the_api() {
     assert_eq!((&names["records"], &names["total"]), (&json!([]), &json!(3)));
     assert_eq!(names["values"], json!([{"ordinal": 1, "found": true, "value": 6}, {"ordinal": 2, "found": false, "value": null}]));
     assert_eq!(srv.get_json(&format!("/api/manifests/{mid}/records"))["values"], json!([]));
+    // Without the data, for a view that refreshes the links alone.
+    let bare = srv.get_json(&format!("/api/manifests/{mid}/records?data=false&limit=1"));
+    assert_eq!(bare["records"], json!([{"ordinal": 0, "links": [], "links_total": 0}]));
     // A bad path, a value that is not JSON, and a bad page are 400s in the
     // error shape; an unknown manifest is 404.
     for (query, says) in [

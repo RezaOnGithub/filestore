@@ -1409,14 +1409,18 @@ Query, all optional: `offset` (records to skip, default 0), `limit`
 And `select` (optional): a JSON path, as for `path`. The page then gives,
 instead of each record, the element at that path, in `values`: what a
 tool needs of every record, such as the file name each one gives, without
-the records themselves.
+the records themselves. And `data` (optional, `true` or `false`, default
+`true`): with `false`, each record of `records` leaves `data` out and
+gives its `ordinal`, `links`, and `links_total` only: records never
+change, and their links do, so a view that holds a page can refresh its
+links alone.
 
 | Field | Type | |
 | --- | --- | --- |
 | `manifest` | string | `manifest_…` |
 | `total` | integer | Records that pass the filters. |
 | `offset`, `limit` | integer | As used. |
-| `records` | object[] | Without `select` (`[]` with it), by ordinal: `{ordinal, data, links, links_total}`, `data` the record's JSON as stored, its numbers and key order included; `links` the first 100 current links that name the record, by statement and line, as [record links](#record-links), and `links_total` all of them. A link names a record when its line gives that `record`, or, in a manifest of one record, gives `entry` alone. |
+| `records` | object[] | Without `select` (`[]` with it), by ordinal: `{ordinal, data, links, links_total}`, `data` the record's JSON as stored, its numbers and key order included (omitted with `data=false`); `links` the first 100 current links that name the record, by statement and line, as [record links](#record-links), and `links_total` all of them. A link names a record when its line gives that `record`, or, in a manifest of one record, gives `entry` alone. |
 | `values` | object[] | With `select` (`[]` without it), by ordinal: `{ordinal, found, value}`, `found` whether the path names an element of the record, a JSON `null` included, and `value` that element's JSON as stored, null when not found. |
 | `links_to_manifest` | object[] | The first 100 current links to the manifest as a whole (lines with neither `record` nor `entry`), by statement and line, as [record links](#record-links); the same on every page. |
 | `links_to_manifest_total` | integer | All of them. |

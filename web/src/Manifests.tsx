@@ -2,7 +2,7 @@
 // records with the files linked to them and the statements that name it,
 // and the registered converters with their scripts.
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { LinkFilesDialog, LinkRecordDialog, RegisterConverterDialog } from "./manifestDialogs";
 import { useApi, useApp } from "./state";
@@ -432,8 +432,12 @@ function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | nu
     equals: filter.path && filter.equals ? filter.equals : undefined,
     contains: filter.contains || undefined,
   };
-  // Records never change; their links do, with the catalog.
-  const page = useApi((signal) => api.records(m.id, query, signal), [m.id, offset, filter.path, filter.equals, filter.contains]);
+  // Records never change; their links do, with the catalog. The page is
+  // fetched when it is another page, and on a catalog change only its
+  // links, without the records, which can be many megabytes.
+  const inputs = [m.id, offset, filter.path, filter.equals, filter.contains];
+  const page = useApi((signal) => api.records(m.id, query, signal), inputs, false);
+  const fresh = useApi((signal) => api.records(m.id, { ...query, data: false }, signal), inputs);
   const onToggle = useCallback(
     (ordinal: number) =>
       setOpen((o) => {
@@ -450,18 +454,20 @@ function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | nu
   };
   // After a refused query, the page of the one before is not shown.
   const p = page.error ? undefined : page.data;
+  // The links as last fetched, by record.
+  const links = useMemo(() => new Map((fresh.data?.records ?? []).map((r) => [r.ordinal, r])), [fresh.data]);
   const filtered = !!(filter.path || filter.contains);
   useEffect(() => {
     if (p) onPage(p.records);
   }, [p, onPage]);
   return (
     <>
-      {p && p.links_to_manifest_total > 0 && (
+      {p && (fresh.data?.links_to_manifest_total ?? p.links_to_manifest_total) > 0 && (
         <div className="card">
           <div className="card-head">
-            <b>Linked to the manifest as a whole</b> <span className="muted">({p.links_to_manifest_total})</span>
+            <b>Linked to the manifest as a whole</b> <span className="muted">({fresh.data?.links_to_manifest_total ?? p.links_to_manifest_total})</span>
           </div>
-          <Linked links={p.links_to_manifest} total={p.links_to_manifest_total} manifest={m.id} />
+          <Linked links={fresh.data?.links_to_manifest ?? p.links_to_manifest} total={fresh.data?.links_to_manifest_total ?? p.links_to_manifest_total} manifest={m.id} />
         </div>
       )}
       <div className="card">
@@ -519,7 +525,16 @@ function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | nu
             <Pager total={p.total} offset={offset} setOffset={setOffset} />
             <ol className="records">
               {p.records.map((r) => (
-                <RecordRow key={r.ordinal} r={r} open={open.has(r.ordinal)} focus={focus === r.ordinal} manifest={m.id} onToggle={onToggle} onLink={onLink} />
+                <RecordRow
+                  key={r.ordinal}
+                  r={r}
+                  linked={links.get(r.ordinal) ?? r}
+                  open={open.has(r.ordinal)}
+                  focus={focus === r.ordinal}
+                  manifest={m.id}
+                  onToggle={onToggle}
+                  onLink={onLink}
+                />
               ))}
             </ol>
             {p.records.length === 0 && <p className="muted">{filtered ? "No record matches." : "This manifest has no records."}</p>}
@@ -538,6 +553,7 @@ function Records({ m, focus, onLink, onPage }: { m: Manifest; focus: number | nu
  */
 const RecordRow = memo(function RecordRow({
   r,
+  linked,
   open,
   focus,
   manifest,
@@ -545,6 +561,8 @@ const RecordRow = memo(function RecordRow({
   onLink,
 }: {
   r: RecordView;
+  /** Its links, as last fetched. */
+  linked: Pick<RecordView, "links" | "links_total">;
   open: boolean;
   focus: boolean;
   manifest: string;
@@ -569,7 +587,7 @@ const RecordRow = memo(function RecordRow({
         </button>
       </div>
       {open && <PrettyJson value={r.data} />}
-      <Linked links={r.links} total={r.links_total} manifest={manifest} />
+      <Linked links={linked.links} total={linked.links_total} manifest={manifest} />
     </li>
   );
 });
