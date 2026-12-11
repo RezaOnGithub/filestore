@@ -234,6 +234,11 @@ avoid such requests while `status.busy` is set.
 Two routes never wait: `GET /api/status` and
 `POST /api/scans/{id}/cancel`.
 
+A read (a `GET`) whose client closes the connection before the worker
+reaches it is not run: nobody is waiting for its answer. A mutation
+still runs, so that one sent with a `request_id` and abandoned can be
+retried and gets its result.
+
 ### Content digests
 
 The catalog identifies content by BLAKE3 digests and sample tokens, but no

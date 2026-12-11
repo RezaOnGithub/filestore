@@ -1591,7 +1591,21 @@ field was added.
   and a second click meanwhile does nothing.
 * **Busy state.** A progress bar with a Cancel button while a scan runs.
   Detail requests made during a scan show "waiting for scan #N to release
-  the catalog" instead of failing.
+  the catalog" instead of failing. Every read a view no longer needs (its
+  inputs changed, or the view is gone) is aborted (`AbortController` in
+  `useApi`, the values *Link files…* reads, the path search, the Lineage
+  dialog's lookup), which frees its connection; an aborted read is never
+  shown as an error, and a mutation is never aborted. A browser keeps six
+  connections to a server, and every request but the status poll and
+  Cancel waits for the worker behind a scan: at most four such requests
+  are sent at a time (`api.ts`), the rest wait in the page, so that the
+  poll and Cancel always find a connection. (Seven selections during a
+  scan used to take every connection: the busy bar froze, and Cancel,
+  clicked 4 s into a 20 s scan, reached the server when the scan had
+  succeeded; now it stops the scan at once.) The server does not run a
+  read whose client went away before the worker reached it (`Handle::read`):
+  30 such reads abandoned behind a scan held up the next request for
+  5.3 s after the scan, and now for none.
 * **Thumbnails** (`web/src/thumbs.tsx`). The Browse detail pane and the
   Blob panel show the thumbnail that a view names. An `<img src>` cannot
   send the token, so each artifact is fetched through the API client and

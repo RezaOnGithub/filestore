@@ -272,17 +272,17 @@ struct PathQuery {
 }
 
 async fn tree(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
-    ok(h.call(move |w| query::tree(&w.cat, &q.path)).await?)
+    ok(h.read(move |w| query::tree(&w.cat, &q.path)).await?)
 }
 
 async fn dir(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> ApiResult {
-    ok(h.call(move |w| query::dir_view(&w.cat, &q.path, q.history)).await?)
+    ok(h.read(move |w| query::dir_view(&w.cat, &q.path, q.history)).await?)
 }
 
 /// Answered as serialized, not through `ok`, like the other views whose
 /// links carry the JSON value they name: it reaches the client as stored.
 async fn location(State(h): State<Handle>, ApiQuery(q): ApiQuery<PathQuery>) -> Result<Json<query::LocationDetail>, ApiError> {
-    Ok(Json(h.call(move |w| query::location_detail(&w.cat, &q.path)).await?))
+    Ok(Json(h.read(move |w| query::location_detail(&w.cat, &q.path)).await?))
 }
 
 #[derive(Deserialize)]
@@ -295,7 +295,7 @@ struct FilesQuery {
 /// The current files below a directory, and whether a statement could name
 /// each by path now.
 async fn files(State(h): State<Handle>, ApiQuery(q): ApiQuery<FilesQuery>) -> ApiResult {
-    ok(h.call(move |w| links::files_below(&w.cat.conn, &q.path, q.limit.unwrap_or(links::FILES_LIMIT))).await?)
+    ok(h.read(move |w| links::files_below(&w.cat.conn, &q.path, q.limit.unwrap_or(links::FILES_LIMIT))).await?)
 }
 
 #[derive(Deserialize)]
@@ -304,7 +304,7 @@ struct SearchQuery {
 }
 
 async fn search(State(h): State<Handle>, ApiQuery(q): ApiQuery<SearchQuery>) -> ApiResult {
-    ok(h.call(move |w| query::search(&w.cat, &q.q, 500)).await?)
+    ok(h.read(move |w| query::search(&w.cat, &q.q, 500)).await?)
 }
 
 #[derive(Deserialize)]
@@ -315,18 +315,18 @@ struct BlobsQuery {
 }
 
 async fn blobs(State(h): State<Handle>, ApiQuery(q): ApiQuery<BlobsQuery>) -> ApiResult {
-    ok(h.call(move |w| query::blobs(&w.cat, &q.filter, q.q.as_deref(), 2000)).await?)
+    ok(h.read(move |w| query::blobs(&w.cat, &q.filter, q.q.as_deref(), 2000)).await?)
 }
 
 async fn blob(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> Result<Json<query::BlobDetail>, ApiError> {
-    Ok(Json(h.call(move |w| query::blob_detail(&w.cat, &id)).await?))
+    Ok(Json(h.read(move |w| query::blob_detail(&w.cat, &id)).await?))
 }
 
 /// An artifact's bytes, read from the catalog directory once the worker has
 /// found the result that refers to it. The name identifies the extractor
 /// identity, so the bytes under one URL never change.
 async fn artifact(State(h): State<Handle>, ApiPath((id, name)): ApiPath<(String, String)>) -> Result<Response, ApiError> {
-    let a = h.call(move |w| artifacts::read(&w.cat.conn, w.cat.dir(), &id, &name)).await?;
+    let a = h.read(move |w| artifacts::read(&w.cat.conn, w.cat.dir(), &id, &name)).await?;
     let headers = [
         (header::CONTENT_TYPE, a.media_type),
         (header::CACHE_CONTROL, "private, max-age=31536000, immutable".into()),
@@ -362,11 +362,11 @@ async fn clear_thumbnail_override(State(h): State<Handle>, ApiPath(id): ApiPath<
 }
 
 async fn scans(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| query::scans(&w.cat.conn, 500)).await?)
+    ok(h.read(move |w| query::scans(&w.cat.conn, 500)).await?)
 }
 
 async fn scan_detail(State(h): State<Handle>, ApiPath(id): ApiPath<i64>) -> ApiResult {
-    ok(h.call(move |w| query::scan_detail(&w.cat.conn, id)).await?)
+    ok(h.read(move |w| query::scan_detail(&w.cat.conn, id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -409,7 +409,7 @@ async fn cancel_scan(State(h): State<Handle>, ApiPath(id): ApiPath<i64>) -> ApiR
 }
 
 async fn suggestions(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| advise::suggestions(&w.cat)).await?)
+    ok(h.read(move |w| advise::suggestions(&w.cat)).await?)
 }
 
 #[derive(Deserialize, Default)]
@@ -438,11 +438,11 @@ async fn accept_suggestion(State(h): State<Handle>, ApiPath(id): ApiPath<String>
 }
 
 async fn tags(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| semantic::list_tags(&w.cat.conn)).await?)
+    ok(h.read(move |w| semantic::list_tags(&w.cat.conn)).await?)
 }
 
 async fn tag_targets(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
-    ok(h.call(move |w| semantic::tag_targets(&w.cat.conn, &id)).await?)
+    ok(h.read(move |w| semantic::tag_targets(&w.cat.conn, &id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -506,11 +506,11 @@ async fn assign(State(h): State<Handle>, ApiJson(b): ApiJson<AssignBody>) -> Api
 }
 
 async fn lineages(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| semantic::list_lineages(&w.cat.conn)).await?)
+    ok(h.read(move |w| semantic::list_lineages(&w.cat.conn)).await?)
 }
 
 async fn lineage(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
-    ok(h.call(move |w| semantic::lineage_detail(&w.cat.conn, &id)).await?)
+    ok(h.read(move |w| semantic::lineage_detail(&w.cat.conn, &id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -662,11 +662,11 @@ struct StatementsQuery {
 }
 
 async fn statements(State(h): State<Handle>, ApiQuery(q): ApiQuery<StatementsQuery>) -> ApiResult {
-    ok(h.call(move |w| links::list(&w.cat.conn, q.history, q.manifest.as_deref())).await?)
+    ok(h.read(move |w| links::list(&w.cat.conn, q.history, q.manifest.as_deref())).await?)
 }
 
 async fn statement(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> Result<Json<links::StatementDetail>, ApiError> {
-    Ok(Json(h.call(move |w| links::detail(&w.cat.conn, &id)).await?))
+    Ok(Json(h.read(move |w| links::detail(&w.cat.conn, &id)).await?))
 }
 
 #[derive(Deserialize)]
@@ -754,15 +754,15 @@ async fn undo_dismissal(State(h): State<Handle>, ApiPath(id): ApiPath<String>, A
 }
 
 async fn bundle_check(State(h): State<Handle>, ApiPath(scan): ApiPath<i64>) -> ApiResult {
-    ok(h.call(move |w| bundles::check_detail(&w.cat.conn, scan)).await?)
+    ok(h.read(move |w| bundles::check_detail(&w.cat.conn, scan)).await?)
 }
 
 async fn converters(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| converter::list(&w.cat.conn)).await?)
+    ok(h.read(move |w| converter::list(&w.cat.conn)).await?)
 }
 
 async fn converter_detail(State(h): State<Handle>, ApiPath((name, version)): ApiPath<(String, String)>) -> ApiResult {
-    ok(h.call(move |w| converter::detail(&w.cat.conn, &name, &version)).await?)
+    ok(h.read(move |w| converter::detail(&w.cat.conn, &name, &version)).await?)
 }
 
 #[derive(Deserialize)]
@@ -790,11 +790,11 @@ async fn register_converter(State(h): State<Handle>, ApiJson(b): ApiJson<Convert
 }
 
 async fn manifests(State(h): State<Handle>, ApiQuery(q): ApiQuery<manifest::ManifestQuery>) -> ApiResult {
-    ok(h.call(move |w| manifest::page(&w.cat.conn, &q)).await?)
+    ok(h.read(move |w| manifest::page(&w.cat.conn, &q)).await?)
 }
 
 async fn manifest_detail(State(h): State<Handle>, ApiPath(id): ApiPath<String>) -> ApiResult {
-    ok(h.call(move |w| manifest::detail(&w.cat.conn, &id)).await?)
+    ok(h.read(move |w| manifest::detail(&w.cat.conn, &id)).await?)
 }
 
 /// A page of a manifest's records. Answered as serialized, not through
@@ -805,11 +805,11 @@ async fn manifest_records(
     ApiPath(id): ApiPath<String>,
     ApiQuery(q): ApiQuery<RecordQuery>,
 ) -> Result<Json<manifest::RecordsPage>, ApiError> {
-    Ok(Json(h.call(move |w| manifest::records(&w.cat.conn, &id, &q)).await?))
+    Ok(Json(h.read(move |w| manifest::records(&w.cat.conn, &id, &q)).await?))
 }
 
 async fn history(State(h): State<Handle>) -> ApiResult {
-    ok(h.call(move |w| semantic::history(&w.cat.conn, 500)).await?)
+    ok(h.read(move |w| semantic::history(&w.cat.conn, 500)).await?)
 }
 
 async fn adopt_root(State(h): State<Handle>) -> ApiResult {
@@ -846,7 +846,7 @@ async fn adopt_root(State(h): State<Handle>) -> ApiResult {
 
 async fn settings(State(h): State<Handle>) -> ApiResult {
     ok(h
-        .call(move |w| Ok(json!({"verify_horizon_days": w.cat.verify_horizon_days()})))
+        .read(move |w| Ok(json!({"verify_horizon_days": w.cat.verify_horizon_days()})))
         .await?)
 }
 

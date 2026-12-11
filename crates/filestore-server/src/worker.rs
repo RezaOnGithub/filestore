@@ -109,6 +109,30 @@ impl Handle {
             .map_err(|_| Error::Conflict("the worker dropped the request".into()))?
     }
 
+    /// `call` for a job that only reads: when its request was abandoned
+    /// before the worker reached it (the client went away, and the server
+    /// dropped the handler that waited for the answer), it does nothing.
+    /// Reads abandoned behind a scan would otherwise all run after it,
+    /// holding up every request that came after them.
+    pub async fn read<R, F>(&self, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Worker) -> Result<R> + Send + 'static,
+        R: Send + 'static,
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.jobs
+            .send(Box::new(move |w: &mut Worker| {
+                if tx.is_closed() {
+                    return;
+                }
+                let r = if w.shared.stopping.load(Ordering::SeqCst) { Err(Error::Conflict(STOPPING.into())) } else { f(w) };
+                let _ = tx.send(r);
+            }))
+            .map_err(|_| Error::Conflict("the worker has stopped".into()))?;
+        rx.await
+            .map_err(|_| Error::Conflict("the worker dropped the request".into()))?
+    }
+
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap().clone()
     }
@@ -212,5 +236,70 @@ impl Worker {
         }
         self.shared.cancel_running.store(false, Ordering::SeqCst);
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Poll `fut` once, so that its job is queued, and leave it pending.
+    async fn queue<F: std::future::Future + Unpin>(fut: &mut F) {
+        tokio::select! {
+            biased;
+            _ = fut => panic!("the job ran while the worker was held"),
+            _ = tokio::task::yield_now() => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_whose_request_was_abandoned_does_not_run() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let tmp = tempfile::Builder::new().prefix("worker").tempdir_in(&base).unwrap();
+        let root = tmp.path().join("files");
+        std::fs::create_dir_all(&root).unwrap();
+        Catalog::init(&tmp.path().join("catalog"), &root).unwrap();
+        let h = spawn(Catalog::open(&tmp.path().join("catalog")).unwrap()).unwrap();
+        // Hold the worker, as a scan does.
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let mut blocker = Box::pin(h.call(move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(())
+        }));
+        queue(&mut blocker).await;
+        started_rx.recv().unwrap();
+        // Three reads queued behind it, then abandoned: their clients went away.
+        let ran = Arc::new(AtomicUsize::new(0));
+        for _ in 0..3 {
+            let ran = ran.clone();
+            let mut read = Box::pin(h.read(move |_| {
+                ran.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }));
+            queue(&mut read).await;
+        }
+        // A read still awaited, and a mutation abandoned, both run.
+        let ran_kept = ran.clone();
+        let mut kept = Box::pin(h.read(move |_| {
+            ran_kept.fetch_add(10, Ordering::SeqCst);
+            Ok(())
+        }));
+        queue(&mut kept).await;
+        let ran_call = ran.clone();
+        let mut call = Box::pin(h.call(move |_| {
+            ran_call.fetch_add(100, Ordering::SeqCst);
+            Ok(())
+        }));
+        queue(&mut call).await;
+        drop(call);
+        release_tx.send(()).unwrap();
+        blocker.await.unwrap();
+        kept.await.unwrap();
+        assert_eq!(ran.load(Ordering::SeqCst), 110, "the abandoned reads did not run; the rest did");
     }
 }
